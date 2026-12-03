@@ -5,8 +5,8 @@ from pathlib import Path
 from tqdm import tqdm
 
 PROJECT_ROOT = Path(__file__).resolve().parents[0]
-ROOT_DIR = PROJECT_ROOT / "hold"
-OUTPUT_DIR = PROJECT_ROOT / ("check")
+ROOT_DIR = PROJECT_ROOT / "nov2026/loved"
+OUTPUT_DIR = PROJECT_ROOT / ("check/loved")
 
 
 def extract_osu_files(root_dir, output_dir):

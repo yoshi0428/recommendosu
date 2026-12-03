@@ -21,7 +21,7 @@ from beatmap_classifier.classifier.inference import (
 from beatmap_recommender.content_similarity.core_modules.classifier_influence import NM_LABELS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = PROJECT_ROOT / "beatmap_recommender/recommender.local.db"
+DB_PATH = PROJECT_ROOT / "beatmap_recommender/dummy.db"
 DATA_ROOT = PROJECT_ROOT / "beatmap_recommender/data"
 
 COMMIT_INTERVAL = 500
