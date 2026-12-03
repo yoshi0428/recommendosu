@@ -93,7 +93,8 @@ def load_variant_table():
     conn = database.connect_db(read_only=True)
 
     try:
-        get_variant_table(conn)
+        table = get_variant_table(conn)
+        table.search_index()
     finally:
         conn.close()
 
@@ -189,6 +190,19 @@ class VariantTable:
         self.nm_predictions = nm_predictions
         self.has_nm_prediction = has_nm_prediction
         self.row_count = len(columns["variant_id"])
+        self._search_index = None
+        self._search_index_lock = threading.Lock()
+
+    def search_index(self):
+        """Return the cached BeatmapSearchIndex for this table, building it on first use."""
+        if self._search_index is None:
+            with self._search_index_lock:
+                if self._search_index is None:
+                    from beatmap_recommender.search import BeatmapSearchIndex
+
+                    self._search_index = BeatmapSearchIndex(self.metadata)
+
+        return self._search_index
 
     @classmethod
     def load(cls, conn):
@@ -315,6 +329,15 @@ class VariantRows(Sequence):
 
     def float_column(self, column):
         return self.table.float_columns[column][self.rows].astype(np.float64, copy=False)
+
+    def select(self, indices):
+        """Return a new VariantRows containing only the rows at `indices`, in that order."""
+        return VariantRows(
+            self.table,
+            self.rows[indices],
+            extra_columns={column: data[indices] for column, data in self.extra_columns.items()},
+            with_metadata=self.with_metadata,
+        )
 
     def _build_dicts(self, selection):
         table = self.table

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Form, Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
-import { ChevronUp, Funnel } from "react-bootstrap-icons";
+import { ChevronUp, CupHot, Funnel, Search } from "react-bootstrap-icons";
 import ModCheckboxes from "./ModCheckboxes";
 import "./SiteHeader.css";
 
@@ -58,6 +58,9 @@ function SiteHeader({
   onCancelRecommendations,
   loading,
   advancedSettingsButton,
+  showSearchToggle = false,
+  searchOpen = false,
+  onToggleSearch,
   logout,
 }) {
   // On phones only, a toggle hides the quick filters and the nav buttons, so
@@ -89,9 +92,10 @@ function SiteHeader({
               href="https://buymeacoffee.com/recommendosu"
               target="_blank"
               rel="noopener noreferrer"
-              className="btn btn-sm text-decoration-none text-nowrap btn-outline-warning"
+              className="btn btn-sm text-decoration-none text-nowrap btn-outline-warning d-inline-flex align-items-center gap-1"
             >
-              Buy me a coffee! ☕
+              <CupHot aria-hidden="true" />
+              Buy me a coffee!
             </a>
           </div>
 
@@ -159,6 +163,22 @@ function SiteHeader({
                     {controlsOpen ? <ChevronUp /> : <Funnel />}
                     Filters
                   </Button>
+
+                  {showSearchToggle && (
+                    <Button
+                      type="button"
+                      variant={searchOpen ? "secondary" : "outline-secondary"}
+                      size="sm"
+                      className="site-header-search-toggle d-inline-flex align-items-center justify-content-center"
+                      onClick={onToggleSearch}
+                      aria-label={
+                        searchOpen ? "Hide search" : "Search recommendations"
+                      }
+                      aria-expanded={searchOpen}
+                    >
+                      <Search />
+                    </Button>
+                  )}
                 </div>
               </Form>
             </div>

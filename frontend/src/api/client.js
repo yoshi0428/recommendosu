@@ -121,6 +121,10 @@ export async function getRecommendationPage(
     limit: String(limit),
   });
 
+  if (options.query) {
+    params.set("q", options.query);
+  }
+
   const response = await fetch(
     `${API_BASE}/recommend/${recommendationId}/page?${params}`,
     {

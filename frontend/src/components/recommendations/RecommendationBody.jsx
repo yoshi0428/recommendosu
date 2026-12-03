@@ -39,6 +39,8 @@ function RecommendationBody({
   loading,
   onSelectRecommendation,
   onFeedback,
+  emptyMessage = "No recommendations yet. Apply some settings and run the recommender.",
+  listKey = "",
 }) {
   const scrollRef = useRef(null);
   const { playerOpen } = useAudioPreview();
@@ -56,6 +58,12 @@ function RecommendationBody({
   useEffect(() => {
     rowVirtualizer.measure();
   }, [rowVirtualizer, totalCount]);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [listKey]);
 
   const virtualRows = rowVirtualizer.getVirtualItems();
   const firstRow = virtualRows[0];
@@ -86,7 +94,7 @@ function RecommendationBody({
     return (
       <div className="flex-grow-1 d-flex flex-column">
         <Alert variant="secondary" className="mb-0">
-          No recommendations yet. Apply some settings and run the recommender.
+          {emptyMessage}
         </Alert>
       </div>
     );

@@ -1,0 +1,74 @@
+/* Slim search toolbar pinned directly above the recommendations table on
+   desktop and tablet. On phones (< 768px), it stays hidden until the header
+   search toggle is opened (or a query is active).
+   Top padding is 0 because the parent Container's py-2 provides the top 0.5rem
+   gap, matching the 0.5rem bottom padding so the input sits centered in its row. */
+.recommendation-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 0.25rem 0.5rem;
+}
+
+.recommendation-search-input-wrap {
+  max-width: 420px;
+  min-width: 0;
+}
+
+.recommendation-search-icon {
+  left: 0.625rem;
+  pointer-events: none;
+}
+
+.recommendation-search-spinner {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-width: 0.12em;
+}
+
+.recommendation-search-input {
+  padding-left: 2rem;
+  padding-right: 1.85rem;
+}
+
+/* Use our own clear button so Chrome/Safari do not render a duplicate one. */
+.recommendation-search-input::-webkit-search-cancel-button,
+.recommendation-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.recommendation-search-clear {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  color: var(--bs-secondary-color);
+  background: transparent;
+}
+
+.recommendation-search-clear:hover,
+.recommendation-search-clear:focus-visible {
+  color: var(--bs-body-color);
+  background: transparent;
+}
+
+.recommendation-search-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 767.98px) {
+  .recommendation-search-bar:not(.mobile-open) {
+    display: none;
+  }
+
+  .recommendation-search-bar {
+    gap: 0.5rem;
+    padding: 0 0 0.5rem;
+  }
+
+  .recommendation-search-input-wrap {
+    max-width: none;
+  }
+}

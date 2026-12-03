@@ -132,6 +132,14 @@ describe("getRecommendationPage", () => {
     expect(fetchCall().url).toBe("/api/v1/recommend/abc/page?offset=2000&limit=1000");
   });
 
+  it("includes the search query when provided", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ total_count: 3, recommendations: [], positions: [5, 12, 40] }));
+
+    await getRecommendationPage("abc", 0, 1000, { query: "raise my sword" });
+
+    expect(fetchCall().url).toBe("/api/v1/recommend/abc/page?offset=0&limit=1000&q=raise+my+sword");
+  });
+
   it("surfaces an expired result", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ detail: "Recommendation result expired or not found. Run the recommender again." }, 404),

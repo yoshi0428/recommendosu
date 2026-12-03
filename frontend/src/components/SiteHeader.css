@@ -20,7 +20,8 @@
   }
 }
 
-.site-header-toggle {
+.site-header-toggle,
+.site-header-search-toggle {
   display: none !important;
 }
 
@@ -29,7 +30,8 @@
     font-size: 1.15rem !important;
   }
 
-  .site-header-toggle {
+  .site-header-toggle,
+  .site-header-search-toggle {
     display: inline-flex !important;
   }
 

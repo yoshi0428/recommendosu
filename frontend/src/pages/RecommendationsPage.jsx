@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Container } from "react-bootstrap";
 
 import RecommendationBody from "../components/recommendations/RecommendationBody";
+import RecommendationSearchBar from "../components/recommendations/RecommendationSearchBar";
 import { AudioPreviewProvider } from "../components/recommendations/AudioPreview";
 import {
   cancelRecommendation,
@@ -21,6 +22,9 @@ import "./RecommendationsPage.css";
 // sets the size of the first page that POST /recommend returns.
 const RECOMMENDATION_PAGE_SIZE = 1000;
 
+// Delay before sending a search request after the user stops typing.
+const SEARCH_DEBOUNCE_MS = 200;
+
 // The scores of a variant that the breakdown shows when the user clicks a row.
 const SCORE_BREAKDOWN = [
   ["Final", "final_score"],
@@ -36,6 +40,15 @@ const EMPTY_RESULT = {
   totalCount: 0,
   rows: [],
   version: 0,
+};
+
+const EMPTY_SEARCH = {
+  query: "",
+  totalCount: 0,
+  rows: [],
+  positions: [],
+  version: 0,
+  loading: false,
 };
 
 function RecommendationsPage({ user, logout }) {
@@ -55,6 +68,12 @@ function RecommendationsPage({ user, logout }) {
   const [error, setError] = useState(null);
   const [selectedRecommendation, setSelectedRecommendation] = useState(null);
 
+  // Search-within-results state. `result` stays intact while searching so
+  // clearing the search input restores the full list without a network request.
+  const [searchQuery, setSearchQuery] = useState("");
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [searchResult, setSearchResult] = useState(EMPTY_SEARCH);
+
   // The running recommendation request as { controller, id }, or null if no
   // request runs. `loading` is true exactly when this is not null.
   const runRef = useRef(null);
@@ -62,6 +81,72 @@ function RecommendationsPage({ user, logout }) {
   // The page requests that run for the current result, and their AbortController.
   const loadingPagesRef = useRef(new Set());
   const pageAbortControllerRef = useRef(null);
+
+  // Search debounce timer, in-flight request controller, loaded pages, and input ref.
+  const searchTimerRef = useRef(null);
+  const searchAbortControllerRef = useRef(null);
+  const loadingSearchPagesRef = useRef(new Set());
+  const searchInputRef = useRef(null);
+
+  // Clean up any pending search timer / requests on unmount.
+  useEffect(() => {
+    return () => {
+      clearTimeout(searchTimerRef.current);
+      searchAbortControllerRef.current?.abort();
+    };
+  }, []);
+
+  // Press "/" to focus the search bar when recommendations are visible.
+  useEffect(() => {
+    if (result.totalCount === 0) {
+      return;
+    }
+
+    const handleGlobalKeyDown = (e) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+
+      const tag = e.target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        e.target?.isContentEditable
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      setMobileSearchOpen(true);
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [result.totalCount]);
+
+  const clearSearchResults = useCallback(() => {
+    clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = null;
+    searchAbortControllerRef.current?.abort();
+    searchAbortControllerRef.current = null;
+    loadingSearchPagesRef.current = new Set();
+    setSearchResult(EMPTY_SEARCH);
+  }, []);
+
+  const resetSearch = useCallback(
+    (closeMobile = false) => {
+      clearSearchResults();
+      setSearchQuery("");
+      if (closeMobile) {
+        setMobileSearchOpen(false);
+      }
+    },
+    [clearSearchResults]
+  );
 
   // Hide the breakdown automatically after 2 seconds.
   useEffect(() => {
@@ -133,6 +218,7 @@ function RecommendationsPage({ user, logout }) {
       pageAbortControllerRef.current?.abort();
       pageAbortControllerRef.current = new AbortController();
       loadingPagesRef.current = new Set();
+      resetSearch(true);
 
       const rows = new Array(totalCount);
       firstPage.forEach((recommendation, index) => {
@@ -155,23 +241,37 @@ function RecommendationsPage({ user, logout }) {
       console.error("Recommendation request failed:", err);
       setError(err.message || "Failed to generate recommendations.");
       pageAbortControllerRef.current?.abort();
+      resetSearch(true);
       setResult(EMPTY_RESULT);
     } finally {
       finishRun(run);
     }
   };
 
-  // Fetch the pages in [startIndex, endIndex] that did not load yet.
+  const hasResults = result.totalCount > 0;
+  const isSearchActive =
+    hasResults && searchQuery.trim() !== "" && searchResult.query !== "";
+  const isMobileSearchShown = mobileSearchOpen || searchQuery.length > 0;
+
+  // Fetch any pages in [startIndex, endIndex] that have not loaded yet for the
+  // active list (either the unfiltered result or the current search result).
   const loadRange = useCallback(
     (startIndex, endIndex) => {
-      const { id, totalCount, rows } = result;
+      const { id } = result;
+      const target = isSearchActive ? searchResult : result;
+      const { totalCount, rows } = target;
+      const query = isSearchActive ? searchResult.query : "";
 
       if (!id || totalCount === 0) {
         return;
       }
 
-      const loadingPages = loadingPagesRef.current;
-      const signal = pageAbortControllerRef.current?.signal;
+      const loadingPages = isSearchActive
+        ? loadingSearchPagesRef.current
+        : loadingPagesRef.current;
+      const signal = isSearchActive
+        ? searchAbortControllerRef.current?.signal
+        : pageAbortControllerRef.current?.signal;
       const firstPage = Math.floor(startIndex / RECOMMENDATION_PAGE_SIZE);
       const lastPage = Math.floor(
         Math.min(endIndex, totalCount - 1) / RECOMMENDATION_PAGE_SIZE
@@ -186,22 +286,42 @@ function RecommendationsPage({ user, logout }) {
 
         loadingPages.add(page);
 
-        getRecommendationPage(id, offset, RECOMMENDATION_PAGE_SIZE, { signal })
+        getRecommendationPage(id, offset, RECOMMENDATION_PAGE_SIZE, {
+          signal,
+          ...(query ? { query } : {}),
+        })
           .then((data) => {
             data.recommendations.forEach((recommendation, index) => {
               rows[offset + index] = recommendation;
+              if (isSearchActive) {
+                searchResult.positions[offset + index] =
+                  data.positions?.[index] ?? offset + index;
+              }
             });
 
-            setResult((current) =>
-              current.id === id
-                ? { ...current, version: current.version + 1 }
-                : current
-            );
+            if (isSearchActive) {
+              setSearchResult((current) =>
+                current.query === query
+                  ? { ...current, version: current.version + 1 }
+                  : current
+              );
+            } else {
+              setResult((current) =>
+                current.id === id
+                  ? { ...current, version: current.version + 1 }
+                  : current
+              );
+            }
           })
           .catch((err) => {
             if (err.name !== "AbortError") {
               console.error("Recommendation page request failed:", err);
-              setError(err.message || "Failed to load recommendations.");
+              setError(
+                err.message ||
+                  (isSearchActive
+                    ? "Failed to load search results."
+                    : "Failed to load recommendations.")
+              );
             }
           })
           .finally(() => {
@@ -209,14 +329,110 @@ function RecommendationsPage({ user, logout }) {
           });
       }
     },
-    [result]
+    [result, searchResult, isSearchActive]
   );
+
+  const runSearch = useCallback((recommendationId, query) => {
+    searchAbortControllerRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortControllerRef.current = controller;
+    loadingSearchPagesRef.current = new Set([0]);
+
+    getRecommendationPage(recommendationId, 0, RECOMMENDATION_PAGE_SIZE, {
+      signal: controller.signal,
+      query,
+    })
+      .then((data) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        const firstPage = Array.isArray(data?.recommendations)
+          ? data.recommendations
+          : [];
+        const totalCount = data?.total_count ?? firstPage.length;
+        const rows = new Array(totalCount);
+        const positions = new Array(totalCount);
+
+        firstPage.forEach((recommendation, index) => {
+          rows[index] = recommendation;
+          positions[index] = data?.positions?.[index] ?? index;
+        });
+
+        setSearchResult({
+          query,
+          totalCount,
+          rows,
+          positions,
+          version: 0,
+          loading: false,
+        });
+      })
+      .catch((err) => {
+        if (err.name === "AbortError") {
+          return;
+        }
+
+        console.error("Recommendation search failed:", err);
+        setError(err.message || "Failed to search recommendations.");
+        setSearchResult((current) => ({ ...current, loading: false }));
+      })
+      .finally(() => {
+        loadingSearchPagesRef.current.delete(0);
+      });
+  }, []);
+
+  const handleSearchChange = useCallback(
+    (nextQuery) => {
+      setSearchQuery(nextQuery);
+
+      const trimmed = nextQuery.trim();
+      if (!trimmed || !result.id || result.totalCount === 0) {
+        clearSearchResults();
+        return;
+      }
+
+      clearTimeout(searchTimerRef.current);
+      setSearchResult((current) => ({ ...current, loading: true }));
+      const recommendationId = result.id;
+      searchTimerRef.current = setTimeout(() => {
+        runSearch(recommendationId, trimmed);
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    [result.id, result.totalCount, clearSearchResults, runSearch]
+  );
+
+  const handleToggleMobileSearch = useCallback(() => {
+    if (isMobileSearchShown) {
+      resetSearch(true);
+    } else {
+      setMobileSearchOpen(true);
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    }
+  }, [isMobileSearchShown, resetSearch]);
+
+  const activeRows = isSearchActive ? searchResult.rows : result.rows;
+  const activeTotalCount = isSearchActive
+    ? searchResult.totalCount
+    : result.totalCount;
 
   // Log a click or a preview of a row.
   const handleFeedback = useCallback(
     (eventType, recommendation) => {
       const { id, playerId, rows } = result;
-      const position = rows.indexOf(recommendation);
+      let position;
+
+      if (isSearchActive) {
+        const searchIndex = searchResult.rows.indexOf(recommendation);
+        position =
+          searchIndex === -1
+            ? -1
+            : (searchResult.positions[searchIndex] ?? searchIndex);
+      } else {
+        position = rows.indexOf(recommendation);
+      }
 
       // The row is from an earlier result, so its position is not known.
       if (!id || position === -1) {
@@ -232,7 +448,7 @@ function RecommendationsPage({ user, logout }) {
         final_score: recommendation.final_score,
       });
     },
-    [result]
+    [result, isSearchActive, searchResult]
   );
 
   const handleCancel = async () => {
@@ -262,7 +478,7 @@ function RecommendationsPage({ user, logout }) {
   };
 
   return (
-    <AudioPreviewProvider playlist={result.rows} onFeedback={handleFeedback}>
+    <AudioPreviewProvider playlist={activeRows} onFeedback={handleFeedback}>
       <div
         className="recommendations-page d-flex flex-column position-relative"
         style={{
@@ -286,6 +502,9 @@ function RecommendationsPage({ user, logout }) {
               loading={loading}
             />
           }
+          showSearchToggle={hasResults && !loading}
+          searchOpen={isMobileSearchShown}
+          onToggleSearch={handleToggleMobileSearch}
           logout={handleLogout}
         />
 
@@ -309,17 +528,38 @@ function RecommendationsPage({ user, logout }) {
               </Alert>
             )}
 
+            {hasResults && !loading && (
+              <RecommendationSearchBar
+                query={searchQuery}
+                onChange={handleSearchChange}
+                onClear={() => resetSearch(false)}
+                onCloseMobile={() => setMobileSearchOpen(false)}
+                mobileOpen={mobileSearchOpen}
+                inputRef={searchInputRef}
+                totalCount={result.totalCount}
+                filteredCount={searchResult.totalCount}
+                isFiltered={isSearchActive}
+                searching={searchResult.loading}
+              />
+            )}
+
             <div
               className="flex-grow-1 d-flex flex-column overflow-hidden"
               style={{ minHeight: 0 }}
             >
               <RecommendationBody
-                recommendations={result.rows}
-                totalCount={result.totalCount}
+                recommendations={activeRows}
+                totalCount={activeTotalCount}
                 onVisibleRangeChange={loadRange}
                 loading={loading}
                 onSelectRecommendation={setSelectedRecommendation}
                 onFeedback={handleFeedback}
+                emptyMessage={
+                  isSearchActive
+                    ? `No recommendations match "${searchResult.query}".`
+                    : undefined
+                }
+                listKey={`${result.id ?? ""}:${isSearchActive ? searchResult.query : ""}`}
               />
             </div>
           </Container>

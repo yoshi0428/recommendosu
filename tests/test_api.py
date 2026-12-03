@@ -275,6 +275,41 @@ def test_another_player_cannot_page_your_result(logged_in_client, fake_recommend
     assert response.status_code == 404
 
 
+def test_search_within_recommendations_page(logged_in_client, fake_recommender):
+    fake_recommender["rows"] = [
+        {**fake_recommendation(10, final_score=0.95), "artist": "GALNERYUS", "title": "Raise My Sword", "creator": "Sotarks", "version": "A Thousand Flames"},
+        {**fake_recommendation(20, final_score=0.90), "artist": "Camellia", "title": "Exit This Earth's Atomosphere", "creator": "ProfessionalBox", "version": "Evolution"},
+        {**fake_recommendation(30, final_score=0.85), "artist": "GALNERYUS", "title": "Wings of Justice", "creator": "Sotarks", "version": "Insane"},
+    ]
+    post_recommend(logged_in_client)
+
+    # Approximate match with typo, preserving rank order and returning original positions.
+    response = logged_in_client.get(
+        f"{API}/recommend/rec-1/page", params={"offset": 0, "limit": 10, "q": "galneryuz"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total_count"] == 2
+    assert [r["beatmap_id"] for r in body["recommendations"]] == ["10", "30"]
+    assert body["positions"] == [0, 2]
+
+    # Paging inside a search result.
+    page2 = logged_in_client.get(
+        f"{API}/recommend/rec-1/page", params={"offset": 1, "limit": 1, "q": "galneryuz"}
+    )
+    assert page2.status_code == 200
+    body2 = page2.json()
+    assert body2["total_count"] == 2
+    assert [r["beatmap_id"] for r in body2["recommendations"]] == ["30"]
+    assert body2["positions"] == [2]
+
+
+def test_search_query_length_limit(logged_in_client, fake_recommender):
+    post_recommend(logged_in_client)
+    response = logged_in_client.get(f"{API}/recommend/rec-1/page", params={"q": "a" * 201})
+    assert response.status_code == 422
+
+
 @pytest.mark.parametrize(
     ("error", "status"),
     [

@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getRecommendations, sendFeedback } from "@/api/client";
+import { getRecommendationPage, getRecommendations, sendFeedback } from "@/api/client";
 import RecommendationsPage from "@/pages/RecommendationsPage";
 
 vi.mock("@/api/client", () => ({
@@ -20,9 +20,12 @@ vi.mock("@/api/client", () => ({
 }));
 
 vi.mock("@/components/recommendations/RecommendationBody", () => ({
-  default: ({ recommendations, totalCount, onFeedback }) => (
+  default: ({ recommendations, totalCount, onFeedback, emptyMessage }) => (
     <div>
-      <button onClick={() => onFeedback("open", recommendations[1])}>open second</button>
+      <button onClick={() => onFeedback("open", recommendations[1] ?? recommendations[0])}>
+        open item
+      </button>
+      {totalCount === 0 && emptyMessage ? <div>{emptyMessage}</div> : null}
       {totalCount} results{recommendations[0] ? `: ${recommendations[0].title}` : ""}
     </div>
   ),
@@ -74,8 +77,8 @@ describe("RecommendationsPage", () => {
     const user = renderPage();
 
     await user.click(screen.getByText("Apply & Run"));
-    await screen.findByText(/2 results/);
-    await user.click(screen.getByText("open second"));
+    await screen.findByText("2 results: Song");
+    await user.click(screen.getByText("open item"));
 
     expect(sendFeedback.mock.calls).toEqual([
       [
@@ -112,5 +115,91 @@ describe("RecommendationsPage", () => {
     await user.click(screen.getByText("Logout"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Failed to log out.");
+  });
+
+  it("shows the search bar after results load, searches via API, preserves original feedback position, and clears back to full list", async () => {
+    getRecommendations.mockResolvedValue({
+      recommendation_id: "rec-search",
+      player_id: 42,
+      total_count: 3,
+      recommendations: [
+        { title: "Alpha", variant_id: 1, final_score: 0.9 },
+        { title: "Beta", variant_id: 2, final_score: 0.8 },
+        { title: "Raise My Sword", variant_id: 3, final_score: 0.7 },
+      ],
+    });
+    getRecommendationPage.mockResolvedValue({
+      recommendation_id: "rec-search",
+      total_count: 1,
+      offset: 0,
+      recommendations: [{ title: "Raise My Sword", variant_id: 3, final_score: 0.7 }],
+      positions: [2],
+    });
+
+    const user = renderPage();
+
+    // Hidden before any recommendations exist.
+    expect(screen.queryByRole("searchbox", { name: "Search recommendations" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("3 results: Alpha");
+
+    const searchInput = screen.getByRole("searchbox", { name: "Search recommendations" });
+    await user.type(searchInput, "ralse swrd");
+
+    // Wait for debounce + API response.
+    expect(await screen.findByText("1 results: Raise My Sword")).toBeInTheDocument();
+    expect(screen.getByText("1 of 3")).toBeInTheDocument();
+    expect(getRecommendationPage).toHaveBeenCalledWith(
+      "rec-search",
+      0,
+      1000,
+      expect.objectContaining({ query: "ralse swrd" })
+    );
+
+    // Feedback while searching reports original rank index (2), not filtered index (0).
+    sendFeedback.mockClear();
+    await user.click(screen.getByText("open item"));
+    expect(sendFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant_id: 3,
+        position: 2,
+      })
+    );
+
+    // Clearing restores the full list immediately.
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("3 results: Alpha")).toBeInTheDocument();
+    expect(screen.getByText("3 results")).toBeInTheDocument();
+  });
+
+  it("shows a helpful empty message when no recommendations match the search", async () => {
+    getRecommendations.mockResolvedValue({
+      recommendation_id: "rec-empty",
+      player_id: 42,
+      total_count: 1,
+      recommendations: [{ title: "Alpha", variant_id: 1, final_score: 0.9 }],
+    });
+    getRecommendationPage.mockResolvedValue({
+      recommendation_id: "rec-empty",
+      total_count: 0,
+      offset: 0,
+      recommendations: [],
+      positions: [],
+    });
+
+    const user = renderPage();
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("1 results: Alpha");
+
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search recommendations" }),
+      "nomatch"
+    );
+
+    expect(
+      await screen.findByText('No recommendations match "nomatch".')
+    ).toBeInTheDocument();
+    expect(screen.getByText("0 of 1")).toBeInTheDocument();
   });
 });
