@@ -63,7 +63,7 @@ Thank you to [Specter](https://osu.ppy.sh/users/14551370) and [Mai-Sakurajima](h
 
 The dataset of the recommender is all the ranked and loved beatmaps from 2007 to 2026. The main source is [osu!dl](https://osudl.org/). The forum posts [2007-2023](https://osu.ppy.sh/community/forums/topics/330552?n=1) and [2024-2026](https://osu.ppy.sh/community/forums/topics/2045828?n=1) are the other sources.
 
-The .osu files, the classifier database, and the recommender database are available at this [download link](https://drive.google.com/drive/folders/1ieotIJppsimwpRJbcZzQ7oC41nzc7Oz2?usp=sharing).
+The .osu files, the classifier database, and the recommender database are available at this [download link](https://drive.google.com/drive/folders/18nN9ndIKrnCCmfb1NyfjgoRwFgJCklU0?usp=sharing).
 
 # Requirements
 
