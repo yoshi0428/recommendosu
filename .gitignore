@@ -228,6 +228,8 @@ __marimo__/
 /beatmap_classifier/classifier_db_setup/speed
 /beatmap_classifier/classifier_db_setup/extracted_osu
 /beatmap_classifier/classifier_db_setup/osz_files
+/beatmap_classifier/data/curated/*
+/beatmap_classifier/data/expanded/*
 /beatmap_classifier/data/NM*
 /beatmap_classifier/data/DT*
 /beatmap_classifier/data/HD*

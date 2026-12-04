@@ -3,11 +3,7 @@
 /classifier_db_setup/extracted_osu
 /classifier_db_setup/osz_files
 /beatmaps.db
-/data/NM*
-/data/DT*
-/data/HD*
-/data/HR*
-/data/FM*
-/data/TB
+/data/expanded/*
+/data/curated/*
 /dot_osu_extract/outputs
 /beatmaps_nm15_hd2_hr2.db*

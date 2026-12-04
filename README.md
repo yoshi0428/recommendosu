@@ -34,7 +34,7 @@ and the recommender of [Bryan Chan](https://bryanchan.org/blog/pp-recommender).
 
 I developed this project on my PC (specifications below).
 The recommender does not need a GPU.
-I used the GPU only to train the classifier. The classifier sorts maps into the tournament categories NM1 to NM5.
+The classifier sorts maps into the tournament categories NM1 to NM5 using a single-pass 50/50 ensemble of multi-output XGBoost and a small 2-layer tabular MLP (GPU is optional for faster training; inference runs on CPU in pure NumPy + XGBoost with no PyTorch needed).
 I calculated the classifier predictions for the ranked beatmaps from 2007 to 2026 before deployment.
 The predictions are in `beatmap_recommender/recommender.local.db`. The file `beatmap_recommender/recommender.db` has the same data.
 
@@ -71,9 +71,10 @@ osu-tools-py
 pydantic
 python-dotenv
 pytest
-torch
+torch       # only needed when training the SmallMLP branch in train_classifier.py
 tqdm
 uvicorn[standard]
+xgboost
 discord.py
 ```
 
@@ -90,68 +91,40 @@ The paths in this subsection are in `beatmap_classifier/`.
 - `dot_osu_extract/downloader_backoff.py`: Downloads the .osu files of the beatmap IDs in a .txt file from osu.direct. If a download fails, the script waits for an exponentially longer time before it tries again.
   - Give it a .txt file, or a folder to download all of its .txt files.
   - Each list goes to a subfolder of `outputs/` with the name of its list folder: `tournament/NM1.txt` goes to `outputs/tournament/NM1/`, `general/aim.txt` to `outputs/general/aim/`, and `expanded_collection/NM1.txt` to `outputs/expanded_collection/NM1/`. Thus, lists from different folders do not share an output folder.
-- `classifier_db_setup/populate.py`: Fills a classifier database from the .osu files in `data/<SLOT>/`. The default database is `expanded_collection.db`. The options are `--db`, `--data-dir`, and `--keep-multicategory`. Use `--keep-multicategory` to keep the maps that are in more than one slot. `train_fusion.py` needs them. The command is `PYTHONPATH=. python beatmap_classifier/classifier_db_setup/populate.py --keep-multicategory`.
+- `classifier_db_setup/populate.py`: Builds both classifier databases simultaneously in one deduplicated pass (`curated_collection.db` from `data/curated/<SLOT>/` with multi-slot maps removed, and `expanded_collection.db` from `data/expanded/<SLOT>/` with multi-slot maps kept). Identical `.osu` files shared across folders or across both collections are parsed and difficulty-calculated once. The command is `python -m beatmap_classifier.classifier_db_setup.populate`. Use `--db` and `--data-dir` (plus optional `--keep-multicategory`) for a single custom database.
 - `dot_osu_extract/osucollector_scraper.py`: Gets the tournament-slot collections from osu!collector. It sorts their beatmap IDs into one list for each slot, in `dot_osu_extract/expanded_collection/<SLOT>.txt`. These maps are the training data of the current model.
   - It keeps the collection JSON and a manifest (slot, skill, beatmapset ID and checksum of each map) in `dot_osu_extract/outputs/expanded_collection_cache/`.
-  - To download the .osu files, use `downloader_backoff.py expanded_collection`. To make a classifier database from them, use `populate.py --data-dir dot_osu_extract/outputs/expanded_collection`.
-- `train_fusion.py`: Trains the fusion classifier that the website uses, and saves it in `models/fusion/`. The command is `python -m beatmap_classifier.train_fusion`. By default, it reads `expanded_collection.db` and `data/`. `--db` and `--osu-dir` select others.
-  - One network reads the hit objects of each map from the .osu file (21 channels for each object). It also reads the NM/HD/HR/DT stats and the movement features of the map.
-  - The network gives a different probability to each of NM1 to NM5, because a map can be in more than one slot.
-  - The training keeps an exponential moving average of the weights.
-  - The training makes one model for each fold. The folds keep all difficulties of a beatmapset together. The prediction is the average of the 5 models.
+  - To download the .osu files, use `downloader_backoff.py expanded_collection`. Place them under `data/expanded/` (and curated maps under `data/curated/`), then run `python -m beatmap_classifier.classifier_db_setup.populate`.
+- `train_classifier.py`: Trains the single-pass 50/50 XGBoost + SmallMLP classifier that the website uses, and saves it in `models/classifier/`. The command is `python -m beatmap_classifier.train_classifier`. By default, it reads `expanded_collection.db` (`data/expanded/`) and appends any NM1-NM5 maps present only in `curated_collection.db` (`data/curated/`). `--db`, `--osu-dir`, `--extra-db`, `--no-extra-db`, `--out`, `--mlp-weight`, and `--device` customize this.
+  - A single pass over each `.osu` file extracts rhythm-snap histograms, stream/burst/slider run lengths, slider curvature/SV dynamics, conditional jump/stream/slider-exit geometry, and windowed density/velocity peaks, combined with non-duplicated NM/HD/HR/DT stats and cross-mod ratios.
+  - Each fold trains one joint `XGBClassifier` (`multi_strategy="multi_output_tree"`) and one small 2-layer MLP (`297→256→128→5`, `LayerNorm + SiLU + EMA`, exported to portable `.npz` weights), predicting an independent probability for each of NM1 to NM5.
+  - The 5 folds keep all difficulties of a beatmapset together (`GroupKFold`). Prediction averages the 5 fold blends on CPU using pure NumPy + XGBoost (no PyTorch dependency at inference time).
 - `classify_beatmap.py`: Shows the prediction probabilities for the beatmap IDs that you type.
+- `model_evaluation.ipynb`: Evaluation and error-analysis notebook (confusion matrices, calibration/PR/ROC curves, stratified accuracy, feature importances, and top confident mistakes).
 - `classifier/inference.py`: Runs the trained model on one beatmap. `classify_beatmap.py` and `precompute_nm1-5.py` use it.
-  - `classifier/fusion.py` contains the model: the input parser, the network, and the training.
-  - `classifier/training_data.py` loads a classifier database for `train_fusion.py`.
+  - `classifier/features.py` contains the single-pass `.osu` and variant feature extractor shared by training and inference.
+  - `classifier/model.py` contains the multi-output XGBoost + `NumpyMLP` blend, training, and `.ubj`/`.npz` save/load logic.
+  - `classifier/training_data.py` defines tournament slots and loads labels from a classifier database.
 
-#### The fusion network
+#### The classifier pipeline
 
 ```mermaid
 flowchart TD
-    osu[".osu file"] --> rich["rich_sequence()<br/>objects × 21 channels (max 4096)"]
-    variants["beatmap_variants rows<br/>NM / HD / HR / DT"] --> tab["tabular_row()<br/>48 stats + 12 movement features"]
-    osu --> vectors["parser vectors"] --> tab
-
-    subgraph seq["Sequence branch"]
-        rich --> stem["Conv1d 21→32, kernel 7<br/>BatchNorm + ReLU"]
-        stem --> r1["ResBlock 32→32"] --> p1["MaxPool ×2"]
-        p1 --> r2["ResBlock 32→64"] --> p2["MaxPool ×2"]
-        p2 --> r3["ResBlock 64→128"]
-        r3 --> pool["Masked pooling<br/>mean ‖ max ‖ std → 384"]
-    end
-
-    subgraph stats["Stats branch"]
-        tab --> mlp["Linear 60→128<br/>ReLU + Dropout 0.1"]
-    end
-
-    pool --> cat["Concatenate → 512"]
-    mlp --> cat
-    cat --> h1["Linear 512→128<br/>ReLU + Dropout 0.3"]
-    h1 --> h2["Linear 128→5<br/>logits NM1-NM5"]
-    h2 --> sig["Sigmoid per slot"]
-    sig --> avg["Average of the 5 fold models"]
-    avg --> norm["Scaled to sum to 1<br/>→ variant_predictions"]
+    osu[".osu file"] --> of["extract_osu_features()<br/>rhythm snaps, run lengths, slider/SV, angles, windowed peaks"]
+    variants["beatmap_variants rows<br/>NM / HD / HR / DT"] --> vf["extract_variant_features()<br/>core NM stats, skill ratios, cross-mod sensitivity"]
+    of --> cat["Concatenate → 297 tabular features"]
+    vf --> cat
+    cat --> xgb["5-fold XGBoost<br/>multi_strategy = multi_output_tree"]
+    cat --> mlp["5-fold SmallMLP (pure-NumPy inference)<br/>StandardScaler → 256 → 128 → 5 (LayerNorm + SiLU)"]
+    xgb --> blend["50/50 blend & average per-slot probabilities (NM1-NM5)"]
+    mlp --> blend
+    blend --> norm["Scaled to sum to 1<br/>→ variant_predictions"]
 ```
 
-Each ResBlock has two kernel-5 convolutions with BatchNorm, ReLU, dropout 0.1, and a skip connection.
-A mask keeps the padding out of each layer and out of the pooling.
-The network has approximately 254,000 parameters.
+Both training and inference call the same `extract_features()` function with no dataset-wide normalization constants, eliminating training/serving skew. `tests/test_classifier_features.py` verifies exact feature agreement between the classifier database and the recommender database.
 
-The training uses these items:
-
-- A binary cross-entropy for each slot, because a map can be in more than one slot.
-- Random horizontal flips and vertical flips of the maps.
-- An exponential moving average of the weights (decay 0.999). The training checks and saves this average.
-
-The parser stores all vector channels, including `speed_change` and `time_diff_change`. Thus, the training reads them directly from the database.
-The training and the prediction divide `time_diff` and `time_diff_change` by the same `max_time_diff`.
-This value is in `models/fusion/fusion_config.json`. Thus, the training and the prediction always make the same inputs.
-The test `tests/test_classifier_features.py` in the repository root makes sure that the inputs are the same.
-
-When `populate.py` is complete, it runs `clean_multicategory_maps.sql`.
-This script removes the maps that are in more than one tournament slot.
-The option `--keep-multicategory` stops this step.
-To see these maps before they are removed, run `view_multicategory_maps.sql` in a database browser. I used DB Browser for SQLite.
+When `populate.py` is complete, it runs `clean_multicategory_maps.sql` on `curated_collection.db` (removing maps pooled in more than one slot) while keeping multi-slot maps in `expanded_collection.db` (`--keep-curated-multicategory` and `--clean-expanded-multicategory` override these defaults).
+To inspect multi-slot maps in either database, run `view_multicategory_maps.sql` in a database browser. I used DB Browser for SQLite.
 
 ### Beatmap Recommender
 
@@ -227,11 +200,10 @@ Do the two steps from the project root, in this sequence:
    The script inserts each file in its own transaction savepoint. Thus, one bad file cannot roll back the other files of a batch.
    The file `recommender_db_setup/populate_logs/populate_<timestamp>.csv` lists each file that needed resolution, that the script skipped, or that failed.
 
-2. `precompute_nm1-5.py` runs the fusion classifier on each NM variant. It stores the NM1 to NM5 probabilities.
+2. `precompute_nm1-5.py` runs the classifier on each NM variant. It stores the NM1 to NM5 probabilities.
    Each value is the probability of the slot, scaled so that the five values add up to 1.
-   If a GPU is available, the script uses it.
    - The script reads and writes the database in `DB_PATH` at the top of the file. Set it to the database that you filled in step 1.
-   - The script reads the model files in `beatmap_classifier/models/fusion/` in the repository root. `train_fusion.py` writes these files.
+   - The script reads the model files in `beatmap_classifier/models/classifier/` in the repository root. `train_classifier.py` writes these files.
    - The script also reads the NM/HD/HR/DT `beatmap_variants` rows of each map.
    - `SELECTION_MODE` selects the variants to classify:
      - `"pending"`: the variants that are not classified.

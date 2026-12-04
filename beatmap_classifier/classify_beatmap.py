@@ -1,14 +1,14 @@
 """
 Try the trained classifier on any beatmap. Enter a beatmap ID. The script
 downloads the .osu file from osu.direct and prints the NM1-NM5 probabilities
-of the fusion classifier.
+of the XGBoost classifier.
 """
 
 import os
 import tempfile
 import time
 
-import requests
+import httpx
 
 from beatmap_classifier.classifier.inference import (
     STAT_MODS,
@@ -29,7 +29,7 @@ from beatmap_recommender.recommender_db_setup.star_calculator import VersionAwar
 
 def download_beatmap(beatmap_id):
     """Return the .osu file of the beatmap from osu.direct, or None if the download fails."""
-    response = requests.get(f"{BASE_URL}/{beatmap_id}", headers=HEADERS, timeout=30)
+    response = httpx.get(f"{BASE_URL}/{beatmap_id}", headers=HEADERS, timeout=30, follow_redirects=True)
 
     if response.status_code != 200:
         print(f"Failed to download beatmap {beatmap_id}: HTTP {response.status_code}")
@@ -115,8 +115,10 @@ def main():
     star_calculator = VersionAwareOsuCalculator()
 
     print(f"\nLoaded models in {time.perf_counter() - start:.2f}s")
-    print(f"Using device: {classifier.device}")
-    print(f"Loaded {len(classifier.models)} fusion models.")
+    print(
+        f"Loaded {len(classifier.models)} XGBoost + {len(classifier.mlp_models)} MLP fold models "
+        f"({len(classifier.feature_names)} features, mlp_weight={classifier.mlp_weight:.2f})."
+    )
     print(f"Classes: {classifier.classes}")
 
     while True:

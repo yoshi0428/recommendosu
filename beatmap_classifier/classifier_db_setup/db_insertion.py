@@ -39,31 +39,6 @@ def insert_base_beatmap(conn, beatmap_data):
     )
 
 
-def insert_vectors(conn, beatmap_id, vectors):
-    """Insert the raw vectors of a beatmap, and keep their order (vector_index)."""
-    if not vectors:
-        return
-
-    conn.executemany(
-        """
-        INSERT OR REPLACE INTO beatmap_vectors (
-            beatmap_id,
-            vector_index,
-            x_diff,
-            y_diff,
-            time_diff,
-            length,
-            distance,
-            speed,
-            speed_change,
-            time_diff_change
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        [(beatmap_id, index, *vector[:8]) for index, vector in enumerate(vectors)],
-    )
-
-
 def insert_variant(conn, beatmap_id, mods, base_data, difficulty_result):
     """
     Insert one beatmap + mod combination, or update it if it exists.

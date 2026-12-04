@@ -1,31 +1,15 @@
 """
-Training/prediction consistency for the fusion classifier.
+Training/prediction consistency for the single-pass XGBoost classifier.
 
-beatmap_classifier/train_fusion.py trains the model. It builds its inputs
-from a classifier database (get_data() vectors, beatmap_variants rows) and
-the .osu files of the maps. Later, beatmap_recommender/recommender_db_setup/
-precompute_nm1-5.py makes the predictions for the website. It builds the same
-inputs again with beatmap_classifier/classifier/inference.py, from the
-recommender database and its own copies of the .osu files.
+beatmap_classifier/train_classifier.py trains the model from a classifier
+database (beatmap_variants rows) and the .osu files in beatmap_classifier/data.
+Later, beatmap_recommender/recommender_db_setup/precompute_nm1-5.py builds the
+same inputs with beatmap_classifier/classifier/inference.py from the recommender
+database and its own copies of the .osu files.
 
-If the two do not agree (a different order, scale, stats...), the model gets
-inputs that are unlike its training data. Nothing crashes, and the training
-accuracy still looks good, because training never runs inference. The only
-sign is worse NM1-NM5 probabilities on the site, without an error. This is
-called *training/serving skew*, and a test like this one is the usual way to
-find it.
-
-How the test works, for one tournament map from each of NM1-NM5:
-  * Training side: the functions of train_fusion.py on
-    beatmap_classifier/curated_collection.db and beatmap_classifier/data.
-  * Prediction side: inference.model_inputs() on the copy of the .osu file
-    in the recommender and its beatmap_variants rows, as precompute does.
-  * Compare the two.
-
-Needs beatmap_classifier/curated_collection.db, beatmap_recommender/dummy.db,
-the .osu files in beatmap_classifier/data and beatmap_recommender/data, and
-torch. It is marked slow (the classifier database takes about 6s to load).
-Run it with `pytest -m slow`.
+This test verifies that both sides produce identical feature vectors on real
+beatmaps from NM1-NM5, catching any training/serving skew between the two
+databases or file sets. Marked slow; run with `pytest -m slow`.
 """
 
 import hashlib
@@ -36,13 +20,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("torch")
+pytest.importorskip("xgboost")
 
-import torch  # noqa: E402
-
-from beatmap_classifier import train_fusion  # noqa: E402
-from beatmap_classifier.classifier import fusion, inference  # noqa: E402
-from beatmap_classifier.classifier.training_data import get_data, get_vector_normalization  # noqa: E402
+from beatmap_classifier import train_classifier  # noqa: E402
+from beatmap_classifier.classifier import features, inference  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CLASSIFIER_DB = PROJECT_ROOT / "beatmap_classifier" / "curated_collection.db"
@@ -58,7 +39,7 @@ pytestmark = [
     ),
 ]
 
-# One tournament map for each category, with the .osu file of the recommender and the MD5 of that file.
+# One tournament map for each category, with the .osu file of the recommender and its MD5.
 BEATMAPS = {
     "NM1": ("1001573", "64ac315bc3b8764cf0408acb8b10b2a3",
             "Ranked/2016/Cocoa, Chino, Rize, Chiya, Syaro, Maya, Megu - Honjitsu wa Makoto ni Rarirurein (Momochikun) [Extrarirurein].osu"),
@@ -73,26 +54,18 @@ BEATMAPS = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Loading both sides
-# ---------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def training():
-    """The data that train_fusion.load_dataset() builds the inputs of each map from. scope="module", because it takes seconds."""
-    X, _, beatmap_ids = get_data(str(CLASSIFIER_DB))
-    with sqlite3.connect(f"{CLASSIFIER_DB.as_uri()}?mode=ro", uri=True) as conn:
-        vector_normalization = get_vector_normalization(conn.cursor())
+    """The data that train_classifier.py reads for BEATMAPS."""
     return {
-        "vectors": dict(zip(map(str, beatmap_ids), X)),
-        "stats": train_fusion.variant_stats(CLASSIFIER_DB, [b for b, _, _ in BEATMAPS.values()]),
+        "stats": train_classifier.variant_stats(CLASSIFIER_DB, [b for b, _, _ in BEATMAPS.values()]),
         "files": {p.stem: p for p in CLASSIFIER_DATA.rglob("*.osu")},
-        "vector_normalization": vector_normalization,
     }
 
 
 @pytest.fixture(scope="module", params=list(BEATMAPS), ids=list(BEATMAPS))
 def pair(request, training):
-    """Return, for one beatmap, the inputs that training builds and the inputs that inference builds."""
+    """Return, for one beatmap, the feature vectors built on the training side and inference side."""
     label = request.param
     beatmap_id, md5, relative_path = BEATMAPS[label]
     path = DATA / relative_path
@@ -103,7 +76,6 @@ def pair(request, training):
     if training_file is None:
         pytest.skip(f"{beatmap_id}.osu not in beatmap_classifier/data")
 
-    # Prediction side: the beatmap_variants rows that precompute passes.
     with sqlite3.connect(f"{RECOMMENDER_DB.as_uri()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
         stats_by_mod = {
@@ -111,19 +83,12 @@ def pair(request, training):
             for row in conn.execute("SELECT * FROM beatmap_variants WHERE beatmap_id = ?", (beatmap_id,))
             if row["mods"] in inference.STAT_MODS
         }
-    classifier = inference.Classifier(
-        models=[], classes=[], normalization={},
-        vector_normalization=training["vector_normalization"], device=torch.device("cpu"),
-    )
-    pred_sequence, pred_tabular = inference.model_inputs(classifier, str(path), stats_by_mod)
 
     return {
         "label": label,
         "mods": set(stats_by_mod),
-        "train_sequence": fusion.rich_sequence(training_file),
-        "pred_sequence": pred_sequence,
-        "train_tabular": fusion.tabular_row(training["stats"].get(beatmap_id, {}), training["vectors"][beatmap_id]),
-        "pred_tabular": pred_tabular,
+        "train_features": features.extract_features(training_file, training["stats"].get(beatmap_id, {})),
+        "pred_features": inference.model_inputs(str(path), stats_by_mod),
     }
 
 
@@ -133,38 +98,19 @@ def describe(names, train, pred, mismatched):
     )
 
 
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
-def test_saved_vector_normalization_matches_training():
-    # get_data() calculates its scales from the training database. The copy that
-    # is saved with the model must be the same. If not, inference scales the
-    # vectors of the movement features differently from the training data.
-    config_path = inference.MODEL_DIR / "fusion_config.json"
+def test_saved_model_config_matches_current_features():
+    config_path = inference.MODEL_DIR / "config.json"
     if not config_path.exists():
-        pytest.skip("no trained model in models/fusion")
+        pytest.skip("no trained model in models/classifier")
     config = json.loads(config_path.read_text())
-    db = Path(config["info"].get("db", ""))
-    if not db.is_absolute():
-        db = PROJECT_ROOT / db
-    if not db.exists():
-        pytest.skip(f"training database {db} not found")
-    with sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True) as conn:
-        assert config["vector_normalization"] == get_vector_normalization(conn.cursor())
+    assert config["feature_names"] == list(features.FEATURE_NAMES)
 
 
 def test_recommender_has_every_mod(pair):
     assert pair["mods"] == set(inference.STAT_MODS)
 
 
-def test_rich_sequence_matches(pair):
-    train, pred = pair["train_sequence"], pair["pred_sequence"]
-    assert pred.shape == train.shape
-    bad = [name for c, name in enumerate(fusion.RICH_CHANNELS) if not np.allclose(train[:, c], pred[:, c], rtol=1e-5, atol=1e-6)]
-    assert not bad, f"{pair['label']}: rich channels differ: {bad}"
-
-
-def test_tabular_features_match(pair):
-    train, pred = pair["train_tabular"], pair["pred_tabular"]
+def test_features_match(pair):
+    train, pred = pair["train_features"], pair["pred_features"]
     mismatched = np.flatnonzero(~np.isclose(train, pred, rtol=1e-4, atol=1e-6))
-    assert not mismatched.size, "\n" + describe(fusion.TABULAR_FEATURES, train, pred, mismatched)
+    assert not mismatched.size, "\n" + describe(features.FEATURE_NAMES, train, pred, mismatched)
