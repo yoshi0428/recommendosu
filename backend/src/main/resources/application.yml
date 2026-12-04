@@ -1,0 +1,38 @@
+server:
+  port: ${PORT:8000}
+
+spring:
+  application:
+    name: recommendosu-backend
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: false
+
+logging:
+  level:
+    root: ${LOG_LEVEL:INFO}
+    org.apache.catalina: WARN
+    org.apache.coyote: WARN
+  file:
+    name: ${LOG_FILE:}
+  logback:
+    rollingpolicy:
+      max-file-size: 10MB
+      max-history: 5
+
+recommendosu:
+  db-path: ${DB_PATH:catalog/recommender.db}
+  app-db-path: ${APP_DB_PATH:catalog/app.db}
+  changelog-path: ${CHANGELOG_PATH:catalog/changelog.json}
+  osu-client-id: ${OSU_CLIENT_ID:}
+  osu-client-secret: ${OSU_CLIENT_SECRET:}
+  osu-redirect-uri: ${OSU_REDIRECT_URI:}
+  session-cookie-secure: ${SESSION_COOKIE_SECURE:false}
+  bot-api-key: ${BOT_API_KEY:}
+  played-maps-sync: ${PLAYED_MAPS_SYNC:true}
+  feedback-check: ${FEEDBACK_CHECK:true}
+  variant-table-cache: ${VARIANT_TABLE_CACHE:true}
+  update-scores-online: ${RECOMMENDOSU_UPDATE_SCORES_ONLINE:true}

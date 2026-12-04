@@ -41,14 +41,14 @@
 
 .audio-preview-icon-button:hover,
 .audio-preview-icon-button:focus-visible,
-.audio-preview-icon-button:active,
-.audio-preview-icon-button.active {
+.audio-preview-icon-button:active {
   color: var(--audio-preview-text-color) !important;
   background-color: transparent !important;
 }
 
 .audio-preview-icon-button.active {
   color: var(--audio-preview-accent-color) !important;
+  background-color: transparent !important;
 }
 
 .audio-preview-icon-button:disabled {

@@ -32,7 +32,7 @@ function ModOptions({ settings, updateSetting }) {
           className="mb-3"
         />
 
-        <div className="mod-options-checks d-flex flex-wrap gap-4">
+        <div className="mod-options-checks">
           <ModCheckboxes settings={settings} updateSetting={updateSetting} idPrefix="mod-" />
         </div>
       </Card.Body>

@@ -1,0 +1,116 @@
+package com.recommendosu.bot;
+
+import com.recommendosu.shared.Mods;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * {@code /help} embed copy and usage examples for Discord commands.
+ */
+public final class BotHelp {
+    private BotHelp() {}
+
+    public record Example(Map<String, Object> options, String note) {}
+
+    public record Field(String name, String value) {}
+
+    public record HelpParts(String title, String description, List<Field> fields) {}
+
+    public static final List<Example> EXAMPLES = List.of(
+            new Example(Map.of(), "Your recommendations with the website's default settings"),
+            new Example(ordered("user", "peppy"), "Recommendations for another player"),
+            new Example(ordered("stars", "6-6.5", "mods", "HDDT"), "6 to 6.5 stars, as HD, DT or HDDT"),
+            new Example(ordered("mods", "HR", "exact_mods", true, "bpm", "200+", "length", "<2:00"),
+                    "Exactly HR, 200 BPM or more, 2 minutes or shorter"),
+            new Example(ordered("pp", "400+", "hide", "Already played and recent plays"),
+                    "Maps worth 400 pp or more, without any you've played"),
+            new Example(ordered("status", "Loved", "year", "2015-2020"), "Loved maps from 2015 to 2020"),
+            new Example(ordered("mods", "~FL -DT", "ar", "<9.5"), "Allow FL, leave out DT, AR 9.5 or lower")
+    );
+
+    public static String formatExample(Map<String, Object> options) {
+        StringBuilder sb = new StringBuilder("/rec");
+        for (Map.Entry<String, Object> entry : options.entrySet()) {
+            sb.append(' ').append(entry.getKey()).append(": ").append(entry.getValue());
+        }
+        return sb.toString();
+    }
+
+    public static HelpParts helpEmbedParts() {
+        String description = """
+                `/rec` recommends maps similar to your top and recent plays, at your skill level. Every option is optional: with none, you get the same results as recommendosu.com with its default settings.
+
+                Run `/link` with your osu! username once, and `/rec` uses your account without you typing `user` each time."""
+                .strip();
+
+        List<Field> fields = List.of(
+                new Field("user", """
+                        The osu! username to recommend for. Defaults to the account you linked with `/link`.
+                        `user: peppy`""".strip()),
+                new Field("mods", """
+                        By default, maps come as NM, HD, HR, DT or any mix of those. EZ, HT and FL are left out.
+                        `HD DT` or `HDDT`: only versions made from these mods (HD, DT, HDDT)
+                        `exact_mods: True`: exactly the combination in `mods`, e.g. `mods: HDDT exact_mods: True` gives only HDDT (`=HDDT` is a shortcut for the same)
+                        Without plain mods, adjust the default instead:
+                        `-DT`: leave out anything with DT
+                        `~FL`: allow FL (also works for EZ and HT)
+                        Combine them: `~FL -DT`. \nMods: %s.""".strip().formatted(String.join(" ", Mods.INDIVIDUAL_MODS))),
+                new Field("hide",
+                        "Which maps to leave out. Default: **" + choiceName(BotOptions.HIDE_CHOICES, "played") + "**.\n"
+                                + String.join(" \u00b7 ", BotOptions.HIDE_CHOICES.keySet())),
+                new Field("status",
+                        "**" + choiceName(BotOptions.STATUS_CHOICES, "all") + "** (default), "
+                                + "**" + choiceName(BotOptions.STATUS_CHOICES, "ranked") + "** or **"
+                                + choiceName(BotOptions.STATUS_CHOICES, "loved") + "**."),
+                new Field(String.join(" \u00b7 ", BotOptions.RANGE_FILTER_NAMES), """
+                        Ranges, and every end is included:
+                        `6-6.5`: between 6 and 6.5
+                        `6+` or `>6`: 6 or more
+                        `<7` or `-7`: 7 or less
+                        `year: 2015`: one year only (a single number only works for `year`)
+                        `length` takes seconds or minutes:seconds, e.g. `1:30-3:00`
+                        `pp` is the pp for an SS, and `combo` the map's max combo.""".strip()),
+                new Field("Examples", formatExamples()),
+                new Field("Browsing and other commands", """
+                        **\u00ab 10 / Previous / Next / 10 \u00bb** move through the list. Only the person who ran `/rec` can use them, and they stop working after 10 minutes without a click.
+                        `/classify index: 12`: what #12 of your last `/rec` mostly tests (aim, streams, alt, tech, or speed & stamina). Also takes a beatmap link.
+                        `/link username: peppy`: use this account for `/rec` by default. `/unlink` removes it.
+                        `/changelog`: what's new on the website and in the bot.""".strip())
+        );
+
+        return new HelpParts("How to use /rec", description, fields);
+    }
+
+    private static String formatExamples() {
+        StringBuilder examplesText = new StringBuilder();
+        for (int i = 0; i < EXAMPLES.size(); i++) {
+            if (i > 0) {
+                examplesText.append('\n');
+            }
+            Example example = EXAMPLES.get(i);
+            examplesText.append('`').append(formatExample(example.options())).append("`\n").append(example.note());
+        }
+        return examplesText.toString();
+    }
+
+    private static String choiceName(Map<String, String> choices, String targetValue) {
+        return choices.entrySet().stream()
+                .filter(entry -> entry.getValue().equals(targetValue))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElse(targetValue);
+    }
+
+    private static Map<String, Object> ordered(Object... keyValues) {
+        if ((keyValues.length % 2) != 0) {
+            throw new IllegalArgumentException("Expected an even number of key/value arguments.");
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) {
+            map.put((String) keyValues[i], keyValues[i + 1]);
+        }
+        return map;
+    }
+}

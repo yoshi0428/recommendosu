@@ -1,16 +1,21 @@
-# The bot only talks to the backend over HTTP, so it needs none of the
-# backend's dependencies or databases. Built from the project root:
-#     docker compose --profile bot build bot
-FROM python:3.13-slim
+FROM maven:3.9-eclipse-temurin-25-alpine AS build
+WORKDIR /src
 
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+COPY pom.xml .
+COPY shared/pom.xml shared/pom.xml
+COPY backend/pom.xml backend/pom.xml
+COPY bot/pom.xml bot/pom.xml
+RUN mvn -q -B -pl shared,bot -am dependency:go-offline
 
+COPY shared/src shared/src
+COPY bot/src bot/src
+RUN mvn -q -B -pl bot -am package -DskipTests
+
+FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 
-COPY bot/requirements.txt bot/requirements.txt
-RUN pip install --no-cache-dir -r bot/requirements.txt
+COPY --from=build /src/bot/target/lib /app/lib
+COPY --from=build /src/bot/target/bot-*.jar /app/bot.jar
 
-COPY bot/ bot/
-
-CMD ["python", "-m", "bot"]
+ENV JAVA_OPTS="-XX:+UseSerialGC -Xms64m -Xmx256m"
+CMD ["sh", "-c", "exec java $JAVA_OPTS -jar /app/bot.jar"]

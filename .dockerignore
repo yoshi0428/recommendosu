@@ -7,15 +7,15 @@
 logs/
 
 # large recommender datasets
-beatmap_recommender/data/
-beatmap_recommender/data_audio/Loved
-beatmap_recommender/data_audio/Ranked
-beatmap_recommender/item_item_filtering/
+catalog/data/
+catalog/data_audio/Loved
+catalog/data_audio/Ranked
+catalog/*.jcache
 **/*.osu
 
 # The classifier's predictions are precomputed into the recommender database;
-# only the offline precompute_nm1-5.py imports beatmap_classifier.
-beatmap_classifier/
+# only the offline precompute_nm1-5.py imports classifier.
+classifier/
 
 # unused directories
 osdb_parse
@@ -26,6 +26,8 @@ _plans
 **/*.db
 **/*.db-shm
 **/*.db-wal
+**/*.db.cache
+**/*.db.cache.*
 **/*.sqlite
 **/*.sqlite3
 

@@ -4,7 +4,7 @@ import eslintConfigPrettier from "eslint-config-prettier";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/**"] },
+  { ignores: ["dist/**", "tests/**"] },
   js.configs.recommended,
   {
     files: ["**/*.{js,jsx}"],

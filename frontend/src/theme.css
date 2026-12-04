@@ -8,6 +8,14 @@
   --bs-btn-border-color: #8f969d;
 }
 
+/* Bootstrap's red outline buttons (#dc3545) have a contrast of 3.4:1 on the
+   dark page (#212529), below WCAG AA. Lighten to Bootstrap's dark-theme danger
+   emphasis (#ea868f, 6.0:1) while keeping the filled hover/active contrast. */
+.btn-outline-danger {
+  --bs-btn-color: #ea868f;
+  --bs-btn-border-color: #ea868f;
+}
+
 /* Thin, rounded scrollbars for the results list and the settings modal on
    desktop. Phones keep their native overlay scrollbars. */
 :root {

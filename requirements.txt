@@ -2,6 +2,5 @@ fastapi
 httpx
 numpy
 pydantic
-Requests
 tqdm
 uvicorn[standard]

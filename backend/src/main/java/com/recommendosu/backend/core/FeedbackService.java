@@ -1,0 +1,101 @@
+package com.recommendosu.backend.core;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.recommendosu.backend.config.RecommendOsuProperties;
+import com.recommendosu.backend.osu.OsuApiClient;
+import com.recommendosu.backend.osu.OsuApiClientFactory;
+import com.recommendosu.backend.store.FeedbackRepository;
+import com.recommendosu.shared.dto.FeedbackEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.function.Supplier;
+
+/** Website feedback logging and hourly Spring-scheduled play verification. */
+@Service
+public class FeedbackService {
+    private static final Logger log = LoggerFactory.getLogger(FeedbackService.class);
+
+    public static final Duration PLAY_WINDOW = Duration.ofDays(7);
+    public static final Duration CHECK_DELAY = Duration.ofHours(20);
+    public static final Duration RECENT_SCORES_WINDOW = Duration.ofHours(24);
+    public static final int RECENT_SCORES_LIMIT = 1000;
+    public static final long CHECK_INTERVAL_MS = 3_600_000L; // 1 hour (compile-time constant for @Scheduled)
+
+    private final FeedbackRepository feedbackRepo;
+    private final VariantTable catalog;
+    private final ScoreCollector scoreCollector;
+    private final Supplier<OsuApiClient> backgroundApiSupplier;
+    private final boolean scheduledCheckEnabled;
+
+    @Autowired
+    public FeedbackService(
+            RecommendOsuProperties props, FeedbackRepository feedbackRepo, VariantTable catalog,
+            ScoreCollector scoreCollector, OsuApiClientFactory apiClientFactory) {
+        this(feedbackRepo, catalog, scoreCollector, apiClientFactory::forBackground,
+                props.isFeedbackCheckEnabled() && props.hasClientCredentials());
+    }
+
+    public FeedbackService(
+            FeedbackRepository feedbackRepo, VariantTable catalog, ScoreCollector scoreCollector,
+            Supplier<OsuApiClient> backgroundApiSupplier) {
+        this(feedbackRepo, catalog, scoreCollector, backgroundApiSupplier, false);
+    }
+
+    private FeedbackService(
+            FeedbackRepository feedbackRepo, VariantTable catalog, ScoreCollector scoreCollector,
+            Supplier<OsuApiClient> backgroundApiSupplier, boolean scheduledCheckEnabled) {
+        this.feedbackRepo = feedbackRepo;
+        this.catalog = catalog;
+        this.scoreCollector = scoreCollector;
+        this.backgroundApiSupplier = backgroundApiSupplier;
+        this.scheduledCheckEnabled = scheduledCheckEnabled;
+    }
+
+    public void logEvent(long playerId, FeedbackEvent event) {
+        event.validate();
+        VariantTable.VariantIdentity identity = catalog.findVariant(event.variantId());
+        if (identity == null) {
+            throw new NoSuchElementException("Variant " + event.variantId() + " was not found.");
+        }
+        feedbackRepo.logFeedbackEvent(playerId, identity.beatmapId(), identity.mods(), event, Instant.now());
+    }
+
+    public void checkPlays(Instant now) {
+        Instant windowStart = now.minus(RECENT_SCORES_WINDOW), windowEnd = now.minus(CHECK_DELAY);
+        List<Long> duePlayers = feedbackRepo.findDueFeedbackPlayers(windowStart, windowEnd);
+        if (!duePlayers.isEmpty()) {
+            OsuApiClient api = backgroundApiSupplier.get();
+            for (long playerId : duePlayers) {
+                try {
+                    List<JsonNode> recent = ScoreCollector.fetchPaginated(
+                            api, "/users/" + playerId + "/scores/recent", RECENT_SCORES_LIMIT);
+                    scoreCollector.storePlayerScores(List.of(), recent);
+                    feedbackRepo.markFeedbackChecked(playerId, now, windowStart, windowEnd);
+                } catch (Exception e) {
+                    log.error("Player {}: fetch of recent scores for feedback check failed.", playerId, e);
+                }
+            }
+        }
+        feedbackRepo.updateFeedbackPlays(now, PLAY_WINDOW);
+    }
+
+    @Scheduled(fixedDelay = CHECK_INTERVAL_MS)
+    void scheduledCheckPlays() {
+        if (!scheduledCheckEnabled) {
+            return;
+        }
+        try {
+            checkPlays(Instant.now());
+        } catch (Exception e) {
+            log.error("Feedback check failed.", e);
+        }
+    }
+}

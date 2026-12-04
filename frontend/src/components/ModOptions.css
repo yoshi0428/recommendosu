@@ -2,11 +2,10 @@
    wraps (NM HD HR DT EZ / HT FL on phones). Each mod gets about 5rem at most,
    so on wide screens the mods spread out a little, not across the full card. */
 .mod-options-checks {
-  display: grid !important;
+  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(3.1rem, 1fr));
   max-width: 38rem;
-  row-gap: 0.5rem !important;
-  column-gap: 0.5rem !important;
+  gap: 0.5rem;
 }
 
 .mod-options-checks .form-check-inline {

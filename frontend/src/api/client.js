@@ -1,24 +1,35 @@
 const API_BASE = "/api/v1";
 
-// Make an Error from a failed response. Use the "detail" message of the
-// backend if the body has one. If not, name the request and the status.
+function formatDetail(detail) {
+  if (!Array.isArray(detail)) {
+    return detail;
+  }
+  return detail
+    .map((err) => `${err.loc?.join(".") ?? ""}: ${err.msg}`)
+    .join("\n");
+}
+
+// Make an Error from a failed response using the backend's "detail" field if present.
 async function responseError(response, request) {
   const data = await response.json().catch(() => null);
   return new Error(
-    data?.detail || `${request} failed with status ${response.status}`
+    formatDetail(data?.detail) || `${request} failed with status ${response.status}`
   );
+}
+
+async function apiJson(path, request, options) {
+  const response = await fetch(`${API_BASE}${path}`, options);
+  if (!response.ok) {
+    throw await responseError(response, request);
+  }
+  return response.json();
 }
 
 export async function getCurrentUser() {
   const response = await fetch(`${API_BASE}/auth/me`, {
     credentials: "include",
   });
-
-  if (!response.ok) {
-    return null;
-  }
-
-  return response.json();
+  return response.ok ? response.json() : null;
 }
 
 export async function logout() {
@@ -26,20 +37,13 @@ export async function logout() {
     method: "POST",
     credentials: "include",
   });
-
   if (!response.ok) {
     throw new Error("Failed to log out.");
   }
 }
 
-export async function getChangelog() {
-  const response = await fetch(`${API_BASE}/changelog`);
-
-  if (!response.ok) {
-    throw new Error(`Failed to load the changelog (status ${response.status}).`);
-  }
-
-  return response.json();
+export function getChangelog() {
+  return apiJson("/changelog", "Changelog request");
 }
 
 export function login() {
@@ -49,11 +53,10 @@ export function login() {
 export async function getRecommendations(body, options = {}) {
   const headers = {
     "Content-Type": "application/json",
+    ...(options.recommendationId && {
+      "X-Recommendation-Id": options.recommendationId,
+    }),
   };
-
-  if (options.recommendationId) {
-    headers["X-Recommendation-Id"] = options.recommendationId;
-  }
 
   const response = await fetch(`${API_BASE}/recommend`, {
     method: "POST",
@@ -63,16 +66,12 @@ export async function getRecommendations(body, options = {}) {
     signal: options.signal,
   });
 
-  // A recommendation that cancelRecommendation() cancelled ends with 204 and
-  // no body.
+  // A cancelled request ends with 204 and no body.
   if (response.status === 204) {
     return null;
   }
 
-  const contentType = response.headers.get("content-type") || "";
-
-  // If the backend takes too long, Nginx can return an HTML 504 page. Do not
-  // parse that HTML as JSON.
+  // If the backend takes too long, Nginx can return an HTML 504 page.
   if (response.status === 504) {
     throw new Error(
       "Recommendation generation took too long. " +
@@ -80,37 +79,22 @@ export async function getRecommendations(body, options = {}) {
     );
   }
 
-  // Parse the response as JSON only if the server says that it is JSON.
+  const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
-    const data = await response.json();
-
     if (!response.ok) {
-      const detail = Array.isArray(data.detail)
-        ? data.detail
-            .map((error) => {
-              const location = error.loc?.join(".") ?? "";
-              return `${location}: ${error.msg}`;
-            })
-            .join("\n")
-        : data.detail;
-
-      throw new Error(
-        detail || `Recommendation request failed with status ${response.status}`
-      );
+      throw await responseError(response, "Recommendation request");
     }
-
-    return data;
+    return response.json();
   }
 
-  // Any other response that is not JSON is unexpected, for example an HTML
-  // error page from the proxy. Report its status and type.
+  // Non-JSON proxy error page (e.g. HTML 502): report its status and type.
   throw new Error(
     `Recommendation request failed with status ${response.status}. ` +
       `Server returned ${contentType || "an unknown response type"}.`
   );
 }
 
-export async function getRecommendationPage(
+export function getRecommendationPage(
   recommendationId,
   offset,
   limit,
@@ -119,46 +103,26 @@ export async function getRecommendationPage(
   const params = new URLSearchParams({
     offset: String(offset),
     limit: String(limit),
+    ...(options.query && { q: options.query }),
   });
 
-  if (options.query) {
-    params.set("q", options.query);
-  }
-
-  const response = await fetch(
-    `${API_BASE}/recommend/${recommendationId}/page?${params}`,
-    {
-      credentials: "include",
-      signal: options.signal,
-    }
+  return apiJson(
+    `/recommend/${recommendationId}/page?${params}`,
+    "Recommendation page request",
+    { credentials: "include", signal: options.signal }
   );
-
-  if (!response.ok) {
-    throw await responseError(response, "Recommendation page request");
-  }
-
-  return response.json();
 }
 
-export async function cancelRecommendation(recommendationId) {
-  const response = await fetch(
-    `${API_BASE}/recommend/${recommendationId}/cancel`,
-    {
-      method: "POST",
-      credentials: "include",
-    }
+export function cancelRecommendation(recommendationId) {
+  return apiJson(
+    `/recommend/${recommendationId}/cancel`,
+    "Cancellation request",
+    { method: "POST", credentials: "include" }
   );
-
-  if (!response.ok) {
-    throw await responseError(response, "Cancellation request");
-  }
-
-  return response.json();
 }
 
-// Log what the user did with a recommendation. This hides network errors,
-// because the user does not need the log. With keepalive, the request
-// continues after the user leaves the page.
+// Log what the user did with a recommendation, ignoring network errors.
+// keepalive lets the request finish after the user navigates away.
 export async function sendFeedback(event) {
   try {
     await fetch(`${API_BASE}/feedback`, {

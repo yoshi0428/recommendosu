@@ -1,41 +1,35 @@
-import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentUser, logout } from "../api/client";
 
-// The auth state is one of:
-//   { status: "checking", user: null }  the first check did not end yet
-//   { status: "signedOut", user: null }
-//   { status: "signedIn", user }
-const CHECKING = { status: "checking", user: null };
-const SIGNED_OUT = { status: "signedOut", user: null };
-const signedIn = (user) => ({ status: "signedIn", user });
+const AUTH_QUERY_KEY = ["auth", "me"];
 
 export function useAuth() {
-  const [auth, setAuth] = useState(CHECKING);
+  const queryClient = useQueryClient();
 
-  useEffect(() => {
-    async function checkAuthentication() {
+  const { data: user = null, isPending } = useQuery({
+    queryKey: AUTH_QUERY_KEY,
+    queryFn: async () => {
       try {
-        const user = await getCurrentUser();
-        setAuth(user ? signedIn(user) : SIGNED_OUT);
+        return await getCurrentUser();
       } catch {
-        // If the backend does not answer, treat the user as logged out, so
-        // that the login screen shows.
-        setAuth(SIGNED_OUT);
+        // If the backend does not answer, treat the user as logged out so the login screen shows.
+        return null;
       }
-    }
+    },
+    staleTime: Infinity,
+  });
 
-    checkAuthentication();
-  }, []);
-
-  // If the server refuses, this throws, and the caller shows the error.
-  async function handleLogout() {
-    await logout();
-    setAuth(SIGNED_OUT);
-  }
+  // If the server refuses, this throws and the caller shows the error.
+  const logoutMutation = useMutation({
+    mutationFn: logout,
+    onSuccess: () => {
+      queryClient.setQueryData(AUTH_QUERY_KEY, null);
+    },
+  });
 
   return {
-    user: auth.user,
-    loading: auth.status === "checking",
-    logout: handleLogout,
+    user,
+    loading: isPending,
+    logout: () => logoutMutation.mutateAsync(),
   };
 }

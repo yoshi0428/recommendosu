@@ -1,5 +1,7 @@
 import { Component, useEffect } from "react";
-import { Button, Container } from "react-bootstrap";
+import { Button } from "react-bootstrap";
+
+import PageShell from "./PageShell";
 
 // The code sets this flag before the one automatic reload. Thus a page that
 // fails to load again shows the message, and does not reload forever.
@@ -79,22 +81,20 @@ class PageErrorBoundary extends Component {
     }
 
     return (
-      <div className="bg-dark text-light min-vh-100">
-        <Container className="py-5 text-center">
-          <h3 className="mb-3">This page didn't load</h3>
-          <p className="mb-4">
-            The site may have just been updated. Reloading usually fixes it.
-          </p>
-          <div className="d-flex justify-content-center gap-2">
-            <Button variant="outline-secondary" href="/">
-              Back to Recommendations
-            </Button>
-            <Button variant="primary" onClick={() => window.location.reload()}>
-              Reload
-            </Button>
-          </div>
-        </Container>
-      </div>
+      <PageShell containerClassName="text-center">
+        <h3 className="mb-3">This page didn't load</h3>
+        <p className="mb-4">
+          The site may have just been updated. Reloading usually fixes it.
+        </p>
+        <div className="d-flex justify-content-center gap-2">
+          <Button variant="outline-secondary" href="/">
+            Back to Recommendations
+          </Button>
+          <Button variant="primary" onClick={() => window.location.reload()}>
+            Reload
+          </Button>
+        </div>
+      </PageShell>
     );
   }
 }

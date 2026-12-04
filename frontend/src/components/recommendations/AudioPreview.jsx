@@ -64,10 +64,6 @@ const saveVolume = (volume) => {
 export const previewKeyOf = (recommendation) =>
   recommendation.variant_id ?? recommendation.beatmap_id;
 
-// Find the nearest row before (step -1) or after (step 1) the playing row that
-// has a different preview. The variants of one mapset share a preview, so the
-// search skips them. It also skips the rows that did not load yet (holes in
-// the list).
 // Play the audio if it is paused. If not, pause it.
 const playOrPause = (audio) => {
   if (audio.paused) {
@@ -83,6 +79,9 @@ const unloadAudio = (audio) => {
   audio.load();
 };
 
+// Find the nearest row before (step -1) or after (step 1) the playing row that
+// has a different preview. Variants of one mapset share a preview, so skip them
+// and any unloaded holes in the sparse playlist.
 const neighbour = (playlist, activeKey, step) => {
   if (!playlist || activeKey === null) return null;
 
@@ -111,6 +110,19 @@ const neighbour = (playlist, activeKey, step) => {
 const CLOSED = { phase: "closed", key: null, barVisible: false };
 const loadingPhase = (key, barVisible) => ({ phase: "loading", key, barVisible });
 const openPhase = (key) => ({ phase: "open", key, barVisible: true });
+
+function IconButton({ label, active = false, className = "", children, ...props }) {
+  return (
+    <button
+      type="button"
+      className={`audio-preview-icon-button btn${active ? " active" : ""}${className ? ` ${className}` : ""}`}
+      aria-label={label}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
 
 // Play one audio preview at a time for the whole page. The provider is above
 // the virtualized table. Thus the playback continues when its row scrolls out
@@ -258,34 +270,21 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
           role="region"
           aria-label="Audio preview"
         >
-          <button
-            type="button"
-            className="audio-preview-icon-button btn"
-            onClick={() => playRow(previous)}
-            disabled={!previous}
-            aria-label="Previous preview"
-          >
+          <IconButton label="Previous preview" onClick={() => playRow(previous)} disabled={!previous}>
             <SkipStartFill size={16} />
-          </button>
+          </IconButton>
 
-          <button
-            type="button"
-            className="audio-preview-icon-button audio-preview-play btn"
+          <IconButton
+            label={isPlaying ? "Pause preview" : "Play preview"}
+            className="audio-preview-play"
             onClick={togglePlayback}
-            aria-label={isPlaying ? "Pause preview" : "Play preview"}
           >
             {isPlaying ? <PauseFill size={22} /> : <PlayFill size={22} />}
-          </button>
+          </IconButton>
 
-          <button
-            type="button"
-            className="audio-preview-icon-button btn"
-            onClick={() => playRow(next)}
-            disabled={!next}
-            aria-label="Next preview"
-          >
+          <IconButton label="Next preview" onClick={() => playRow(next)} disabled={!next}>
             <SkipEndFill size={16} />
-          </button>
+          </IconButton>
 
           <label htmlFor="audio-preview-seek" className="visually-hidden">
             Audio progress
@@ -293,7 +292,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
           <input
             id="audio-preview-seek"
             type="range"
-            className="audio-preview-range audio-preview-seek flex-grow-1"
+            className="audio-preview-range flex-grow-1"
             style={{ "--fill": `${progress}%` }}
             min="0"
             max={duration || 0}
@@ -301,9 +300,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
             value={currentTime}
             onChange={(e) => {
               const newTime = Number(e.target.value);
-
               setCurrentTime(newTime);
-
               if (audioRef.current) {
                 audioRef.current.currentTime = newTime;
               }
@@ -316,15 +313,13 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
             <span className="audio-preview-duration"> / {formatAudioTime(duration)}</span>
           </span>
 
-          <button
-            type="button"
-            className="audio-preview-icon-button btn"
+          <IconButton
+            label={muted ? "Unmute preview" : "Mute preview"}
             onClick={() => setMuted((current) => !current)}
-            aria-label={muted ? "Unmute preview" : "Mute preview"}
             aria-pressed={muted}
           >
             {muted ? <VolumeMuteFill size={16} /> : <VolumeUpFill size={16} />}
-          </button>
+          </IconButton>
 
           <label htmlFor="audio-preview-volume" className="visually-hidden">
             Preview volume
@@ -341,24 +336,18 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
             onChange={(e) => changeVolume(Number(e.target.value))}
           />
 
-          <button
-            type="button"
-            className={`audio-preview-icon-button btn${repeat ? " active" : ""}`}
+          <IconButton
+            label="Repeat preview"
+            active={repeat}
             onClick={() => setRepeat((current) => !current)}
-            aria-label="Repeat preview"
             aria-pressed={repeat}
           >
             <ArrowRepeat size={16} />
-          </button>
+          </IconButton>
 
-          <button
-            type="button"
-            className="audio-preview-icon-button btn"
-            onClick={closePreview}
-            aria-label="Close audio preview"
-          >
+          <IconButton label="Close audio preview" onClick={closePreview}>
             <X size={20} />
-          </button>
+          </IconButton>
         </div>
       )}
     </AudioPreviewContext.Provider>

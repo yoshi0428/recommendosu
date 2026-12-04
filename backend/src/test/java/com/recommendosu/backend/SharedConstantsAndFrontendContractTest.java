@@ -1,0 +1,123 @@
+package com.recommendosu.backend;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.recommendosu.shared.JsonSupport;
+import com.recommendosu.shared.Mods;
+import com.recommendosu.shared.ScoringDefaults;
+import com.recommendosu.shared.dto.RecommendationSettings;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Mirrors {@code tests/test_shared_constants.py} and {@code tests/test_frontend_contract.py}:
+ * verifies Java backend constants ({@link Mods}, {@link ScoringDefaults}) agree with the React frontend
+ * and offline Python {@code populate.py} without drift.
+ */
+class SharedConstantsAndFrontendContractTest {
+
+    private static Path repoRoot() {
+        Path cwd = Path.of("").toAbsolutePath().normalize();
+        if (Files.isDirectory(cwd.resolve("frontend"))) {
+            return cwd;
+        }
+        return cwd.getParent();
+    }
+
+    @Test
+    void yearLimitsAndDefaultExcludedModsMatchFrontendAndPopulate() throws Exception {
+        Path root = repoRoot();
+        Path basicOptions = root.resolve("frontend/src/components/BasicOptions.jsx");
+        Path recJs = root.resolve("frontend/src/utils/recommendation.js");
+        Path modCheckboxes = root.resolve("frontend/src/components/ModCheckboxes.jsx");
+        Assumptions.assumeTrue(Files.isRegularFile(basicOptions), "frontend sources not present");
+
+        String basicSrc = Files.readString(basicOptions);
+        int jsMinYear = Integer.parseInt(extractJsConst(basicSrc, "MIN_YEAR"));
+        int jsMaxYear = Integer.parseInt(extractJsConst(basicSrc, "MAX_YEAR"));
+        assertEquals(Mods.MIN_BEATMAP_YEAR, jsMinYear);
+        assertEquals(Mods.MAX_BEATMAP_YEAR, jsMaxYear);
+
+        String recSrc = Files.readString(recJs);
+        assertEquals(Mods.DEFAULT_EXCLUDED_MODS, extractFirstStringList(extractJsConst(recSrc, "DEFAULT_EXCLUDED_MODS")));
+
+        String modSrc = Files.readString(modCheckboxes);
+        assertEquals(Mods.INDIVIDUAL_MODS, extractFirstStringList(extractJsConst(modSrc, "INDIVIDUAL_MODS")));
+        Set<Set<String>> jsCombinations = extractStringListSet(extractJsConst(modSrc, "MOD_COMBINATIONS"));
+        assertEquals(Mods.MOD_COMBINATIONS, jsCombinations);
+    }
+
+    @Test
+    void frontendDefaultSettingsMatchBackendAndPassValidation() throws Exception {
+        Path root = repoRoot();
+        Path recJs = root.resolve("frontend/src/utils/recommendation.js");
+        Assumptions.assumeTrue(Files.isRegularFile(recJs), "frontend recommendation.js not present");
+
+        Process checkNode = new ProcessBuilder("which", "node").start();
+        Assumptions.assumeTrue(checkNode.waitFor() == 0, "node is not installed");
+
+        String script = "const m = await import(" + JsonSupport.MAPPER.writeValueAsString(recJs.toUri().toString()) + ");"
+                + "console.log(JSON.stringify(m.createDefaultSettings()));";
+        Process p = new ProcessBuilder("node", "--input-type=module", "-e", script).start();
+        String stdout = new String(p.getInputStream().readAllBytes());
+        assertEquals(0, p.waitFor(), "node script failed");
+
+        JsonNode jsDefaults = JsonSupport.MAPPER.readTree(stdout);
+        RecommendationSettings backendDefaults = new RecommendationSettings();
+
+        // Feature weight tables match
+        for (var e : ScoringDefaults.DIFFICULTY_STD_FLOORS.entrySet()) {
+            assertEquals(e.getValue(), jsDefaults.get("difficulty_std_floors").get(e.getKey()).asDouble(), 1e-9);
+        }
+        for (var e : ScoringDefaults.DIFFICULTY_FEATURE_WEIGHTS.entrySet()) {
+            assertEquals(e.getValue(), jsDefaults.get("difficulty_feature_weights").get(e.getKey()).asDouble(), 1e-9);
+        }
+
+        // Scalar defaults match
+        assertEquals(backendDefaults.beatmapStatus, jsDefaults.get("beatmap_status").asText());
+        assertEquals(backendDefaults.topWeight, jsDefaults.get("top_weight").asDouble(), 1e-9);
+        assertEquals(backendDefaults.recentWeight, jsDefaults.get("recent_weight").asDouble(), 1e-9);
+        assertEquals(backendDefaults.ppWeight, jsDefaults.get("pp_weight").asDouble(), 1e-9);
+        assertEquals(backendDefaults.abilityTopWeight, jsDefaults.get("ability_top_weight").asDouble(), 1e-9);
+        assertEquals(backendDefaults.abilityRecentWeight, jsDefaults.get("ability_recent_weight").asDouble(), 1e-9);
+        assertEquals(backendDefaults.abilityPpWeight, jsDefaults.get("ability_pp_weight").asDouble(), 1e-9);
+        assertEquals(backendDefaults.recencyHalfLifeDays, jsDefaults.get("recency_half_life_days").asDouble(), 1e-9);
+
+        // Frontend default payload deserializes cleanly and passes backend validation
+        RecommendationSettings parsed = JsonSupport.MAPPER.treeToValue(jsDefaults, RecommendationSettings.class);
+        assertDoesNotThrow(parsed::normalizeAndValidate);
+    }
+
+    private static String extractJsConst(String src, String name) {
+        Matcher m = Pattern.compile("const\\s+" + Pattern.quote(name) + "\\s*=\\s*(.*?);", Pattern.DOTALL).matcher(src);
+        assertTrue(m.find(), name + " not found");
+        return m.group(1).trim();
+    }
+
+    private static java.util.List<String> extractFirstStringList(String expr) {
+        Matcher m = Pattern.compile("\"([^\"]*)\"").matcher(expr);
+        java.util.List<String> out = new java.util.ArrayList<>();
+        while (m.find()) out.add(m.group(1));
+        return out;
+    }
+
+    private static Set<Set<String>> extractStringListSet(String expr) {
+        Set<Set<String>> out = new HashSet<>();
+        Matcher outer = Pattern.compile("\\[([^\\[\\]]*)]").matcher(expr);
+        while (outer.find()) {
+            Set<String> combo = new HashSet<>();
+            Matcher inner = Pattern.compile("\"([^\"]*)\"").matcher(outer.group(1));
+            while (inner.find()) combo.add(inner.group(1));
+            if (!combo.isEmpty()) out.add(combo);
+        }
+        return out;
+    }
+}

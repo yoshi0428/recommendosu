@@ -30,6 +30,17 @@
   height: 58px;
 }
 
+.recommendation-cover-overlay {
+  background-color: rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.recommendation-cover:hover .recommendation-cover-overlay,
+.recommendation-cover-overlay.is-visible {
+  opacity: 1;
+}
+
 .recommendation-mobile-stats {
   display: none;
 }
@@ -65,6 +76,6 @@
 /* Touch screens cannot hover, so always show the play button on the covers. */
 @media (hover: none) {
   .recommendation-cover-overlay {
-    opacity: 1 !important;
+    opacity: 1;
   }
 }
