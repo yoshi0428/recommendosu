@@ -1,9 +1,29 @@
 [
   {
+    "date": "2026-12-04",
+    "title": "Java 25 + Spring Boot backend & JDA 5 Discord bot",
+    "changes": [
+      "Rewrote the live backend from Python + FastAPI to Java 25 + Spring Boot 3.5 (with Virtual Threads and ZGC) and the Discord bot to Java 25 + JDA 5, sharing DTOs, mod constants, and scoring defaults through a shared Maven module.",
+      "Typical recommendation requests on my PC dropped from ~420 ms to ~60 ms (~7x faster), worst-case requests (~3.01M variants) dropped from ~1.0s to ~195 ms (~5x faster), and fuzzy search dropped to ~12.7 ms (excluding osu! API calls).",
+      "Replaced the Python startup cache with a native-endian binary sidecar cache (.jcache, 258 MB vs 459 MB before) loaded via Java 25 FileChannel.map and MemorySegment, cutting cold rebuilds from ~14.4s to ~9.0s.",
+      "Reorganized the repo into backend/, bot/, shared/, catalog/, classifier/, frontend/tests/, and docs/ (with PERFORMANCE.md and RATIONALE.md), and added small frontend/nginx polish including a lazy-loaded home route, better dark-mode button contrast, HTTP/2, and static caching headers."
+    ]
+  },
+  {
+    "date": "2026-12-03",
+    "title": "split databases, simpler classifier, and TanStack frontend",
+    "changes": [
+      "Split the database into a strictly read-only immutable catalog (recommender.db) and a separate mutable runtime database (app.db) for player scores, play history, OAuth sessions/tokens, feedback events, and Discord /link records, making the Discord bot stateless and catalog swaps safe.",
+      "Added an on-disk memory-mapped startup cache so restarting the backend doesn't have to re-read all 3.1M variants from SQLite.",
+      "Simplified the NM1-5 classifier to a single-pass 50/50 ensemble of multi-output XGBoost and a small 2-layer tabular MLP (pure NumPy + XGBoost CPU inference with no PyTorch needed, and much faster precomputation).",
+      "Simplified the frontend with TanStack (@tanstack/react-query, @tanstack/react-virtual, and @tanstack/markdown), turning the About, Terms, and Privacy pages into plain Markdown files.",
+      "Cut score lookups down to a single fetch per request, simplified difficulty math, and centralized Discord bot command error handling."
+    ]
+  },
+  {
     "date": "2026-12-02",
     "title": "November 2026 maps",
     "changes": [
-      "Here are the only changes until the latter half of December 2026, since I'm dealing with the 4 final exams from my grad courses.",
       "Included Ranked/Loved maps from November 2026. Base beatmap count increased from 154190 to 155168.",
       "Added a search bar that appears after a recommendation request completes. It uses approximate string matching on the artist/title/version/creator fields."
     ]
