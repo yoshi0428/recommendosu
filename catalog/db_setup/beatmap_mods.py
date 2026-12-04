@@ -146,3 +146,57 @@ def get_modded_stats(base_data, result, mods):
         "pp_acc": result.pp_acc,
         "pp_flashlight": result.pp_flashlight,
     }
+
+
+MOD_ORDER = [
+    "EZ", "NF", "HT", "HD", "HR", "DT", "NC", "FL",
+    "DC", "SR", "NR",
+    "SD", "PF", "FI", "TC", "CO", "BL", "ST", "AC",
+    "AT", "CN", "RX", "AP", "SO",
+    "TP", "DA", "CL", "RD", "DS", "MR", "AL", "SW", "SG", "IN", "CS", "HO",
+    "1K", "2K", "3K", "4K", "5K", "6K", "7K", "8K", "9K", "10K",
+    "TR", "WG", "SI", "GR", "DF", "WU", "WD", "BR", "AD", "FF", "MU", "NS",
+    "MG", "RP", "AS", "FR", "BU", "MF", "SY", "DP", "BM",
+    "TD", "SV2",
+]
+KNOWN_MODS = sorted(MOD_ORDER, key=len, reverse=True)
+
+
+def parse_mod_string(mod_string):
+    cleaned = str(mod_string).replace(",", "").replace(" ", "").replace("+", "").strip().upper()
+    if not cleaned or cleaned == "NM":
+        return []
+    parsed = []
+    pos = 0
+    while pos < len(cleaned):
+        for mod in KNOWN_MODS:
+            if cleaned.startswith(mod, pos):
+                parsed.append(mod)
+                pos += len(mod)
+                break
+        else:
+            raise ValueError(f"Unknown mod string: {mod_string!r}, remaining={cleaned[pos:]!r}")
+    return parsed
+
+
+def canonicalize_mods(mods):
+    if mods is None:
+        return "NM"
+    if isinstance(mods, (list, tuple, set)):
+        parsed = []
+        for mod in mods:
+            m = str(mod).strip().upper()
+            if m and m != "NM":
+                parsed.extend(parse_mod_string(m))
+    else:
+        m = str(mods).strip().upper()
+        if not m or m == "NM":
+            return "NM"
+        parsed = parse_mod_string(m)
+    unique = set(parsed)
+    if not unique:
+        return "NM"
+    if "NC" in unique:
+        unique.discard("NC")
+        unique.add("DT")
+    return "".join(sorted(unique, key=MOD_ORDER.index))

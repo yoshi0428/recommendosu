@@ -1,5 +1,5 @@
 """
-Fast end-to-end tests for beatmap_recommender/recommender_db_setup/precompute_nm1-5.py.
+Fast end-to-end tests for catalog/db_setup/precompute_nm1-5.py.
 
 Verifies bulk stats loading, parallel .osu feature extraction, batched CPU
 prediction, status/clear handling for missing & unclassifiable maps, and
@@ -14,9 +14,9 @@ import sqlite3
 import numpy as np
 import pytest
 
-from beatmap_classifier.classifier import features, inference
+from classifier.core import features, inference
 
-PRECOMPUTE_PATH = Path(__file__).resolve().parents[1] / "beatmap_recommender/recommender_db_setup/precompute_nm1-5.py"
+PRECOMPUTE_PATH = Path(__file__).resolve().parents[2] / "catalog/db_setup/precompute_nm1-5.py"
 _spec = importlib.util.spec_from_file_location("precompute_nm1_5", PRECOMPUTE_PATH)
 precompute_mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(precompute_mod)

@@ -31,7 +31,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from beatmap_recommender.recommender_db_setup.parser import decode_osu_bytes
+from catalog.db_setup.parser import decode_osu_bytes
 
 BAD_IDS = {"0", "-1"}
 MD5_PATTERN = re.compile(r"^[0-9a-f]{32}$")
@@ -150,7 +150,7 @@ class ChecksumLookup:
         if cached is not None and cached["result"] != "error":
             return cached
 
-        from beatmap_recommender.api.osu_api_client import OsuAPINotFoundError
+        from catalog.db_setup.osu_api import OsuAPINotFoundError
 
         if self.client is None:
             self.client = self.client_factory()

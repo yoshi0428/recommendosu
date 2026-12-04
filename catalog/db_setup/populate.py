@@ -1,11 +1,11 @@
 """
 Build the split recommender databases from the .osu files under data/<Status>/<Year>/:
 
-  1. Immutable catalog DB (--db, default beatmap_recommender/dummy.db):
+  1. Immutable catalog DB (--db, default catalog/dummy.db):
      beatmaps, beatmap_variants, variant_predictions, classifier_prediction_status.
      Checkpointed and switched back to DELETE journal mode on completion so it is
      a self-contained file safe to mount read-only.
-  2. Mutable app DB (--app-db, default beatmap_recommender/app.db):
+  2. Mutable app DB (--app-db, default catalog/app.db):
      sessions, oauth_tokens, oauth_states, feedback_events, scores (+ indexes),
      played_beatmaps, played_beatmaps_sync, discord_links (idempotent — existing
      user data is preserved; pass --no-app-db to skip touching it).
@@ -28,13 +28,13 @@ populate_logs/populate_<timestamp>.csv.
 Usage (from the project root):
 
     # First, check the ID search. Nothing is written to a database.
-    python -m beatmap_recommender.recommender_db_setup.populate --resolve-only --seed-db beatmap_recommender/dummy.db
+    python -m catalog.db_setup.populate --resolve-only --seed-db catalog/dummy.db
 
     # Build a fresh catalog DB and initialize app.db alongside it.
-    python -m beatmap_recommender.recommender_db_setup.populate \
-        --db beatmap_recommender/fresh.db \
-        --app-db beatmap_recommender/app.db \
-        --seed-db beatmap_recommender/dummy.db
+    python -m catalog.db_setup.populate \
+        --db catalog/fresh.db \
+        --app-db catalog/app.db \
+        --seed-db catalog/dummy.db
 
 """
 
@@ -46,7 +46,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from beatmap_recommender.recommender_db_setup.beatmap_id_resolution import (
+from catalog.db_setup.beatmap_id_resolution import (
     DEFAULT_OVERRIDES_PATH,
     LOG_FIELDS,
     ChecksumLookup,
@@ -56,22 +56,22 @@ from beatmap_recommender.recommender_db_setup.beatmap_id_resolution import (
     scan_osu_files,
     write_log,
 )
-from beatmap_recommender.recommender_db_setup.beatmap_mods import calculate_difficulty
-from beatmap_recommender.recommender_db_setup.db_insertion import (
+from catalog.db_setup.beatmap_mods import calculate_difficulty
+from catalog.db_setup.db_insertion import (
     insert_base_beatmap,
     insert_variant,
 )
-from beatmap_recommender.recommender_db_setup.db_table_creation import (
+from catalog.db_setup.db_table_creation import (
     create_app_tables,
     create_catalog_tables,
 )
-from beatmap_recommender.recommender_db_setup.parser import parse_osu_file
-from beatmap_recommender.recommender_db_setup.star_calculator import VersionAwareOsuCalculator
+from catalog.db_setup.parser import parse_osu_file
+from catalog.db_setup.star_calculator import VersionAwareOsuCalculator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DATABASE_PATH = PROJECT_ROOT / "beatmap_recommender/dummy.db"
-APP_DATABASE_PATH = PROJECT_ROOT / "beatmap_recommender/app.db"
-ROOT_DIR = PROJECT_ROOT / "beatmap_recommender/data"
+DATABASE_PATH = PROJECT_ROOT / "catalog/dummy.db"
+APP_DATABASE_PATH = PROJECT_ROOT / "catalog/app.db"
+ROOT_DIR = PROJECT_ROOT / "catalog/data"
 LOG_DIR = Path(__file__).resolve().parent / "populate_logs"
 API_CACHE_PATH = LOG_DIR / "api_lookup_cache.json"
 NUM_WORKERS = 8
@@ -142,7 +142,7 @@ def process_difficulty(file_path):
 def make_api_client():
     """Return an authenticated osu! API client of the app."""
     # Import it only here, because AppOsuAPIClient needs the credentials in .env.
-    from beatmap_recommender.api.osu_api_client import AppOsuAPIClient as OsuAPIClient
+    from catalog.db_setup.osu_api import AppOsuAPIClient as OsuAPIClient
 
     client = OsuAPIClient()
     client.authenticate()

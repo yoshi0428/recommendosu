@@ -8,7 +8,97 @@ Table creation for the two split recommender databases:
     played_beatmaps, played_beatmaps_sync, discord_links.
 """
 
-from beatmap_recommender.database import APP_DB_SCHEMA
+APP_DB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id TEXT PRIMARY KEY,
+    player_id INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    session_id TEXT PRIMARY KEY,
+    player_id INTEGER NOT NULL,
+    access_token TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    FOREIGN KEY (session_id)
+        REFERENCES sessions(session_id)
+        ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state TEXT PRIMARY KEY,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS feedback_events (
+    event_id INTEGER PRIMARY KEY,
+    created_at REAL NOT NULL,
+    event_type TEXT NOT NULL,
+    player_id INTEGER NOT NULL,
+    for_player_id INTEGER NOT NULL,
+    recommendation_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    beatmap_id TEXT NOT NULL,
+    variant_id INTEGER NOT NULL,
+    mods TEXT NOT NULL,
+    final_score REAL,
+    played_at REAL,
+    played_mods TEXT,
+    played_rank TEXT,
+    checked_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS scores (
+    score_id TEXT PRIMARY KEY,
+    player_id INTEGER NOT NULL,
+    beatmap_id TEXT NOT NULL,
+    status TEXT,
+    score INTEGER,
+    max_combo INTEGER,
+    accuracy REAL,
+    pp REAL,
+    rank TEXT,
+    mods TEXT,
+    created_at TEXT,
+    source TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_scores_player
+    ON scores(player_id);
+
+CREATE INDEX IF NOT EXISTS idx_scores_beatmap
+    ON scores(beatmap_id);
+
+CREATE INDEX IF NOT EXISTS idx_scores_player_beatmap
+    ON scores(player_id, beatmap_id);
+
+CREATE INDEX IF NOT EXISTS idx_scores_player_created
+    ON scores(player_id, created_at);
+
+CREATE TABLE IF NOT EXISTS played_beatmaps (
+    player_id INTEGER NOT NULL,
+    beatmap_id TEXT NOT NULL,
+    play_count INTEGER NOT NULL,
+    PRIMARY KEY (player_id, beatmap_id)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS played_beatmaps_sync (
+    player_id INTEGER PRIMARY KEY,
+    synced_at TEXT NOT NULL,
+    beatmap_count INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS discord_links (
+    discord_user_id INTEGER PRIMARY KEY,
+    player_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    linked_at TEXT NOT NULL
+);
+"""
 
 
 def create_catalog_tables(conn):

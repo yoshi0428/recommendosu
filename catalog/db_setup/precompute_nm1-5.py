@@ -4,7 +4,7 @@ NM variant in the recommender database (variant_predictions), and the outcome
 of each attempt (classifier_prediction_status).
 
 Extracts single-pass .osu features in parallel across CPU workers and runs
-batched CPU inference via classifier/inference.py:classify_batch().
+batched CPU inference via classifier/core/inference.py:classify_batch().
 """
 
 import argparse
@@ -19,17 +19,17 @@ from pathlib import Path
 import numpy as np
 from tqdm import tqdm
 
-from beatmap_classifier.classifier import features
-from beatmap_classifier.classifier.inference import (
+from classifier.core import features
+from classifier.core.inference import (
     STAT_MODS,
     classify_batch,
     load_classifier,
 )
-from beatmap_recommender.core.classifier_influence import NM_LABELS
+NM_LABELS = ("NM1", "NM2", "NM3", "NM4", "NM5")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = PROJECT_ROOT / "beatmap_recommender/dummy.db"
-DATA_ROOT = PROJECT_ROOT / "beatmap_recommender/data"
+DB_PATH = PROJECT_ROOT / "catalog/dummy.db"
+DATA_ROOT = PROJECT_ROOT / "catalog/data"
 
 BATCH_SIZE = 2000
 NUM_WORKERS = os.cpu_count() or 8

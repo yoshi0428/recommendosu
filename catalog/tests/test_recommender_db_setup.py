@@ -1,5 +1,5 @@
 """
-Fast tests for beatmap_recommender/recommender_db_setup/{db_table_creation,populate}.py.
+Fast tests for catalog/db_setup/{db_table_creation,populate}.py.
 
 Verifies the immutable catalog DB vs. mutable app DB split:
   - create_catalog_tables creates ONLY catalog tables (no player/auth/feedback tables)
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from beatmap_recommender.recommender_db_setup import db_table_creation, populate
+from catalog.db_setup import db_table_creation, populate
 
 EXPECTED_CATALOG_TABLES = {
     "beatmaps",

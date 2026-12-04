@@ -7,7 +7,7 @@ legacy stacking that osu! uses for them. This makes their star rating too high.
 
 There is nothing to fake here: the purpose is to test how the *real*
 calculator treats *real* files. Thus these tests use two real beatmaps from
-beatmap_recommender/data, and compare with values checked on the osu!
+catalog/data, and compare with values checked on the osu!
 website:
 
     beatmap 1147  (2007, format v3)   5.06*  (unwrapped osu-tools-py: 6.56*)
@@ -26,14 +26,14 @@ import pytest
 # importorskip: import the module, or skip this full file if the module is missing.
 osu_tools = pytest.importorskip("osu_tools")
 
-from beatmap_recommender.recommender_db_setup.beatmap_mods import calculate_difficulty  # noqa: E402
-from beatmap_recommender.recommender_db_setup.star_calculator import (  # noqa: E402
+from catalog.db_setup.beatmap_mods import calculate_difficulty  # noqa: E402
+from catalog.db_setup.star_calculator import (  # noqa: E402
     VersionAwareOsuCalculator,
 )
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DATA_DIR = PROJECT_ROOT / "beatmap_recommender" / "data" / "Ranked"
-DUMMY_DB = PROJECT_ROOT / "beatmap_recommender" / "dummy.db"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = PROJECT_ROOT / "catalog" / "data" / "Ranked"
+DUMMY_DB = PROJECT_ROOT / "catalog" / "dummy.db"
 
 OLD_MAP = {
     "beatmap_id": "1147",
@@ -57,7 +57,7 @@ def require_map(beatmap):
     """Skip the test if the .osu file is missing. Fail if it is a different file."""
     path = beatmap["path"]
     if not path.exists():
-        pytest.skip(f"{path.name} not found in beatmap_recommender/data")
+        pytest.skip(f"{path.name} not found in catalog/data")
 
     # Make sure that the test does not check the wrong file without notice (for
     # example, a map that was updated and downloaded again with the same name).
@@ -132,7 +132,7 @@ def test_calculator_can_be_reused(calculator):
     assert len(results) == 1
 
 
-@pytest.mark.skipif(not DUMMY_DB.exists(), reason="beatmap_recommender/dummy.db not found")
+@pytest.mark.skipif(not DUMMY_DB.exists(), reason="catalog/dummy.db not found")
 @pytest.mark.parametrize("beatmap", [OLD_MAP, MODERN_MAP], ids=["v3", "v14"])
 def test_database_was_built_with_version_aware_stars(calculator, beatmap):
     """

@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from beatmap_recommender.recommender_db_setup.beatmap_mods import (
+from catalog.db_setup.beatmap_mods import (
     apply_bpm_mod,
     apply_length_mod,
     apply_mod_to_stat,
