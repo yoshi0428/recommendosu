@@ -1,139 +1,95 @@
 # Performance
 
-Two scripts in `/beatmap_recommender/benchmarks/` run the recommender offline.
-They use the scores that the database already has for a player. They do not send osu! API requests.
-By default, both scripts open `beatmap_recommender/recommender.local.db` read-only.
-Use `--db` for the catalog database, `--app-db` for a separate app database holding `scores` (defaults to `--db`), and `--player-id` for a different player.
+Two scripts in `beatmap_recommender/benchmarks/` run the recommender offline using scores already stored in the database (no osu! API requests).
+Use `--db` for the catalog database, `--app-db` for the separate `app.db` holding `scores` (defaults to `--db`), and `--player-id` for a different player.
 
 ```bash
-# per-stage timings of the worst case (no star bounds, every mod combination: ~3 million variants)
-PYTHONPATH=. python beatmap_recommender/benchmarks/profile_recommender.py
-
-# against split local databases (catalog + app.db)
+# Per-stage timings of the worst case (no star bounds, every mod: ~3.01M variants)
 PYTHONPATH=. python beatmap_recommender/benchmarks/profile_recommender.py \
-  --db beatmap_recommender/recommender.local.db \
-  --app-db beatmap_recommender/app.local.db
+  --db beatmap_recommender/recommender.vps.db \
+  --app-db beatmap_recommender/app.db
 
-# the same request under cProfile, or a typical request (the default settings) instead
-PYTHONPATH=. python beatmap_recommender/benchmarks/profile_recommender.py --cprofile
-PYTHONPATH=. python beatmap_recommender/benchmarks/profile_recommender.py --typical
+# Typical request (default settings) or cProfile breakdown
+PYTHONPATH=. python beatmap_recommender/benchmarks/profile_recommender.py \
+  --db beatmap_recommender/recommender.vps.db \
+  --app-db beatmap_recommender/app.db --typical
+PYTHONPATH=. python beatmap_recommender/benchmarks/profile_recommender.py \
+  --db beatmap_recommender/recommender.vps.db \
+  --app-db beatmap_recommender/app.db --cprofile
 
-# check that a change leaves every recommendation the same
-git stash
+# Verify that a change leaves every recommendation identical (freezes the clock)
 PYTHONPATH=. python beatmap_recommender/benchmarks/snapshot_recommender.py save before.pkl
-git stash pop
 PYTHONPATH=. python beatmap_recommender/benchmarks/snapshot_recommender.py save after.pkl
 PYTHONPATH=. python beatmap_recommender/benchmarks/snapshot_recommender.py compare before.pkl after.pkl
 ```
 
-cProfile makes code with millions of small calls slower.
-Use cProfile to find where the time goes. Use the plain timings to measure the time.
-
-The snapshot script freezes the clock.
-This is necessary because the weight of a score decreases with its age.
-Without this, two runs some minutes apart give slightly different scores.
+Use `--cprofile` to find hotspots and plain runs for timings (cProfile adds overhead to tight Python loops). Always measure production latency inside Docker through `asyncio.to_thread`, matching how FastAPI executes requests.
 
 ---
 
-### Where the time goes
+### Current In-Container Performance
 
-The table shows the worst-case request (~3.01 million variants, all mods, no star bounds) on my PC (specifications in the [README](README.md)).
-The measurement is the time of `recommend_player_sync` on Python 3.13:
+Measured inside the backend container (`python:3.15-slim`, `numpy 2.5.5`, `MALLOC_ARENA_MAX=1`, `OPENBLAS_NUM_THREADS=1`) on the development machine (Ryzen 7 5700X, specs in [README](README.md)) against the full 3.10M-variant catalog (`155,168` beatmaps) and benchmark player `10961031` (`2,628` stored scores, `364` seed maps):
 
-- *Original*: before optimization.
-- *Numpy scoring*: vectorized scoring over Python row dicts.
-- *Columns*: in-memory columnar `VariantTable` (`core/variant_table.py`).
-- *Cached data*: static NM candidates and classifier predictions preloaded at startup.
-- *Current*: split immutable catalog / `app.db`, in-memory player variant lookups, and mmap'd sidecar cache.
+#### Startup & Memory
 
-| Stage | Original | Numpy scoring | Columns | Cached data | Current |
-|---|---|---|---|---|---|
-| Content similarity (outside `rank_variants`) | | | ~0.9s | 0.27s | ~0.40-0.50s |
-| Load and filter candidates | 8.5s | 8.5s | 0.05s | 0.05s | 0.024s |
-| Classifier predictions | 0.5s | 0.5s | 0.3s | 0.02s | 0.015s |
-| Difficulty scores | 1.7s | 1.7s | 0.24s | 0.24-0.5s | 0.075s |
-| Score variants | 7.5s | 0.9s | 0.3s | 0.06s | 0.05s |
-| Sort and truncate | 14.0s | 8.5s | 1.1s | 0.58s | 0.50s |
-| **Total** | **~37s** | **~21.5s** | **~2.8s** | **~1.5s** | **~1.19s** |
-
-*(Content similarity grew slightly alongside the beatmap pool and player score history; `rank_variants` itself takes ~0.67s worst-case and ~0.08s typical.)*
-
-A typical request (default settings, ~212,000 variants for the benchmark player) runs in **~0.55–0.63s** in the container (down from ~3.2s originally).
-
-### Architecture and optimizations
-
-- **Vectorized scoring:** Scoring runs on numpy arrays. Beatmap-level and mod-level values (content similarity, classifier score, mod preference) are computed once per distinct beatmap or mod combination and indexed onto variants.
-- **Columnar `VariantTable` (`core/variant_table.py`):**
-  - All ~3.1M `beatmap_variants` rows, beatmap metadata, and NM1–NM5 predictions are stored as compact numpy columns and category codes rather than Python dicts.
-  - Candidate filters are boolean numpy masks instead of SQL `WHERE` clauses. `tests/test_variant_ranking.py` verifies parity with SQLite semantics.
-  - `VariantTable` also keeps O(1) lookup indexes (`beatmap_codes`, `nm_row_by_beatmap_code`) so candidate filtering and player profile lookups avoid rebuilding dictionaries or running chunked SQL queries.
-- **Lazy row materialization (`VariantRows`):**
-  - `rank_variants` returns a `VariantRows` view holding ranked row indices and score arrays.
-  - Dicts are built only for the requested page slice (~2 ms per 1,000 rows). A cached worst-case result takes ~0.12 GB instead of ~6 GB for 3 million dicts.
-- **Split immutable catalog vs. mutable `app.db` (`database.py`):**
-  - `recommender.db` (`DB_PATH`) contains only the immutable beatmap catalog (`beatmaps`, `beatmap_variants`, `variant_predictions`) and is opened strictly read-only (`mode=ro`) by the live backend.
-  - All mutable runtime state (`sessions`, `oauth_tokens`, `oauth_states`, `feedback_events`, `scores`, `played_beatmaps`, `played_beatmaps_sync`) lives in a single small WAL-mode database (`APP_DB_PATH`, default `beatmap_recommender/app.db`).
-  - Player seed maps, played variants, and category preferences query `scores` from `app.db` and resolve beatmap/variant stats and predictions directly from `VariantTable` in memory, eliminating cross-table SQLite JOINs and chunked `IN (...)` queries.
-  - Swapping in a recomputed `recommender.db` no longer touches or overwrites user scores or play history.
-- **On-disk columnar startup cache (`<db_path>.cache/`):**
-  - Reading 3.1M rows from SQLite into numpy columns and building `BeatmapSearchIndex` took **~14s locally** and **30-40s on the VPS**, causing noticeable downtime on every code deploy even when `recommender.db` had not changed.
-  - Because `recommender.db` is immutable at runtime, `VariantTable` and `BeatmapSearchIndex` are persisted atomically to a sidecar directory (`<db_path>.cache/`, ~459 MB) fingerprinted by `(CACHE_VERSION, size, mtime_ns, inode)`.
-  - Numeric/code columns and CSR search postings are loaded with `np.load(..., mmap_mode="r")`.
-  - **Cached startup (`load_variant_table` + `BeatmapSearchIndex`) takes ~0.21s** (full container boot including `import main`: **~0.85s**), and startup `VmRSS` dropped from **~610 MB** to **~173 MB** (151 MB anonymous + 23 MB file-backed).
-  - On a cache miss (first boot after swapping in a new `recommender.db`), the server rebuilds the cache automatically and calls `malloc_trim(0)` to release temporary Python objects. You can also pre-build the cache offline before restarting:
-    ```bash
-    PYTHONPATH=. python -m beatmap_recommender.core.variant_table \
-      --db beatmap_recommender/recommender.db
-    ```
-  - Set `VARIANT_TABLE_CACHE=0` to disable disk caching.
-- **Partial tie-break sorting:** `_descending_order` sorts on `final_score` alone and runs `np.lexsort` only on tied runs, rather than running a full multi-key `np.lexsort` over millions of rows.
-- **Content similarity:** Takes a single square root per candidate from the minimum squared distance, rather than per seed × candidate pair.
-
----
-
-### Python version and Docker image
-
-The backend uses the official **`python:3.13-slim`** image (357 MB, matching `bot/Dockerfile`).
-
-Earlier benchmarks compared official and `uv` (`python-build-standalone`) builds of Python 3.13 and 3.15 (with and without `PYTHON_JIT=1`), all on numpy 2.5.4:
-
-| | 3.13 official | 3.13 uv | 3.15 official | 3.15 uv | 3.15 uv, JIT on |
-|---|---|---|---|---|---|
-| Worst case, each result freed | 3.07s | 3.11s | 3.09s | 2.93s | 2.97s |
-| Worst case, earlier results kept alive | 3.12s | 2.91s | 3.10s | 2.99s | 3.21s |
-| Typical request (default settings) | 1.35s | 1.27s | 1.34s | 1.29s | 1.26s |
-| Building the variant table from SQLite | 13.0s | 13.0s | 13.0s | 13.4s | 11.3s |
-
-*(Measured before the cached-data and disk-cache rounds, so request times are higher than current numbers.)*
-
-- Request latency is unaffected by Python version or JIT because the remaining work runs in compiled numpy/BLAS code.
-- The 3.15 JIT only shaved ~13% off the one-time SQLite table build at startup. With the on-disk columnar cache reducing startup to ~0.21s, the custom `debian:trixie-slim` + `uv` + Python 3.15 JIT Dockerfile was no longer worth maintaining.
-
----
-
-### Memory allocator (`MALLOC_ARENA_MAX=1`)
-
-The server runs each recommendation in an `asyncio.to_thread` worker thread, whereas the benchmark scripts run on the main thread.
-Without tuning, glibc gives each worker thread its own malloc arena, which returns the recommender's large numpy temporaries (e.g. 64 MB seed × candidate distance batches) to the OS after each use. Every request then page-faults that memory back in, making production 2-3× slower than the benchmarks.
-
-`Dockerfile` sets `MALLOC_ARENA_MAX=1` so all threads share the main arena. Earlier in-container measurements through `asyncio.to_thread`:
-
-| | Default | `MALLOC_ARENA_MAX=1` |
-|---|---|---|
-| Content similarity | 1.4-2.1s | 0.23s |
-| Typical request | ~1.17s | ~0.48s |
-| Worst case | ~2.5s | ~1.33s |
-
-Current in-container measurements on `python:3.13-slim` with `MALLOC_ARENA_MAX=1`, split DBs (`recommender.local.db` + `app.local.db`), and the mmap'd cache (`asyncio.to_thread`):
-
-| Metric | Result |
+| Metric | Current |
 |---|---|
-| `load_variant_table()` + search index | **0.21s** |
-| Full app boot (`import main` + table + search index) | **0.85s** |
-| Startup memory (`VmRSS`) | **173 MB** (151 MB anon + 23 MB file-backed) |
-| Typical request (212k variants, mean of 5) | **0.63s** (`0.58s`–`0.70s`) |
-| Worst-case request (3.01M variants, mean of 3) | **1.38s** (`1.37s`–`1.40s`) |
+| Cached `load_variant_table()` + `BeatmapSearchIndex` | **0.20s** (`0.11s` search index + `0.09s` columns) |
+| Full container boot (`import main` + table + search index) | **0.68s** |
+| Cold cache build (after swapping in a new `recommender.db`) | **~14.4s** (`12.7s` SQLite load + `1.4s` search index + `0.25s` cache write) |
+| Startup memory (`VmRSS`) | **170 MB** (`147 MB` anonymous + `23 MB` file-backed) |
+| Peak memory after worst-case request (`VmHWM`) | **838 MB** |
+| Docker image size (`python:3.15-slim`) | **344 MB** |
 
-Sharing one arena lock is not a bottleneck here because `RECOMMENDATION_CONCURRENCY` caps concurrent requests and threads spend almost all of their time inside numpy rather than `malloc`.
+#### Request Latency (`asyncio.to_thread`)
 
-On the host (outside Docker), the multi-arena slowdown is smaller. Always measure server latency inside the container.
+| Stage | Typical (212k variants) | Worst Case (3.01M variants) |
+|---|---:|---:|
+| Seed maps + NM candidate pool (`150,592` maps) | 0.032s | 0.029s |
+| Content similarity (`364` seeds × `150,592` maps) | 0.262s | 0.270s |
+| Player profiles & preferences | ~0.04s | ~0.04s |
+| Candidate filters | 0.022s | 0.027s |
+| Classifier predictions | 0.009s | 0.039s |
+| Difficulty scores | 0.006s | 0.070s |
+| Score variants | 0.016s | 0.050s |
+| Sort and truncate | 0.022s | 0.501s |
+| **`rank_variants` subtotal** | **0.076s** | **0.687s** |
+| **Total `recommend_player_sync`** | **~0.42s** (`0.40s`–`0.44s`) | **~1.00s** (`0.99s`–`1.02s`) |
+
+*(Request times exclude osu! API score refreshes, which are cached for 2 minutes.)*
+
+---
+
+### Architecture Behind Current Performance
+
+- **Columnar `VariantTable` (`beatmap_recommender/core/variant_table.py`):** All ~3.10M `beatmap_variants` rows, beatmap metadata, and NM1–NM5 classifier predictions are stored as compact numpy arrays and integer category codes with O(1) lookup indexes (`beatmap_codes`, `nm_row_by_beatmap_code`). Filtering uses boolean numpy masks rather than SQL `WHERE` clauses.
+- **Lazy row materialization (`VariantRows`):** `rank_variants` returns a lightweight view holding ranked row indices and score arrays; response dicts are materialized only for the requested page slice (~2 ms per 1,000 rows).
+- **Split immutable catalog vs. mutable `app.db` (`database.py`):** `recommender.db` (`DB_PATH`) holds only immutable catalog tables and is opened read-only (`mode=ro`). Mutable runtime state (`scores`, `played_beatmaps`, `sessions`, `oauth_tokens`, `feedback_events`, `discord_links`) lives in `app.db` (`APP_DB_PATH`). Player lookups fetch `scores` once per request and resolve variant stats/predictions from `VariantTable` in RAM.
+- **On-disk mmap'd startup cache (`<db_path>.cache/`):** `VariantTable` and `BeatmapSearchIndex` persist atomically to a sidecar directory (~459 MB) fingerprinted by `(CACHE_VERSION, size, mtime_ns, inode)` and load via `np.load(..., mmap_mode="r")`. Rebuilds automatically on catalog replacement (or pre-build offline with `PYTHONPATH=. python -m beatmap_recommender.core.variant_table --db beatmap_recommender/recommender.db`). Set `VARIANT_TABLE_CACHE=0` to disable.
+- **Vectorized math & partial tie-break sort:** Beatmap- and mod-level terms are computed once per distinct beatmap/mod and indexed onto variants; difficulty scoring accumulates weighted squared z-scores in-place in `float32`; `_descending_order` sorts on `final_score` and runs `np.lexsort` only on tied runs.
+
+---
+
+### Docker & Python Configuration
+
+All configurations below were benchmarked inside Docker on the same 3.10M-variant catalog and mmap'd cache (`asyncio.to_thread`, mean of 5 typical / 3 worst-case runs after warmup):
+
+| Configuration | Python | Image | Boot | Startup RSS | Peak HWM | Typical | Worst Case |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`python:3.15-slim` + `ARENA=1` + `OPENBLAS=1` (active)** | 3.15.0 | 344 MB | **0.68s** | **170 MB** | **838 MB** | **0.41–0.43s** | **0.99–1.02s** |
+| `python:3.14-slim` + `ARENA=1` + `OPENBLAS=1` | 3.14.10 | 341 MB | 0.65s | 168 MB | 853 MB | 0.42s | 1.01–1.02s |
+| `python:3.13-slim` + `ARENA=1` + `OPENBLAS=1` | 3.13.16 | 337 MB | 0.61s | 178 MB | 865 MB | 0.43s | 1.03s |
+| `python:3.14-slim` + `ARENA=1` + `OPENBLAS=2` | 3.14.10 | 341 MB | 0.65s | 167 MB | 852 MB | 0.43s | 1.00s |
+| `python:3.15-slim` + `ARENA=1` (default OpenBLAS) | 3.15.0 | 344 MB | 0.71s | 171 MB | 839 MB | 0.57s | 1.17s |
+| `python:3.15-slim` + `ARENA=1` + `PYTHON_JIT=1` | 3.15.0 | 344 MB | 0.67s | 170 MB | 841 MB | 0.59s | 1.21s |
+| `python:3.14-slim` + `ARENA=1` (default OpenBLAS) | 3.14.10 | 341 MB | 0.66s | 166 MB | 854 MB | 0.58s | 1.22s |
+| `python:3.13-slim` + `ARENA=1` (default OpenBLAS) | 3.13.16 | 337 MB | 0.70s | 178 MB | 864 MB | 0.59s | 1.28s |
+| `python:3.13-slim` (default glibc, no `ARENA_MAX`) | 3.13.16 | 337 MB | 0.69s | 178 MB | 955 MB | 0.56s | 1.20s |
+| `python:3.13-slim` + `libjemalloc2` + `OPENBLAS=1` | 3.13.16 | 339 MB | 0.64s | 190 MB | 883 MB | 0.46s | 1.13s |
+| `python:3.14-slim` + `libjemalloc2` (default OpenBLAS) | 3.14.10 | 342 MB | 0.66s | 177 MB | 870 MB | 0.60s | 1.25s |
+
+Key takeaways reflected in [Dockerfile](Dockerfile):
+- **`OPENBLAS_NUM_THREADS=1`** is the biggest win (**~30% faster typical requests**, **~20% faster worst-case**): default multi-threaded OpenBLAS spends ~170 ms waking/synchronizing worker threads on the small batched distance GEMMs in `content_similarity`, and also competes with concurrent `asyncio.to_thread` requests.
+- **`MALLOC_ARENA_MAX=1`** keeps peak memory ~35–90 MB lower (`838–853 MB` vs `887–955 MB` with default glibc arenas) and prevents per-thread arena fragmentation across `asyncio.to_thread` workers; `libjemalloc2` was slower and used more RSS.
+- **`python:3.15-slim`** slightly edges out `3.14-slim` and `3.13-slim` on both latency and memory while keeping a clean official slim image with prebuilt wheels (`PYTHON_JIT=1` has no benefit since runtime is dominated by compiled numpy/BLAS).
