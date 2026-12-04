@@ -2,6 +2,7 @@ import asyncio
 import os
 import secrets
 import uuid
+from datetime import datetime, timezone
 from urllib.parse import quote
 
 from fastapi import APIRouter, Header, HTTPException, Query
@@ -11,7 +12,7 @@ from beatmap_recommender.api.osu_api_client import OsuAPIClient, OsuAPINotFoundE
 from beatmap_recommender.auth.osu_oauth import get_application_access_token
 from beatmap_recommender.core.classifier_influence import NM_LABELS
 from beatmap_recommender.core.variant_table import get_variant_table
-from beatmap_recommender.database import connect_db
+from beatmap_recommender.database import app_db, connect_db
 from beatmap_recommender.routes.common import (
     API_PREFIX,
     BOT_RECOMMENDATION_PAGE_SIZE,
@@ -22,6 +23,8 @@ from beatmap_recommender.routes.common import (
 )
 from beatmap_recommender.routes.schemas import (
     BotClassifyResponse,
+    BotLinkDeleteResponse,
+    BotLinkRequest,
     BotPlayerResponse,
     RecommendationPageResponse,
     RecommendationResponse,
@@ -174,3 +177,66 @@ async def bot_classify(beatmap_id: str, bot_key: str | None = Header(default=Non
         "star_rating": float(table.columns["star_rating"][nm_row]),
         "predictions": {label: float(table.nm_predictions[code, i]) for i, label in enumerate(NM_LABELS)},
     }
+
+
+@router.get(
+    "/links/{discord_user_id}",
+    response_model=BotPlayerResponse,
+    summary="Get the osu! account linked to a Discord user",
+)
+def bot_get_link(discord_user_id: int, bot_key: str | None = Header(default=None, alias="X-Bot-Key")):
+    require_bot(bot_key)
+
+    with app_db() as conn:
+        row = conn.execute(
+            "SELECT player_id, username FROM discord_links WHERE discord_user_id = ?",
+            (discord_user_id,),
+        ).fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="No linked osu! account.")
+
+    return {"player_id": row["player_id"], "username": row["username"]}
+
+
+@router.put(
+    "/links/{discord_user_id}",
+    response_model=BotPlayerResponse,
+    summary="Link a Discord user to an osu! account",
+)
+def bot_set_link(
+    discord_user_id: int,
+    body: BotLinkRequest,
+    bot_key: str | None = Header(default=None, alias="X-Bot-Key"),
+):
+    require_bot(bot_key)
+
+    with app_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO discord_links (discord_user_id, player_id, username, linked_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (discord_user_id) DO UPDATE SET
+                player_id = excluded.player_id,
+                username = excluded.username,
+                linked_at = excluded.linked_at
+            """,
+            (discord_user_id, body.player_id, body.username, datetime.now(timezone.utc).isoformat()),
+        )
+
+    return {"player_id": body.player_id, "username": body.username}
+
+
+@router.delete(
+    "/links/{discord_user_id}",
+    response_model=BotLinkDeleteResponse,
+    summary="Remove a Discord user's linked osu! account",
+)
+def bot_delete_link(discord_user_id: int, bot_key: str | None = Header(default=None, alias="X-Bot-Key")):
+    require_bot(bot_key)
+
+    with app_db() as conn:
+        cursor = conn.execute("DELETE FROM discord_links WHERE discord_user_id = ?", (discord_user_id,))
+        deleted = cursor.rowcount > 0
+
+    return {"deleted": deleted}

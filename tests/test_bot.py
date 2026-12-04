@@ -14,7 +14,6 @@ import pytest
 
 from bot.api import BackendClient, BackendError
 from bot.help import EXAMPLES, help_embed_parts
-from bot.links import LinkStore
 from bot.options import (
     HIDE_CHOICES,
     HIDE_OPTIONS,
@@ -453,39 +452,41 @@ def test_view_fetches_chunks_and_clamps_jumps():
 
 
 # ---------------------------------------------------------------------------
-# /link storage
+# /link storage (via BackendClient -> /api/v1/bot/links)
 # ---------------------------------------------------------------------------
-def test_link_store(tmp_path):
-    store = LinkStore(tmp_path / "nested" / "links.db")
+def test_backend_client_link_crud():
+    links = {}
 
-    assert store.get(1) is None
+    def handler(request):
+        user_id = int(request.url.path.rsplit("/", 1)[-1])
+        if request.method == "GET":
+            if user_id not in links:
+                return httpx.Response(404, json={"detail": "No linked osu! account."})
+            return httpx.Response(200, json=links[user_id])
+        if request.method == "PUT":
+            links[user_id] = json.loads(request.content)
+            return httpx.Response(200, json=links[user_id])
+        if request.method == "DELETE":
+            return httpx.Response(200, json={"deleted": links.pop(user_id, None) is not None})
+        return httpx.Response(405)
 
-    store.set(1, 100, "first")
-    store.set(1, 200, "relinked")
-    store.set(2, 300, "other")
+    async def go():
+        client = BackendClient("http://backend", "secret", transport=httpx.MockTransport(handler))
+        try:
+            assert await client.get_link(1) is None
+            await client.set_link(1, 100, "first")
+            await client.set_link(1, 200, "relinked")
+            await client.set_link(2, 300, "other")
+            assert await client.get_link(1) == (200, "relinked")
+            assert await client.get_link(2) == (300, "other")
+            assert await client.delete_link(1) is True
+            assert await client.get_link(1) is None
+            assert await client.delete_link(1) is False
+            assert await client.get_link(2) == (300, "other")
+        finally:
+            await client.aclose()
 
-    assert store.get(1) == (200, "relinked")
-    assert store.get(2) == (300, "other")
-    store.close()
-
-    # The links stay after a restart.
-    reopened = LinkStore(tmp_path / "nested" / "links.db")
-    assert reopened.get(1) == (200, "relinked")
-    reopened.close()
-
-
-def test_unlink(tmp_path):
-    store = LinkStore(tmp_path / "links.db")
-    store.set(1, 100, "first")
-    store.set(2, 300, "other")
-
-    assert store.delete(1) is True
-    assert store.get(1) is None
-    # Only the link of that user is deleted.
-    assert store.get(2) == (300, "other")
-    # There is nothing more to delete.
-    assert store.delete(1) is False
-    store.close()
+    run(go())
 
 
 # ---------------------------------------------------------------------------

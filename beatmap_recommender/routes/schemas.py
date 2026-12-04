@@ -110,6 +110,15 @@ class BotPlayerResponse(BaseModel):
     username: str
 
 
+class BotLinkRequest(BaseModel):
+    player_id: int
+    username: str
+
+
+class BotLinkDeleteResponse(BaseModel):
+    deleted: bool
+
+
 class BotClassifyResponse(BaseModel):
     beatmap_id: str
     beatmapset_id: str | None

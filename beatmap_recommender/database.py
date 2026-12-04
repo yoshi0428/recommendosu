@@ -111,6 +111,13 @@ CREATE TABLE IF NOT EXISTS played_beatmaps_sync (
     synced_at TEXT NOT NULL,
     beatmap_count INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS discord_links (
+    discord_user_id INTEGER PRIMARY KEY,
+    player_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    linked_at TEXT NOT NULL
+);
 """
 
 

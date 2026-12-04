@@ -48,7 +48,5 @@ services:
     environment:
       DISCORD_TOKEN: ${DEV_DISCORD_TOKEN:-}
       BOT_DEV_GUILD_ID: ${DEV_BOT_GUILD_ID:-}
-    volumes:
-      - ./bot/data-dev:/app/bot/data
     # Without DEV_DISCORD_TOKEN it can't log in; don't retry forever.
     restart: "no"

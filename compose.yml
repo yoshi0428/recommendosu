@@ -40,9 +40,6 @@ services:
       # Production registers its commands everywhere, even if .env has a
       # BOT_DEV_GUILD_ID; only the dev bot (compose.local.yml) sets one.
       BOT_DEV_GUILD_ID: ""
-    volumes:
-      # /link's Discord user -> osu! player table.
-      - ./bot/data:/app/bot/data
     depends_on:
       - backend
     restart: unless-stopped

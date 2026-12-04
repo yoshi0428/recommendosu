@@ -1,15 +1,14 @@
 """
-recommendosu Discord bot: /rec, /link and /classify.
+recommendosu Discord bot: /rec, /link, /unlink, /classify, /changelog, /help.
 
-The bot is a separate process. It uses the /api/v1/bot endpoints of the
-backend over HTTP, so it never loads the recommender database. To run it,
-use `python -m bot` from the project root.
+The bot is a stateless process. It talks to the backend's /api/v1/bot endpoints
+over HTTP (including /link storage in app.db), so it holds no local database.
+To run it, use `python -m bot` from the project root.
 
 Environment:
     DISCORD_TOKEN      the bot's token from the Discord developer portal
     BOT_API_KEY        the same value as the backend's BOT_API_KEY
     BOT_BACKEND_URL    default http://backend:8000 (the compose service)
-    BOT_LINKS_DB       default bot/data/links.db
     BOT_DEV_GUILD_ID   optional. Sync the commands to this server only. The
                        update is instant, not within about an hour.
 """
@@ -17,14 +16,12 @@ Environment:
 import logging
 import math
 import os
-from pathlib import Path
 
 import discord
 from discord import app_commands
 
 from bot.api import BackendClient, BackendError
 from bot.changelog import changelog_parts
-from bot.links import LinkStore
 from bot.help import help_embed_parts
 from bot.options import (
     HIDE_CHOICES,
@@ -46,12 +43,9 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-BOT_DIR = Path(__file__).resolve().parent
-
 RECOMMENDATIONS_PER_PAGE = 5
 # The number of rows that the bot fetches from the backend at a time: 10 pages.
-# The first response of the backend has the same number
-# (BOT_RECOMMENDATION_PAGE_SIZE in main.py).
+# Matches BOT_RECOMMENDATION_PAGE_SIZE in beatmap_recommender/routes/common.py.
 RECOMMENDATION_CHUNK_SIZE = 50
 # The buttons stop working after this many seconds without a click.
 VIEW_TIMEOUT_SECONDS = 10 * 60
@@ -63,12 +57,11 @@ SITE_URL = "https://recommendosu.com"
 
 
 class RecommendOsuBot(discord.Client):
-    def __init__(self, backend: BackendClient, links: LinkStore, dev_guild_id: int | None):
+    def __init__(self, backend: BackendClient, dev_guild_id: int | None):
         # Slash commands need no privileged intents (special Discord permissions).
         super().__init__(intents=discord.Intents.default())
         self.tree = app_commands.CommandTree(self)
         self.backend = backend
-        self.links = links
         self.dev_guild_id = dev_guild_id
         # Discord user ID -> the recommendation_id of the last /rec of the user,
         # so that /classify can take an index. This is in memory only, so a
@@ -88,7 +81,6 @@ class RecommendOsuBot(discord.Client):
 
     async def close(self):
         await self.backend.aclose()
-        self.links.close()
         await super().close()
 
 
@@ -282,46 +274,34 @@ def register_commands(bot: RecommendOsuBot):
         length: str | None = None,
         combo: str | None = None,
     ):
-        linked = bot.links.get(interaction.user.id)
+        # Validate options before deferring so mistakes get an ephemeral reply
+        # via on_command_error without leaving a public "thinking" message.
+        settings = build_settings(
+            player_id=None,
+            mods=mods,
+            exact_mods=exact_mods,
+            hide=hide.value if hide else None,
+            status=status.value if status else None,
+            year=year, stars=stars, bpm=bpm, pp=pp, cs=cs,
+            ar=ar, od=od, length=length, combo=combo,
+        )
 
+        linked = await bot.backend.get_link(interaction.user.id)
         if user is None and linked is None:
-            await interaction.response.send_message(
-                "Link your osu! account with `/link`, or pass `user`.",
-                ephemeral=True,
-            )
-            return
-
-        # Check the options before the defer, so that a mistake gets a private reply.
-        try:
-            settings = build_settings(
-                player_id=None,
-                mods=mods,
-                exact_mods=exact_mods,
-                hide=hide.value if hide else None,
-                status=status.value if status else None,
-                year=year, stars=stars, bpm=bpm, pp=pp, cs=cs,
-                ar=ar, od=od, length=length, combo=combo,
-            )
-        except OptionError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
-            return
+            raise OptionError("Link your osu! account with `/link`, or pass `user`.")
 
         await interaction.response.defer(thinking=True)
 
-        try:
-            if user is None:
-                player_id, username = linked
-            else:
-                player = await bot.backend.get_player(user)
-                player_id, username = player["player_id"], player["username"]
+        if user is None:
+            player_id, username = linked
+        else:
+            player = await bot.backend.get_player(user)
+            player_id, username = player["player_id"], player["username"]
 
-            settings["player_id"] = player_id
-            # /rec for your own linked account (with or without `user`) keeps your full play history.
-            own_account = linked is not None and player_id == linked[0]
-            result = await bot.backend.recommend(settings, interaction.user.id, linked=own_account)
-        except BackendError as exc:
-            await interaction.followup.send(str(exc))
-            return
+        settings["player_id"] = player_id
+        # /rec for your own linked account (with or without `user`) keeps your full play history.
+        own_account = linked is not None and player_id == linked[0]
+        result = await bot.backend.recommend(settings, interaction.user.id, linked=own_account)
 
         bot.last_recommendation_ids[interaction.user.id] = result["recommendation_id"]
 
@@ -339,13 +319,8 @@ def register_commands(bot: RecommendOsuBot):
     async def link(interaction: discord.Interaction, username: str):
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        try:
-            player = await bot.backend.get_player(username)
-        except BackendError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
-            return
-
-        bot.links.set(interaction.user.id, player["player_id"], player["username"])
+        player = await bot.backend.get_player(username)
+        await bot.backend.set_link(interaction.user.id, player["player_id"], player["username"])
         await interaction.followup.send(
             f"Linked to **{escape_markdown(player['username'])}** "
             f"(<https://osu.ppy.sh/users/{player['player_id']}>). `/rec` now uses this account.",
@@ -358,7 +333,7 @@ def register_commands(bot: RecommendOsuBot):
         # use. Without its ID here, nothing can read it before then.
         bot.last_recommendation_ids.pop(interaction.user.id, None)
 
-        if bot.links.delete(interaction.user.id):
+        if await bot.backend.delete_link(interaction.user.id):
             message = "Unlinked. The bot no longer stores your Discord ID or osu! account."
         else:
             message = "You had no linked account. Your last `/rec` is forgotten."
@@ -375,40 +350,28 @@ def register_commands(bot: RecommendOsuBot):
         beatmap: str | None = None,
         index: app_commands.Range[int, 1] | None = None,
     ):
-        try:
-            if (beatmap is None) == (index is None):
-                raise OptionError("Give either `beatmap` or `index`.")
+        if (beatmap is None) == (index is None):
+            raise OptionError("Give either `beatmap` or `index`.")
 
-            if beatmap is not None:
-                beatmap_id = parse_beatmap_id(beatmap)
-            else:
-                recommendation_id = bot.last_recommendation_ids.get(interaction.user.id)
-                if recommendation_id is None:
-                    raise OptionError("Run `/rec` first, then pick a map from it with `index`.")
-        except OptionError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
-            return
+        if beatmap is not None:
+            beatmap_id = parse_beatmap_id(beatmap)
+        else:
+            recommendation_id = bot.last_recommendation_ids.get(interaction.user.id)
+            if recommendation_id is None:
+                raise OptionError("Run `/rec` first, then pick a map from it with `index`.")
 
         # Only the person who ran /classify sees the result.
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        try:
-            if index is not None:
-                page = await bot.backend.recommendation_page(
-                    recommendation_id, interaction.user.id, offset=index - 1, limit=1
-                )
-                if not page["recommendations"]:
-                    await interaction.followup.send(
-                        f"Your last `/rec` has maps 1 to {page['total_count']:,}.", ephemeral=True
-                    )
-                    return
-                beatmap_id = page["recommendations"][0]["beatmap_id"]
+        if index is not None:
+            page = await bot.backend.recommendation_page(
+                recommendation_id, interaction.user.id, offset=index - 1, limit=1
+            )
+            if not page["recommendations"]:
+                raise OptionError(f"Your last `/rec` has maps 1 to {page['total_count']:,}.")
+            beatmap_id = page["recommendations"][0]["beatmap_id"]
 
-            result = await bot.backend.classify(beatmap_id)
-        except BackendError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
-            return
-
+        result = await bot.backend.classify(beatmap_id)
         best, lines = format_predictions(result["predictions"])
 
         embed = discord.Embed(
@@ -429,12 +392,7 @@ def register_commands(bot: RecommendOsuBot):
     async def changelog(interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        try:
-            entries = await bot.backend.changelog()
-        except BackendError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
-            return
-
+        entries = await bot.backend.changelog()
         message, parts = changelog_parts(entries)
         embeds = [discord.Embed(title=title, description=text, color=EMBED_COLOR) for title, text in parts]
         await interaction.followup.send(message, embeds=embeds, ephemeral=True)
@@ -446,8 +404,11 @@ def register_commands(bot: RecommendOsuBot):
 
     @tree.error
     async def on_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+        original = getattr(error, "original", error)
         if isinstance(error, app_commands.CommandOnCooldown):
             message = f"Slow down a little: try again in {error.retry_after:.0f}s."
+        elif isinstance(original, (OptionError, BackendError)):
+            message = str(original)
         else:
             logger.exception("Command failed", exc_info=error)
             message = "Something went wrong running that command."
@@ -464,7 +425,6 @@ def main():
 
     bot = RecommendOsuBot(
         backend=BackendClient(os.getenv("BOT_BACKEND_URL", "http://backend:8000"), os.environ["BOT_API_KEY"]),
-        links=LinkStore(os.getenv("BOT_LINKS_DB", BOT_DIR / "data" / "links.db")),
         dev_guild_id=int(dev_guild_id) if dev_guild_id else None,
     )
     register_commands(bot)

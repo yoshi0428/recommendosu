@@ -537,3 +537,23 @@ def test_bot_classify(bot_client, seeded_db, monkeypatch):
     assert bot_client.get(f"{API}/bot/classify/999").status_code == 404
     # The map is in the database, but the classifier has no prediction for it.
     assert bot_client.get(f"{API}/bot/classify/20").status_code == 404
+
+
+def test_bot_links_crud(bot_client):
+    assert bot_client.get(f"{API}/bot/links/111").status_code == 404
+
+    res = bot_client.put(f"{API}/bot/links/111", json={"player_id": 100, "username": "first"})
+    assert res.status_code == 200
+    assert res.json() == {"player_id": 100, "username": "first"}
+
+    # Upsert replaces the previous link.
+    res = bot_client.put(f"{API}/bot/links/111", json={"player_id": 200, "username": "relinked"})
+    assert res.status_code == 200
+    assert bot_client.get(f"{API}/bot/links/111").json() == {"player_id": 200, "username": "relinked"}
+
+    # Delete only affects that Discord user.
+    bot_client.put(f"{API}/bot/links/222", json={"player_id": 300, "username": "other"})
+    assert bot_client.delete(f"{API}/bot/links/111").json() == {"deleted": True}
+    assert bot_client.delete(f"{API}/bot/links/111").json() == {"deleted": False}
+    assert bot_client.get(f"{API}/bot/links/111").status_code == 404
+    assert bot_client.get(f"{API}/bot/links/222").json() == {"player_id": 300, "username": "other"}

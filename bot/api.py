@@ -62,12 +62,33 @@ class BackendClient:
         """Return a BotClassifyResponse with the NM1-NM5 probabilities."""
         return await self._request("GET", f"/classify/{beatmap_id}")
 
+    async def get_link(self, discord_user_id):
+        """Return (player_id, username) for a linked Discord user, or None if not linked."""
+        try:
+            data = await self._request("GET", f"/links/{discord_user_id}", not_found_ok=True)
+        except BackendError:
+            raise
+        return None if data is None else (data["player_id"], data["username"])
+
+    async def set_link(self, discord_user_id, player_id, username):
+        """Link a Discord user to an osu! account in the backend's app database."""
+        return await self._request(
+            "PUT",
+            f"/links/{discord_user_id}",
+            json={"player_id": player_id, "username": username},
+        )
+
+    async def delete_link(self, discord_user_id):
+        """Remove a Discord user's linked osu! account. Return True if a link existed."""
+        data = await self._request("DELETE", f"/links/{discord_user_id}")
+        return bool(data["deleted"])
+
     async def changelog(self):
         """Return the changelog entries of the site, newest first: [{"date", "title", "changes"}, ...]"""
         # Use an absolute URL, because the changelog is not under /api/v1/bot.
         return await self._request("GET", self.changelog_url)
 
-    async def _request(self, method, path, **kwargs):
+    async def _request(self, method, path, *, not_found_ok=False, **kwargs):
         try:
             response = await self.client.request(method, path, **kwargs)
         except httpx.HTTPError as exc:
@@ -76,6 +97,9 @@ class BackendClient:
 
         if response.is_success:
             return response.json()
+
+        if not_found_ok and response.status_code == 404:
+            return None
 
         # A 400 or 404 has a message for the user, for example an unknown
         # player. Any other status is a problem of the bot or the server.
