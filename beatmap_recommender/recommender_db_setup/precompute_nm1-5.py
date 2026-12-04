@@ -28,7 +28,7 @@ from beatmap_classifier.classifier.inference import (
 from beatmap_recommender.core.classifier_influence import NM_LABELS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = PROJECT_ROOT / "beatmap_recommender/recommender.vps.db"
+DB_PATH = PROJECT_ROOT / "beatmap_recommender/dummy.db"
 DATA_ROOT = PROJECT_ROOT / "beatmap_recommender/data"
 
 BATCH_SIZE = 2000
