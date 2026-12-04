@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import xgboost as xgb
 
-from beatmap_classifier.classifier.features import FEATURE_NAMES
+from classifier.core.features import FEATURE_NAMES
 
 MODEL_TYPE = "xgboost_mlp_blend"
 DEFAULT_MLP_WEIGHT = 0.5
@@ -67,6 +67,14 @@ def _layer_norm(x, weight, bias, eps=1e-5):
     return (x - mean) / np.sqrt(var + eps) * weight + bias
 
 
+_MLP_ARRAY_FIELDS = ("mean", "std", "w1", "b1", "ln1_w", "ln1_b", "w2", "b2", "ln2_w", "ln2_b", "w3", "b3")
+_MLP_STATE_MAP = (
+    ("w1", "0.weight"), ("b1", "0.bias"), ("ln1_w", "1.weight"), ("ln1_b", "1.bias"),
+    ("w2", "4.weight"), ("b2", "4.bias"), ("ln2_w", "5.weight"), ("ln2_b", "5.bias"),
+    ("w3", "8.weight"), ("b3", "8.bias"),
+)
+
+
 @dataclass
 class NumpyMLP:
     """Pure-NumPy forward pass for the trained 2-layer LayerNorm+SiLU MLP."""
@@ -86,9 +94,7 @@ class NumpyMLP:
     clip: float = 8.0
 
     def predict_proba(self, X):
-        x = np.asarray(X, dtype=np.float32)
-        if x.ndim == 1:
-            x = x[None, :]
+        x = np.atleast_2d(np.asarray(X, dtype=np.float32))
         x = np.clip((x - self.mean) / self.std, -self.clip, self.clip)
         h = _silu(_layer_norm(x @ self.w1.T + self.b1, self.ln1_w, self.ln1_b))
         h = _silu(_layer_norm(h @ self.w2.T + self.b2, self.ln2_w, self.ln2_b))
@@ -98,18 +104,7 @@ class NumpyMLP:
     def save_npz(self, path):
         np.savez(
             path,
-            mean=self.mean.astype(np.float32),
-            std=self.std.astype(np.float32),
-            w1=self.w1.astype(np.float32),
-            b1=self.b1.astype(np.float32),
-            ln1_w=self.ln1_w.astype(np.float32),
-            ln1_b=self.ln1_b.astype(np.float32),
-            w2=self.w2.astype(np.float32),
-            b2=self.b2.astype(np.float32),
-            ln2_w=self.ln2_w.astype(np.float32),
-            ln2_b=self.ln2_b.astype(np.float32),
-            w3=self.w3.astype(np.float32),
-            b3=self.b3.astype(np.float32),
+            **{k: getattr(self, k).astype(np.float32) for k in _MLP_ARRAY_FIELDS},
             clip=np.array(self.clip, dtype=np.float32),
         )
 
@@ -117,18 +112,7 @@ class NumpyMLP:
     def load_npz(cls, path):
         with np.load(path, allow_pickle=False) as d:
             return cls(
-                mean=d["mean"].astype(np.float32),
-                std=d["std"].astype(np.float32),
-                w1=d["w1"].astype(np.float32),
-                b1=d["b1"].astype(np.float32),
-                ln1_w=d["ln1_w"].astype(np.float32),
-                ln1_b=d["ln1_b"].astype(np.float32),
-                w2=d["w2"].astype(np.float32),
-                b2=d["b2"].astype(np.float32),
-                ln2_w=d["ln2_w"].astype(np.float32),
-                ln2_b=d["ln2_b"].astype(np.float32),
-                w3=d["w3"].astype(np.float32),
-                b3=d["b3"].astype(np.float32),
+                **{k: d[k].astype(np.float32) for k in _MLP_ARRAY_FIELDS},
                 clip=float(d["clip"]) if "clip" in d else 8.0,
             )
 
@@ -151,15 +135,9 @@ def resolve_device(device=None):
         return "cpu"
 
 
-def new_model(device="cpu", random_state=0, **overrides):
-    """Return an unfitted multi-output XGBClassifier."""
-    params = {**DEFAULT_XGB_PARAMS, "device": device, "random_state": random_state, **overrides}
-    return xgb.XGBClassifier(**params)
-
-
 def train_fold(X_train, Y_train, X_val, Y_val, device="cpu", random_state=0, **overrides):
     """Train one XGBoost fold with early stopping and return the CPU-ready model."""
-    model = new_model(device=device, random_state=random_state, **overrides)
+    model = xgb.XGBClassifier(**{**DEFAULT_XGB_PARAMS, "device": device, "random_state": random_state, **overrides})
     model.fit(X_train, Y_train, eval_set=[(X_val, Y_val)], verbose=False)
     model.set_params(device="cpu")
     model.get_booster().set_param({"device": "cpu"})
@@ -177,11 +155,7 @@ def train_mlp_fold(X_train, Y_train, X_val, Y_val, device="cpu", random_state=0,
 
     cfg = {**DEFAULT_MLP_PARAMS, **overrides}
     torch_device = torch.device("cuda" if device == "cuda" and torch.cuda.is_available() else "cpu")
-
-    X_train = np.asarray(X_train, dtype=np.float32)
-    X_val = np.asarray(X_val, dtype=np.float32)
-    Y_train = np.asarray(Y_train, dtype=np.float32)
-    Y_val = np.asarray(Y_val, dtype=np.float32)
+    X_train, X_val, Y_train, Y_val = (np.asarray(a, dtype=np.float32) for a in (X_train, X_val, Y_train, Y_val))
 
     mean = X_train.mean(axis=0).astype(np.float32)
     std = X_train.std(axis=0).astype(np.float32)
@@ -247,22 +221,8 @@ def train_mlp_fold(X_train, Y_train, X_val, Y_val, device="cpu", random_state=0,
     if best_state is None:
         best_state = ema.module.state_dict()
 
-    arr = lambda k: best_state[k].detach().cpu().numpy().astype(np.float32)
-    return NumpyMLP(
-        mean=mean,
-        std=std,
-        w1=arr("0.weight"),
-        b1=arr("0.bias"),
-        ln1_w=arr("1.weight"),
-        ln1_b=arr("1.bias"),
-        w2=arr("4.weight"),
-        b2=arr("4.bias"),
-        ln2_w=arr("5.weight"),
-        ln2_b=arr("5.bias"),
-        w3=arr("8.weight"),
-        b3=arr("8.bias"),
-        clip=clip,
-    )
+    weights = {name: best_state[key].detach().cpu().numpy().astype(np.float32) for name, key in _MLP_STATE_MAP}
+    return NumpyMLP(mean=mean, std=std, clip=clip, **weights)
 
 
 def predict(models, X, mlp_models=None, mlp_weight=DEFAULT_MLP_WEIGHT):
@@ -270,9 +230,7 @@ def predict(models, X, mlp_models=None, mlp_weight=DEFAULT_MLP_WEIGHT):
     Return mean per-slot probabilities [N, K] averaged across fold models.
     When mlp_models is provided, blends (1 - mlp_weight) * XGB + mlp_weight * MLP.
     """
-    X = np.asarray(X, dtype=np.float32)
-    if X.ndim == 1:
-        X = X[None, :]
+    X = np.atleast_2d(np.asarray(X, dtype=np.float32))
     p_xgb = np.mean([np.asarray(m.predict_proba(X), dtype=np.float32) for m in models], axis=0)
     if not mlp_models or mlp_weight <= 0.0:
         return p_xgb

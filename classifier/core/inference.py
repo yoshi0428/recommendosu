@@ -1,11 +1,11 @@
 """
-Run the trained single-pass XGBoost + SmallMLP classifier (classifier/model.py)
+Run the trained single-pass XGBoost + SmallMLP classifier (classifier/core/model.py)
 on one beatmap.
 
-beatmap_recommender/recommender_db_setup/precompute_nm1-5.py uses it (for all
+catalog/db_setup/precompute_nm1-5.py uses it (for all
 NM variants in the recommender database), and so does
-beatmap_classifier/classify_beatmap.py (one map at a time). Both training and
-prediction build features via classifier/features.py:extract_features(), and
+classifier/classify_beatmap.py (one map at a time). Both training and
+prediction build features via classifier/core/features.py:extract_features(), and
 inference runs on CPU with only numpy and xgboost (no PyTorch required).
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from beatmap_classifier.classifier import features, model as clf_model
+from classifier.core import features, model as clf_model
 
 MODEL_DIR = Path(__file__).resolve().parents[1] / "models/classifier"
 
@@ -62,9 +62,7 @@ def classify_batch(classifier, feature_rows):
     Return a list of dicts in the same format as classify():
     {"label": ..., "probabilities": {...}, "slot_probabilities": {...}}.
     """
-    X = np.asarray(feature_rows, dtype=np.float32)
-    if X.ndim == 1:
-        X = X[None, :]
+    X = np.atleast_2d(np.asarray(feature_rows, dtype=np.float32))
     if len(X) == 0:
         return []
 

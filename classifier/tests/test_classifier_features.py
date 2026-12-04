@@ -1,10 +1,10 @@
 """
 Training/prediction consistency for the single-pass XGBoost classifier.
 
-beatmap_classifier/train_classifier.py trains the model from a classifier
-database (beatmap_variants rows) and the .osu files in beatmap_classifier/data.
-Later, beatmap_recommender/recommender_db_setup/precompute_nm1-5.py builds the
-same inputs with beatmap_classifier/classifier/inference.py from the recommender
+classifier/train_classifier.py trains the model from a classifier
+database (beatmap_variants rows) and the .osu files in classifier/data.
+Later, catalog/db_setup/precompute_nm1-5.py builds the
+same inputs with classifier/core/inference.py from the recommender
 database and its own copies of the .osu files.
 
 This test verifies that both sides produce identical feature vectors on real
@@ -22,20 +22,20 @@ import pytest
 
 pytest.importorskip("xgboost")
 
-from beatmap_classifier import train_classifier  # noqa: E402
-from beatmap_classifier.classifier import features, inference  # noqa: E402
+from classifier import train_classifier  # noqa: E402
+from classifier.core import features, inference  # noqa: E402
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CLASSIFIER_DB = PROJECT_ROOT / "beatmap_classifier" / "expanded_collection.db"
-CLASSIFIER_DATA = PROJECT_ROOT / "beatmap_classifier" / "data"
-RECOMMENDER_DB = PROJECT_ROOT / "beatmap_recommender" / "dummy.db"
-DATA = PROJECT_ROOT / "beatmap_recommender" / "data"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CLASSIFIER_DB = PROJECT_ROOT / "classifier" / "expanded_collection.db"
+CLASSIFIER_DATA = PROJECT_ROOT / "classifier" / "data"
+RECOMMENDER_DB = PROJECT_ROOT / "catalog" / "dummy.db"
+DATA = PROJECT_ROOT / "catalog" / "data"
 
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(
         not (CLASSIFIER_DB.exists() and RECOMMENDER_DB.exists()),
-        reason="beatmap_classifier/expanded_collection.db or beatmap_recommender/dummy.db not found",
+        reason="classifier/expanded_collection.db or catalog/dummy.db not found",
     ),
 ]
 
@@ -74,7 +74,7 @@ def pair(request, training):
     assert hashlib.md5(path.read_bytes()).hexdigest() == md5, f"{relative_path} changed on disk"
     training_file = training["files"].get(beatmap_id)
     if training_file is None:
-        pytest.skip(f"{beatmap_id}.osu not in beatmap_classifier/data")
+        pytest.skip(f"{beatmap_id}.osu not in classifier/data")
 
     with sqlite3.connect(f"{RECOMMENDER_DB.as_uri()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row

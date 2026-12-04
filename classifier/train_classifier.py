@@ -1,16 +1,16 @@
 """
-Train the single-pass 50/50 XGBoost + SmallMLP classifier (classifier/features.py
-+ classifier/model.py) that inference.py and precompute_nm1-5.py use.
+Train the single-pass 50/50 XGBoost + SmallMLP classifier (classifier/core/features.py
++ classifier/core/model.py) that core/inference.py and precompute_nm1-5.py use.
 
-    python -m beatmap_classifier.train_classifier
+    python -m classifier.train_classifier
 
-By default, it reads beatmap_classifier/expanded_collection.db and the .osu
-files in beatmap_classifier/data/expanded/<SLOT>/, and appends any additional
-NM1-NM5 maps present only in beatmap_classifier/curated_collection.db (reading
-their .osu files from beatmap_classifier/data/curated/<SLOT>/).
+By default, it reads classifier/expanded_collection.db and the .osu
+files in classifier/data/expanded/<SLOT>/, and appends any additional
+NM1-NM5 maps present only in classifier/curated_collection.db (reading
+their .osu files from classifier/data/curated/<SLOT>/).
 populate.py builds both databases together in one pass:
 
-    python -m beatmap_classifier.classifier_db_setup.populate
+    python -m classifier.db_setup.populate
 
 --db and --osu-dir select a different database and its .osu files (searched
 recursively, named <beatmap_id>.osu). Pass --no-extra-db to train on --db alone.
@@ -31,8 +31,8 @@ import numpy as np
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.model_selection import GroupKFold
 
-from beatmap_classifier.classifier import features, model as clf_model
-from beatmap_classifier.classifier.training_data import get_tournament_label_sets
+from classifier.core import features, model as clf_model
+from classifier.core.training_data import get_tournament_label_sets
 
 CLASSIFIER_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = CLASSIFIER_DIR / "expanded_collection.db"
@@ -75,60 +75,48 @@ def load_dataset(db_path, osu_dir, classes=CLASSES, workers=None, extra_db=None,
     already in db_path) are appended with normal weight 1 using their stats from
     extra_db and fallback .osu lookup in extra_osu_dir.
     """
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
-        label_sets = get_tournament_label_sets(conn.cursor())
-
     files = {p.stem: str(p) for p in Path(osu_dir).expanduser().rglob("*.osu")}
     if extra_osu_dir is not None and Path(extra_osu_dir).expanduser().exists():
         for p in Path(extra_osu_dir).expanduser().rglob("*.osu"):
             files.setdefault(p.stem, str(p))
 
+    sources = [(Path(db_path).expanduser(), False)]
+    if extra_db is not None:
+        extra_path = Path(extra_db).expanduser()
+        if extra_path.exists() and extra_path.resolve() != sources[0][0].resolve():
+            sources.append((extra_path, True))
+
     skipped = {"no slot in classes": 0, "no .osu file": 0, "unparseable": 0}
-    candidates = []  # (bid, path_str, y, is_extra)
-    primary_ids = set()
+    candidates = []  # (bid, path_str, y)
+    seen_ids, extra_id_set, stats = set(), set(), {}
 
-    for bid in sorted(label_sets):
-        y = [c for c in classes if c in label_sets[bid]]
-        if not y:
-            skipped["no slot in classes"] += 1
-            continue
-        path_str = files.get(bid)
-        if path_str is None:
-            skipped["no .osu file"] += 1
-            continue
-        candidates.append((bid, path_str, y, False))
-        primary_ids.add(bid)
-
-    extra_ids = []
-    use_extra = (
-        extra_db is not None
-        and Path(extra_db).expanduser().exists()
-        and Path(extra_db).expanduser().resolve() != Path(db_path).expanduser().resolve()
-    )
-    if use_extra:
-        with sqlite3.connect(f"file:{extra_db}?mode=ro", uri=True) as conn:
-            extra_label_sets = get_tournament_label_sets(conn.cursor())
-        for bid in sorted(extra_label_sets):
-            if bid in primary_ids:
+    for src_db, is_extra in sources:
+        with sqlite3.connect(f"file:{src_db}?mode=ro", uri=True) as conn:
+            label_sets = get_tournament_label_sets(conn.cursor())
+        src_ids = []
+        for bid in sorted(label_sets):
+            if bid in seen_ids:
                 continue
-            y = [c for c in classes if c in extra_label_sets[bid]]
+            y = [c for c in classes if c in label_sets[bid]]
             if not y:
+                if not is_extra:
+                    skipped["no slot in classes"] += 1
                 continue
             path_str = files.get(bid)
             if path_str is None:
                 skipped["no .osu file"] += 1
                 continue
-            candidates.append((bid, path_str, y, True))
-            extra_ids.append(bid)
+            candidates.append((bid, path_str, y))
+            seen_ids.add(bid)
+            src_ids.append(bid)
+        if src_ids:
+            stats.update(variant_stats(src_db, src_ids))
+            if is_extra:
+                extra_id_set.update(src_ids)
 
     candidates.sort(key=lambda item: item[0])
-    stats = variant_stats(db_path, primary_ids)
-    if extra_ids:
-        stats.update(variant_stats(extra_db, extra_ids))
-
-    tasks = [(bid, path_str) for bid, path_str, _, _ in candidates]
-    label_by_id = {bid: y for bid, _, y, _ in candidates}
-    extra_id_set = set(extra_ids)
+    tasks = [(bid, path_str) for bid, path_str, _ in candidates]
+    label_by_id = {bid: y for bid, _, y in candidates}
 
     t0 = time.time()
     X_rows, labels, groups, ids = [], [], [], []

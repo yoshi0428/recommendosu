@@ -1,7 +1,7 @@
 """
 Single-pass feature extraction for the tournament beatmap classifier.
 
-Both training (train_classifier.py) and prediction (classifier/inference.py) call
+Both training (train_classifier.py) and prediction (classifier/core/inference.py) call
 extract_features(path, stats_by_mod). Feature names (VARIANT_FEATURES,
 OSU_FEATURES, FEATURE_NAMES) are derived directly from the ordered feature
 builders so names and values cannot drift out of sync.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from beatmap_recommender.recommender_db_setup.parser import decode_osu_bytes
+from catalog.db_setup.parser import decode_osu_bytes
 
 # Mods read from beatmap_variants for cross-mod sensitivity features.
 STAT_MODS = ("NM", "HD", "HR", "DT")
@@ -101,15 +101,15 @@ def _add_cond(out, prefix, mask, dist, vel_head, vel_gap, cos_ang, valid_ang):
 def _parse_osu_text(text):
     """Parse an osu!standard .osu file into timing-resolved objects and header settings."""
     section = None
-    mode, slider_multiplier, slider_tick_rate, stack_leniency, hp_drain = 0, 1.4, 1.0, 0.7, 5.0
+    mode = 0
+    hdr = {
+        ("General", "StackLeniency"): 0.7,
+        ("Difficulty", "SliderMultiplier"): 1.4,
+        ("Difficulty", "SliderTickRate"): 1.0,
+        ("Difficulty", "HPDrainRate"): 5.0,
+    }
     timing, objects = [], []
     n_uninherited = n_inherited = kiai_changes = prev_kiai = 0
-
-    def _fval(line, default):
-        try:
-            return float(line.split(":", 1)[1])
-        except ValueError:
-            return default
 
     for line in text.splitlines():
         line = line.strip()
@@ -119,23 +119,21 @@ def _parse_osu_text(text):
             section = line[1:-1]
             continue
 
-        if section == "General":
-            if line.startswith("Mode"):
+        if section in ("General", "Difficulty") and ":" in line:
+            key, val = line.split(":", 1)
+            key = key.strip()
+            if section == "General" and key == "Mode":
                 try:
-                    mode = int(line.split(":", 1)[1])
+                    mode = int(val)
                 except ValueError:
                     pass
                 if mode != 0:
                     return None
-            elif line.startswith("StackLeniency"):
-                stack_leniency = _fval(line, stack_leniency)
-        elif section == "Difficulty":
-            if line.startswith("SliderMultiplier"):
-                slider_multiplier = _fval(line, slider_multiplier)
-            elif line.startswith("SliderTickRate"):
-                slider_tick_rate = _fval(line, slider_tick_rate)
-            elif line.startswith("HPDrainRate"):
-                hp_drain = _fval(line, hp_drain)
+            elif (section, key) in hdr:
+                try:
+                    hdr[(section, key)] = float(val)
+                except ValueError:
+                    pass
         elif section == "TimingPoints":
             parts = line.split(",")
             if len(parts) < 2:
@@ -206,6 +204,7 @@ def _parse_osu_text(text):
     objects.sort(key=lambda o: o["t"])
     timing.sort(key=lambda p: p[0])
 
+    slider_multiplier = hdr[("Difficulty", "SliderMultiplier")]
     beat_length = next(bl for _, bl, _ in timing if bl)
     velocity, k = 1.0, 0
     for o in objects:
@@ -225,9 +224,9 @@ def _parse_osu_text(text):
     return {
         "objects": objects,
         "slider_multiplier": slider_multiplier,
-        "slider_tick_rate": slider_tick_rate,
-        "stack_leniency": stack_leniency,
-        "hp_drain": hp_drain,
+        "slider_tick_rate": hdr[("Difficulty", "SliderTickRate")],
+        "stack_leniency": hdr[("General", "StackLeniency")],
+        "hp_drain": hdr[("Difficulty", "HPDrainRate")],
         "n_uninherited": n_uninherited,
         "n_inherited": n_inherited,
         "kiai_changes": kiai_changes,
@@ -240,52 +239,39 @@ def _osu_feature_dict(parsed):
     n_obj = len(objects)
     n_moves = n_obj - 1
 
-    dist = np.empty(n_moves, np.float64)
-    dt = np.empty(n_moves, np.float64)
-    gap = np.empty(n_moves, np.float64)
-    beats = np.empty(n_moves, np.float64)
-    gap_beats = np.empty(n_moves, np.float64)
-    bpm_arr = np.empty(n_moves, np.float64)
-    sv_arr = np.empty(n_moves, np.float64)
-    is_slider = np.empty(n_moves, np.bool_)
-    prev_is_slider = np.empty(n_moves, np.bool_)
-    is_spinner = np.empty(n_moves, np.bool_)
-    nc_arr = np.empty(n_moves, np.float64)
-    x_arr = np.empty(n_moves, np.float64)
-    y_arr = np.empty(n_moves, np.float64)
+    def _col(key, dtype=np.float64):
+        return np.fromiter((o[key] for o in objects), dtype=dtype, count=n_obj)
+
+    ox, oy, oex, oey = _col("x"), _col("y"), _col("ex"), _col("ey")
+    times, end_t, bl_all = _col("t"), _col("end_t"), np.maximum(_col("bl"), 1.0)
+    kinds = _col("kind", np.int8)
+
+    dx, dy = ox[1:] - oex[:-1], oy[1:] - oey[:-1]
+    dist = np.hypot(dx, dy)
+    dt = np.maximum(times[1:] - times[:-1], 0.0)
+    gap = np.maximum(times[1:] - end_t[:-1], 0.0)
+    bl = bl_all[1:]
+    beats, gap_beats = dt / bl, gap / bl
+    bpm_arr, sv_arr = np.minimum(60000.0 / bl, 600.0), _col("sv")[1:]
+    is_slider, prev_is_slider, is_spinner = kinds[1:] == 1, kinds[:-1] == 1, kinds[1:] == 2
+    nc_arr, x_arr, y_arr = _col("nc")[1:], ox[1:] / 512.0, oy[1:] / 384.0
+
     cos_ang = np.zeros(n_moves, np.float64)
     valid_ang = np.zeros(n_moves, np.bool_)
+    if n_moves > 1:
+        valid = (dist[1:] > 1.0) & (dist[:-1] > 1.0)
+        valid_ang[1:] = valid
+        if valid.any():
+            cos_ang[valid_ang] = np.clip(
+                (dx[:-1][valid] * dx[1:][valid] + dy[:-1][valid] * dy[1:][valid]) / (dist[1:][valid] * dist[:-1][valid]),
+                -1.0, 1.0,
+            )
 
-    prev_dx = prev_dy = prev_d = 0.0
-    for i in range(1, n_obj):
-        j = i - 1
-        a, o = objects[i - 1], objects[i]
-        cdx, cdy = o["x"] - a["ex"], o["y"] - a["ey"]
-        cd = math.hypot(cdx, cdy)
-        dist[j] = cd
-        dt[j] = max(o["t"] - a["t"], 0.0)
-        gap[j] = max(o["t"] - a["end_t"], 0.0)
-        bl = max(o["bl"], 1.0)
-        beats[j], gap_beats[j] = dt[j] / bl, gap[j] / bl
-        bpm_arr[j], sv_arr[j] = min(60000.0 / bl, 600.0), o["sv"]
-        is_slider[j], prev_is_slider[j], is_spinner[j] = o["kind"] == 1, a["kind"] == 1, o["kind"] == 2
-        nc_arr[j], x_arr[j], y_arr[j] = o["nc"], o["x"] / 512.0, o["y"] / 384.0
-        if j > 0 and cd > 1.0 and prev_d > 1.0:
-            cos_ang[j] = max(-1.0, min(1.0, (prev_dx * cdx + prev_dy * cdy) / (cd * prev_d)))
-            valid_ang[j] = True
-        prev_dx, prev_dy, prev_d = cdx, cdy, cd
-
-    times = np.array([o["t"] for o in objects], dtype=np.float64)
     active = dt < 2000.0
-    dt_act = dt[active] if active.any() else dt
-    gap_act = gap[active] if active.any() else gap
-    dist_act = dist[active] if active.any() else dist
-    beats_act = beats[active] if active.any() else beats
-
-    vel_head = dist / np.maximum(dt, 10.0)
-    vel_gap = dist / np.maximum(gap, 10.0)
-    vel_act = vel_head[active] if active.any() else vel_head
-    vel_gap_act = vel_gap[active] if active.any() else vel_gap
+    sel = active if active.any() else slice(None)
+    dt_act, gap_act, dist_act, beats_act = dt[sel], gap[sel], dist[sel], beats[sel]
+    vel_head, vel_gap = dist / np.maximum(dt, 10.0), dist / np.maximum(gap, 10.0)
+    vel_act, vel_gap_act = vel_head[sel], vel_gap[sel]
     dvel = np.abs(np.diff(vel_act)) if len(vel_act) > 1 else np.zeros(1)
     ddt = np.abs(np.diff(np.log1p(dt_act))) if len(dt_act) > 1 else np.zeros(1)
 
@@ -413,9 +399,7 @@ def _osu_feature_dict(parsed):
             "sl_curv_mean": float(curv.mean()), "sl_curv_std": float(curv.std()),
             "sl_curv_gt125": float((curv > 1.25).mean()), "sl_curv_gt200": float((curv > 2.0).mean()),
             "sl_ctrl_mean": float(sl_ctrl.mean()), "sl_ctrl_std": float(sl_ctrl.std()), "sl_ctrl_ge4": float((sl_ctrl >= 4).mean()),
-            "sl_type_B": sum(1 for o in sliders if o["curve_type"] == "B") / n_sl,
-            "sl_type_P": sum(1 for o in sliders if o["curve_type"] == "P") / n_sl,
-            "sl_type_L": sum(1 for o in sliders if o["curve_type"] == "L") / n_sl,
+            **{f"sl_type_{t}": sum(1 for o in sliders if o["curve_type"] == t) / n_sl for t in ("B", "P", "L")},
             "sl_sv_mean": float(sl_sv.mean()), "sl_sv_std": float(sl_sv.std()),
             "sl_sv_iqr90_10": float(np.percentile(sl_sv, 90) - np.percentile(sl_sv, 10)),
             "sl_sv_max_min": float(sl_sv.max() / max(sl_sv.min(), 0.1)),
@@ -445,12 +429,11 @@ def _osu_feature_dict(parsed):
         v_p95 = v_p50 = v_max = d_p95 = d_p50 = 0.0
 
     center_dist = np.hypot(x_arr - 0.5, y_arr - 0.5)
+    _add_dist(out, "dens1s", dens_1s, (75, 90, 95))
+    out["dens1s_max"] = float(dens_1s.max())
+    _add_dist(out, "dens4s", dens_4s, (90,))
+    out["dens4s_max"] = float(dens_4s.max())
     out.update({
-        "dens1s_mean": float(dens_1s.mean()), "dens1s_std": float(dens_1s.std()),
-        "dens1s_p75": float(np.percentile(dens_1s, 75)), "dens1s_p90": float(np.percentile(dens_1s, 90)),
-        "dens1s_p95": float(np.percentile(dens_1s, 95)), "dens1s_max": float(dens_1s.max()),
-        "dens4s_mean": float(dens_4s.mean()), "dens4s_std": float(dens_4s.std()),
-        "dens4s_p90": float(np.percentile(dens_4s, 90)), "dens4s_max": float(dens_4s.max()),
         "dens1s_peak_ratio": float(np.percentile(dens_1s, 95) / max(np.percentile(dens_1s, 50), 1.0)),
         "vwin_p95": v_p95, "vwin_p50": v_p50, "vwin_max": v_max, "vwin_peak_ratio": v_p95 / max(v_p50, 1e-4),
         "dwin_p95": d_p95, "dwin_p50": d_p50, "dwin_peak_ratio": d_p95 / max(d_p50, 1e-4),

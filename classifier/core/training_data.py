@@ -1,6 +1,6 @@
 """
 Tournament slot definitions and label loader for a classifier database
-(built by classifier_db_setup/populate.py).
+(built by classifier/db_setup/populate.py).
 """
 
 from collections import defaultdict

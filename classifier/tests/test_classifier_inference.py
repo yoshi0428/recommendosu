@@ -1,6 +1,6 @@
 """
-Fast checks of beatmap_classifier/classifier/{features,model,inference}.py with
-synthetic .osu files and lightweight models. (tests/test_classifier_features.py
+Fast checks of classifier/core/{features,model,inference}.py with
+synthetic .osu files and lightweight models. (classifier/tests/test_classifier_features.py
 compares training and inference features against the real databases and is
 marked slow.)
 """
@@ -10,24 +10,9 @@ import pytest
 
 pytest.importorskip("xgboost")
 
-from beatmap_classifier.classifier import features, inference, model as xgb_model  # noqa: E402
+from classifier.core import features, inference, model as xgb_model  # noqa: E402
 
 CLASSES = ["NM1", "NM2", "NM3", "NM4", "NM5"]
-
-
-def osu_file(tmp_path, objects, mode=0):
-    """A minimal .osu file: 120 BPM, SV 1.4, the given [HitObjects] lines."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    path = tmp_path / "map.osu"
-    path.write_text(
-        "osu file format v14\n\n[General]\nMode: " + str(mode) + "\n\n"
-        "[Metadata]\nBeatmapID:1\nBeatmapSetID:2\n\n"
-        "[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:8\nApproachRate:9\n"
-        "SliderMultiplier:1.4\nSliderTickRate:1\n\n"
-        "[TimingPoints]\n0,500,4,2,0,50,1,0\n\n"
-        "[HitObjects]\n" + "\n".join(objects) + "\n"
-    )
-    return path
 
 
 CIRCLES = [f"{100 + 50 * (i % 4)},{100 + 30 * (i % 3)},{1000 + 250 * i},{5 if i == 0 else 1},0,0:0:0:0:" for i in range(20)]
@@ -47,12 +32,25 @@ class RecordingModel:
         return np.broadcast_to(self.probs, (len(X), len(self.probs))).copy()
 
 
-def make_classifier(models):
+def make_classifier(models, mlp_models=(), mlp_weight=0.0):
     return inference.Classifier(
         models=models,
+        mlp_models=list(mlp_models),
+        mlp_weight=mlp_weight,
         classes=CLASSES,
         feature_names=list(features.FEATURE_NAMES),
     )
+
+
+def _train_tiny_fold(seed=0, n=30, split=22, n_estimators=4, max_depth=3, threshold=0.5):
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, len(features.FEATURE_NAMES))).astype(np.float32)
+    Y = (rng.random((n, len(CLASSES))) > threshold).astype(np.float32)
+    m = xgb_model.train_fold(
+        X[:split], Y[:split], X[split:], Y[split:],
+        device="cpu", random_state=0, n_estimators=n_estimators, max_depth=max_depth, early_stopping_rounds=2,
+    )
+    return m, X, Y
 
 
 def stats_by_mod():
@@ -62,10 +60,11 @@ def stats_by_mod():
     }
 
 
-def test_feature_names_match_vector_length(tmp_path):
-    osu_vec = features.extract_osu_features(osu_file(tmp_path, CIRCLES + [SLIDER]))
+def test_feature_names_match_vector_length(tmp_path, write_osu):
+    path = write_osu(tmp_path / "map.osu", CIRCLES + [SLIDER], beatmap_id=1)
+    osu_vec = features.extract_osu_features(path)
     var_vec = features.extract_variant_features(stats_by_mod())
-    full_vec = features.extract_features(osu_file(tmp_path, CIRCLES + [SLIDER]), stats_by_mod())
+    full_vec = features.extract_features(path, stats_by_mod())
 
     assert osu_vec.shape == (len(features.OSU_FEATURES),)
     assert var_vec.shape == (len(features.VARIANT_FEATURES),)
@@ -74,8 +73,8 @@ def test_feature_names_match_vector_length(tmp_path):
     assert np.all(np.isfinite(full_vec))
 
 
-def test_osu_features_capture_slider_and_bpm(tmp_path):
-    vec = features.extract_osu_features(osu_file(tmp_path, CIRCLES + [SLIDER]))
+def test_osu_features_capture_slider_and_bpm(tmp_path, write_osu):
+    vec = features.extract_osu_features(write_osu(tmp_path / "map.osu", CIRCLES + [SLIDER], beatmap_id=1))
     idx = {name: i for i, name in enumerate(features.OSU_FEATURES)}
 
     assert vec[idx["bpm_mean"]] == pytest.approx(120.0)
@@ -84,14 +83,15 @@ def test_osu_features_capture_slider_and_bpm(tmp_path):
     assert vec[idx["snap_1_2"]] > 0.8
 
 
-def test_extract_osu_features_rejects_other_modes_and_tiny_maps(tmp_path):
-    assert features.extract_osu_features(osu_file(tmp_path, CIRCLES, mode=1)) is None
-    assert features.extract_osu_features(osu_file(tmp_path, CIRCLES[:3])) is None
+def test_extract_osu_features_rejects_other_modes_and_tiny_maps(tmp_path, write_osu):
+    assert features.extract_osu_features(write_osu(tmp_path / "m1.osu", CIRCLES, mode=1, beatmap_id=1)) is None
+    assert features.extract_osu_features(write_osu(tmp_path / "tiny.osu", CIRCLES[:3], beatmap_id=1)) is None
 
 
-def test_classify_scales_probabilities_to_sum_to_one(tmp_path):
+def test_classify_scales_probabilities_to_sum_to_one(tmp_path, write_osu):
     raw_probs = [0.1, 0.2, 0.8, 0.4, 0.1]
-    prediction = inference.classify(make_classifier([RecordingModel(raw_probs)]), osu_file(tmp_path, CIRCLES), stats_by_mod())
+    path = write_osu(tmp_path / "map.osu", CIRCLES, beatmap_id=1)
+    prediction = inference.classify(make_classifier([RecordingModel(raw_probs)]), path, stats_by_mod())
 
     arr = np.array(raw_probs, dtype=np.float32)
     assert prediction["label"] == "NM3"
@@ -99,37 +99,33 @@ def test_classify_scales_probabilities_to_sum_to_one(tmp_path):
     assert list(prediction["probabilities"].values()) == pytest.approx((arr / arr.sum()).tolist(), rel=1e-5)
 
 
-def test_bagged_models_are_averaged(tmp_path):
+def test_bagged_models_are_averaged(tmp_path, write_osu):
     models = [RecordingModel([0.2] * 5), RecordingModel([0.8] * 5)]
-    prediction = inference.classify(make_classifier(models), osu_file(tmp_path, CIRCLES), stats_by_mod())
+    path = write_osu(tmp_path / "map.osu", CIRCLES, beatmap_id=1)
+    prediction = inference.classify(make_classifier(models), path, stats_by_mod())
 
     assert prediction["slot_probabilities"]["NM1"] == pytest.approx(0.5, rel=1e-5)
 
 
-def test_blend_combines_xgb_and_mlp_probabilities(tmp_path):
-    classifier = inference.Classifier(
-        models=[RecordingModel([0.2, 0.4, 0.6, 0.8, 0.2])],
+def test_blend_combines_xgb_and_mlp_probabilities(tmp_path, write_osu):
+    classifier = make_classifier(
+        [RecordingModel([0.2, 0.4, 0.6, 0.8, 0.2])],
         mlp_models=[RecordingModel([0.6, 0.2, 0.4, 0.2, 0.8])],
         mlp_weight=0.5,
-        classes=CLASSES,
-        feature_names=list(features.FEATURE_NAMES),
     )
-    prediction = inference.classify(classifier, osu_file(tmp_path, CIRCLES), stats_by_mod())
+    prediction = inference.classify(classifier, write_osu(tmp_path / "map.osu", CIRCLES, beatmap_id=1), stats_by_mod())
 
-    expected = [0.4, 0.3, 0.5, 0.5, 0.5]
-    assert list(prediction["slot_probabilities"].values()) == pytest.approx(expected, rel=1e-5)
+    assert list(prediction["slot_probabilities"].values()) == pytest.approx([0.4, 0.3, 0.5, 0.5, 0.5], rel=1e-5)
 
 
-def test_classify_batch_matches_single_classify(tmp_path):
-    p1 = osu_file(tmp_path / "a", CIRCLES)
-    p2 = osu_file(tmp_path / "b", CIRCLES + [SLIDER])
+def test_classify_batch_matches_single_classify(tmp_path, write_osu):
+    p1 = write_osu(tmp_path / "a" / "map.osu", CIRCLES, beatmap_id=1)
+    p2 = write_osu(tmp_path / "b" / "map.osu", CIRCLES + [SLIDER], beatmap_id=1)
     stats = stats_by_mod()
-    classifier = inference.Classifier(
-        models=[RecordingModel([0.1, 0.3, 0.7, 0.2, 0.5])],
+    classifier = make_classifier(
+        [RecordingModel([0.1, 0.3, 0.7, 0.2, 0.5])],
         mlp_models=[RecordingModel([0.3, 0.1, 0.5, 0.6, 0.3])],
         mlp_weight=0.5,
-        classes=CLASSES,
-        feature_names=list(features.FEATURE_NAMES),
     )
 
     single = [inference.classify(classifier, p1, stats), inference.classify(classifier, p2, stats)]
@@ -161,11 +157,7 @@ def test_numpy_mlp_save_load_and_blend_round_trip(tmp_path):
         w3=rng.normal(scale=0.1, size=(len(CLASSES), 8)).astype(np.float32),
         b3=np.zeros(len(CLASSES), np.float32),
     )
-    X = rng.normal(size=(30, d)).astype(np.float32)
-    Y = (rng.random((30, len(CLASSES))) > 0.5).astype(np.float32)
-    m = xgb_model.train_fold(
-        X[:22], Y[:22], X[22:], Y[22:], device="cpu", random_state=0, n_estimators=4, max_depth=3, early_stopping_rounds=2
-    )
+    m, X, _ = _train_tiny_fold(seed=1, n=30, split=22, n_estimators=4, max_depth=3)
 
     model_dir = tmp_path / "blend"
     xgb_model.save(model_dir, [m], CLASSES, mlp_models=[mlp], mlp_weight=0.5)
@@ -198,24 +190,20 @@ def test_train_mlp_fold_matches_pytorch_forward():
         nn.Linear(8, 5),
     ).eval()
     with torch.no_grad():
-        net[0].weight.copy_(torch.from_numpy(mlp.w1))
-        net[0].bias.copy_(torch.from_numpy(mlp.b1))
-        net[1].weight.copy_(torch.from_numpy(mlp.ln1_w))
-        net[1].bias.copy_(torch.from_numpy(mlp.ln1_b))
-        net[3].weight.copy_(torch.from_numpy(mlp.w2))
-        net[3].bias.copy_(torch.from_numpy(mlp.b2))
-        net[4].weight.copy_(torch.from_numpy(mlp.ln2_w))
-        net[4].bias.copy_(torch.from_numpy(mlp.ln2_b))
-        net[6].weight.copy_(torch.from_numpy(mlp.w3))
-        net[6].bias.copy_(torch.from_numpy(mlp.b3))
+        for idx, w, b in (
+            (0, mlp.w1, mlp.b1), (1, mlp.ln1_w, mlp.ln1_b),
+            (3, mlp.w2, mlp.b2), (4, mlp.ln2_w, mlp.ln2_b), (6, mlp.w3, mlp.b3),
+        ):
+            net[idx].weight.copy_(torch.from_numpy(w))
+            net[idx].bias.copy_(torch.from_numpy(b))
         x_norm = np.clip((X[36:] - mlp.mean) / mlp.std, -mlp.clip, mlp.clip)
         expected = torch.sigmoid(net(torch.from_numpy(x_norm))).numpy()
 
     np.testing.assert_allclose(mlp.predict_proba(X[36:]), expected, rtol=1e-5, atol=1e-6)
 
 
-def test_model_inputs_matches_extract_features(tmp_path):
-    path = osu_file(tmp_path, CIRCLES + [SLIDER])
+def test_model_inputs_matches_extract_features(tmp_path, write_osu):
+    path = write_osu(tmp_path / "map.osu", CIRCLES + [SLIDER], beatmap_id=1)
     stub = RecordingModel([0.2] * 5)
     inference.classify(make_classifier([stub]), path, stats_by_mod())
 
@@ -227,8 +215,8 @@ def test_model_inputs_matches_extract_features(tmp_path):
     assert stub.inputs[0][0, names.index("dt_sr")] == pytest.approx(34.0)
 
 
-def test_missing_mod_stats_are_zero(tmp_path):
-    path = osu_file(tmp_path, CIRCLES)
+def test_missing_mod_stats_are_zero(tmp_path, write_osu):
+    path = write_osu(tmp_path / "map.osu", CIRCLES, beatmap_id=1)
     stats = stats_by_mod()
     del stats["DT"]
     stats["HR"]["star_rating"] = None
@@ -242,18 +230,13 @@ def test_missing_mod_stats_are_zero(tmp_path):
     assert np.all(np.isfinite(row))
 
 
-def test_map_without_objects_is_unclassifiable(tmp_path):
+def test_map_without_objects_is_unclassifiable(tmp_path, write_osu):
     with pytest.raises(inference.UnclassifiableBeatmap):
-        inference.classify(make_classifier([RecordingModel([0.2] * 5)]), osu_file(tmp_path, []), stats_by_mod())
+        inference.classify(make_classifier([RecordingModel([0.2] * 5)]), write_osu(tmp_path / "empty.osu", [], beatmap_id=1), stats_by_mod())
 
 
-def test_real_xgboost_save_load_and_cpu_inference(tmp_path):
-    rng = np.random.default_rng(0)
-    X = rng.normal(size=(40, len(features.FEATURE_NAMES))).astype(np.float32)
-    Y = (rng.random((40, len(CLASSES))) > 0.6).astype(np.float32)
-    m = xgb_model.train_fold(
-        X[:30], Y[:30], X[30:], Y[30:], device="cpu", random_state=0, n_estimators=5, max_depth=3, early_stopping_rounds=3
-    )
+def test_real_xgboost_save_load_and_cpu_inference(tmp_path, write_osu):
+    m, _, _ = _train_tiny_fold(seed=0, n=40, split=30, n_estimators=5, max_depth=3, threshold=0.6)
 
     model_dir = tmp_path / "model"
     xgb_model.save(model_dir, [m], CLASSES)
@@ -263,7 +246,7 @@ def test_real_xgboost_save_load_and_cpu_inference(tmp_path):
     assert classifier.feature_names == list(features.FEATURE_NAMES)
     assert len(classifier.models) == 1
 
-    path = osu_file(tmp_path, CIRCLES + [SLIDER])
+    path = write_osu(tmp_path / "map.osu", CIRCLES + [SLIDER], beatmap_id=1)
     prediction = inference.classify(classifier, path, stats_by_mod())
     assert sum(prediction["probabilities"].values()) == pytest.approx(1.0)
     assert prediction["label"] in CLASSES
@@ -272,12 +255,7 @@ def test_real_xgboost_save_load_and_cpu_inference(tmp_path):
 
 
 def test_load_rejects_a_model_with_other_inputs(tmp_path):
-    rng = np.random.default_rng(0)
-    X = rng.normal(size=(20, len(features.FEATURE_NAMES))).astype(np.float32)
-    Y = (rng.random((20, len(CLASSES))) > 0.5).astype(np.float32)
-    m = xgb_model.train_fold(
-        X[:15], Y[:15], X[15:], Y[15:], device="cpu", random_state=0, n_estimators=2, max_depth=2, early_stopping_rounds=2
-    )
+    m, _, _ = _train_tiny_fold(seed=0, n=20, split=15, n_estimators=2, max_depth=2)
     xgb_model.save(tmp_path, [m], CLASSES)
     cfg = (tmp_path / "config.json").read_text().replace('"nm_ar"', '"nm_hp"')
     (tmp_path / "config.json").write_text(cfg)

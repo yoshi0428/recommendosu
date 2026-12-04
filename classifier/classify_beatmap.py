@@ -4,27 +4,26 @@ downloads the .osu file from osu.direct and prints the NM1-NM5 probabilities
 of the XGBoost classifier.
 """
 
-import os
+from pathlib import Path
 import tempfile
 import time
 
 import httpx
 
-from beatmap_classifier.classifier.inference import (
-    STAT_MODS,
-    UnclassifiableBeatmap,
-    classify,
-    load_classifier,
-)
-from beatmap_classifier.dot_osu_extract.downloader_backoff import BASE_URL, HEADERS
-from beatmap_recommender.recommender_db_setup.beatmap_mods import (
-    apply_bpm_mod,
-    apply_length_mod,
-    calculate_difficulty,
-    get_modded_stats,
-)
-from beatmap_recommender.recommender_db_setup.parser import parse_osu_file
-from beatmap_recommender.recommender_db_setup.star_calculator import VersionAwareOsuCalculator
+from classifier.core.inference import STAT_MODS, UnclassifiableBeatmap, classify, load_classifier
+from classifier.db_setup.db_insertion import build_variant_stats
+from catalog.db_setup.beatmap_mods import calculate_difficulty
+from catalog.db_setup.parser import parse_osu_file
+from catalog.db_setup.star_calculator import VersionAwareOsuCalculator
+
+BASE_URL = "https://osu.direct/api/osu"
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/151.0.0.0 Safari/537.36"
+    )
+}
 
 
 def download_beatmap(beatmap_id):
@@ -65,11 +64,7 @@ def get_stats_by_mod(file_path, star_calculator):
         if difficulty_result is None:
             return None
 
-        stats = get_modded_stats(beatmap_data, difficulty_result, mods)
-        stats["bpm"] = apply_bpm_mod(beatmap_data["bpm"], beatmap_data["min_bpm"], beatmap_data["max_bpm"], mods)[0]
-        stats["length_seconds"] = apply_length_mod(beatmap_data["length_seconds"], mods)
-        stats["object_count"] = beatmap_data["object_count"]
-        stats_by_mod[mod] = stats
+        stats_by_mod[mod] = build_variant_stats(beatmap_data, difficulty_result, mods)
 
     return stats_by_mod
 
@@ -85,15 +80,11 @@ def test_model_on_beatmap_id(beatmap_id, classifier, star_calculator):
     if beatmap_bytes is None:
         return
 
-    temp_file_path = None
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        temp_file_path = Path(tmp_dir) / f"{beatmap_id}.osu"
+        temp_file_path.write_bytes(beatmap_bytes)
 
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".osu") as temp_file:
-            temp_file.write(beatmap_bytes)
-            temp_file_path = temp_file.name
-
-        stats_by_mod = get_stats_by_mod(temp_file_path, star_calculator)
-
+        stats_by_mod = get_stats_by_mod(str(temp_file_path), star_calculator)
         if stats_by_mod is None:
             print("Invalid .osu file.")
             return
@@ -109,10 +100,6 @@ def test_model_on_beatmap_id(beatmap_id, classifier, star_calculator):
             print(f"  {label:<8} {probability:.4f}  ({prediction['slot_probabilities'][label]:.4f})")
 
         print(f"\nFINAL PREDICTION: {prediction['label']}")
-
-    finally:
-        if temp_file_path is not None and os.path.exists(temp_file_path):
-            os.unlink(temp_file_path)
 
 
 def main():

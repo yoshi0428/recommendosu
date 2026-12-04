@@ -1,7 +1,7 @@
 ../.env
-/classifier_db_setup/speed
-/classifier_db_setup/extracted_osu
-/classifier_db_setup/osz_files
+/db_setup/speed
+/db_setup/extracted_osu
+/db_setup/osz_files
 /beatmaps.db
 /data/expanded/*
 /data/curated/*
