@@ -225,29 +225,27 @@ __marimo__/
 ###############################################################
 ###############################################################
 
-/beatmap_classifier/classifier_db_setup/speed
-/beatmap_classifier/classifier_db_setup/extracted_osu
-/beatmap_classifier/classifier_db_setup/osz_files
-/beatmap_classifier/data/curated/*
-/beatmap_classifier/data/expanded/*
-/beatmap_classifier/data/NM*
-/beatmap_classifier/data/DT*
-/beatmap_classifier/data/HD*
-/beatmap_classifier/data/HR*
-/beatmap_classifier/data/Freemod
-/beatmap_classifier/data/Tiebreaker
-/beatmap_classifier/dot_osu_extract/outputs
+/classifier/db_setup/speed
+/classifier/db_setup/extracted_osu
+/classifier/db_setup/osz_files
+/classifier/data/curated/*
+/classifier/data/expanded/*
+/classifier/data/NM*
+/classifier/data/DT*
+/classifier/data/HD*
+/classifier/data/HR*
+/classifier/data/Freemod
+/classifier/data/Tiebreaker
+/classifier/dot_osu_extract/outputs
 
-/beatmap_recommender/data/2*
-/beatmap_recommender/data/Ranked
-/beatmap_recommender/data/Loved
+/catalog/data/2*
+/catalog/data/Ranked
+/catalog/data/Loved
+/catalog/*.jcache
 
-/beatmap_recommender/data_audio/2*
-/beatmap_recommender/data_audio/Ranked
-/beatmap_recommender/data_audio/Loved
-
-# for now, i'd like to exclude this until i can properly resolve the related issue.
-/beatmap_recommender/item_item_filtering
+/catalog/data_audio/2*
+/catalog/data_audio/Ranked
+/catalog/data_audio/Loved
 
 # prevent frontend test results from appearing
 node_modules
@@ -264,3 +262,10 @@ bot/data-dev/
 
 DEPLOYMENT.md
 CONNECT.md
+
+# Java / Maven
+target/
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+*.jcache
+*.jcache.*
