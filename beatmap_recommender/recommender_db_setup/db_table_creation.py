@@ -98,7 +98,7 @@ def create_tables(conn):
 
 def create_recommender_tables(conn):
     """Create the player tables: the played-maps tables, scores and its indexes, and classifier_prediction_status."""
-    from beatmap_recommender.content_similarity.core_modules.played_maps import create_played_tables
+    from beatmap_recommender.core.played_maps import create_played_tables
 
     create_played_tables(conn)
     cursor = conn.cursor()

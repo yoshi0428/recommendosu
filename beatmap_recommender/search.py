@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from beatmap_recommender.content_similarity.core_modules.variant_table import (
+from beatmap_recommender.core.variant_table import (
     METADATA_FIELDS,
     VariantRows,
 )

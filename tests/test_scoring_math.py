@@ -14,12 +14,12 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pytest
 
-from beatmap_recommender.content_similarity.core_modules.ability import (
+from beatmap_recommender.core.ability import (
     get_ability_score_weight,
     get_recency_weight,
     weighted_mean_and_std,
 )
-from beatmap_recommender.content_similarity.core_modules.classifier_influence import (
+from beatmap_recommender.core.classifier_influence import (
     NM_LABELS,
     calculate_classifier_scores,
 )

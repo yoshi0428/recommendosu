@@ -28,7 +28,7 @@ from pathlib import Path
 # common sets the placeholder credentials, so it must come before the recommender imports.
 from beatmap_recommender.benchmarks.common import DEFAULT_DB_PATH, DEFAULT_PLAYER_ID  # isort: skip
 
-import beatmap_recommender.content_similarity.core_modules.ability as ability
+import beatmap_recommender.core.ability as ability
 from beatmap_recommender.api.model import RecommendationSettings
 from beatmap_recommender import database
 from beatmap_recommender.recommender import recommend_player_sync

@@ -10,7 +10,7 @@ best way to make sure that the optimized version still gives the right answer.
 import numpy as np
 import pytest
 
-from beatmap_recommender.content_similarity.core_modules.content_similarity import (
+from beatmap_recommender.core.content_similarity import (
     SIMILARITY_FEATURES,
     build_seed_similarity_index,
     calculate_seed_similarity,

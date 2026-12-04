@@ -23,7 +23,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from beatmap_recommender.content_similarity.core_modules.score_collector import (
+from beatmap_recommender.core.score_collector import (
     _fetch_paginated,
     store_player_scores,
 )

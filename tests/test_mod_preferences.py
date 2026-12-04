@@ -16,7 +16,7 @@ import math
 
 import pytest
 
-from beatmap_recommender.content_similarity.core_modules.mod_preferences import (
+from beatmap_recommender.core.mod_preferences import (
     canonicalize_mods,
     get_preferred_mods,
     get_score_weight,

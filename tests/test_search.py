@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from beatmap_recommender import result_cache
-from beatmap_recommender.content_similarity.core_modules.variant_table import (
+from beatmap_recommender.core.variant_table import (
     VariantRows,
     VariantTable,
 )

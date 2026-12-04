@@ -21,11 +21,17 @@ from fastapi.testclient import TestClient
 
 import main
 from beatmap_recommender import recommender, result_cache
-from beatmap_recommender.auth import oauth_state, session, token_store
+from beatmap_recommender.auth import store as auth_store
+from beatmap_recommender.auth import store as oauth_state
+from beatmap_recommender.auth import store as session
+from beatmap_recommender.auth import store as token_store
 from beatmap_recommender.cancellation import RecommendationCancelled
-from beatmap_recommender.content_similarity.core_modules.score_collector import (
+from beatmap_recommender.core.score_collector import (
     PlayerNotFoundError,
 )
+from beatmap_recommender.routes import auth as auth_routes
+from beatmap_recommender.routes import bot as bot_routes
+from beatmap_recommender.routes import common as route_common
 
 API = main.API_PREFIX
 PLAYER_ID = 100
@@ -90,9 +96,7 @@ def fake_recommender(monkeypatch):
             raise state["raise"]
         return state["rows"]
 
-    # main.py did `from beatmap_recommender.recommender import recommend_player`,
-    # so the endpoint finds the name in `main`. Thus the patch must go there.
-    monkeypatch.setattr(main, "recommend_player", fake_recommend_player)
+    monkeypatch.setattr(route_common, "recommend_player", fake_recommend_player)
     return state
 
 
@@ -166,8 +170,8 @@ def test_oauth_callback_creates_session(client, monkeypatch):
     async def fake_user(access_token):
         return {"id": 777}
 
-    monkeypatch.setattr(main, "exchange_code_for_token", fake_exchange)
-    monkeypatch.setattr(main, "get_authenticated_user", fake_user)
+    monkeypatch.setattr(auth_routes, "exchange_code_for_token", fake_exchange)
+    monkeypatch.setattr(auth_routes, "get_authenticated_user", fake_user)
 
     response = client.get(
         f"{API}/auth/osu/callback",
@@ -385,7 +389,7 @@ DISCORD_USER_ID = 900000000000000001
 @pytest.fixture
 def bot_client(client, monkeypatch):
     """A client that sends a valid X-Bot-Key and no session cookie."""
-    monkeypatch.setattr(main, "BOT_API_KEY", BOT_KEY)
+    monkeypatch.setattr(bot_routes, "BOT_API_KEY", BOT_KEY)
     client.headers["X-Bot-Key"] = BOT_KEY
     client.headers["X-Discord-User-Id"] = str(DISCORD_USER_ID)
     return client
@@ -403,7 +407,7 @@ def bot_client(client, monkeypatch):
 @pytest.mark.parametrize("configured_key", [None, BOT_KEY])
 def test_bot_endpoints_require_the_bot_key(client, monkeypatch, method, path, configured_key):
     # If BOT_API_KEY is not set, the endpoints are fully off.
-    monkeypatch.setattr(main, "BOT_API_KEY", configured_key)
+    monkeypatch.setattr(bot_routes, "BOT_API_KEY", configured_key)
     kwargs = {"json": {"player_id": 1}} if method == "post" else {}
     client.headers["X-Discord-User-Id"] = "1"
 
@@ -503,14 +507,14 @@ def test_bot_player_lookup(bot_client, monkeypatch):
     def fake_get(self, endpoint, params=None):
         requests_made.append((endpoint, params))
         if "nobody" in endpoint:
-            raise main.OsuAPINotFoundError("404")
+            raise bot_routes.OsuAPINotFoundError("404")
         return {"id": 42, "username": "Some One"}
 
     async def fake_token():
         return "app-token"
 
-    monkeypatch.setattr(main, "get_application_access_token", fake_token)
-    monkeypatch.setattr(main.OsuAPIClient, "get", fake_get)
+    monkeypatch.setattr(bot_routes, "get_application_access_token", fake_token)
+    monkeypatch.setattr(bot_routes.OsuAPIClient, "get", fake_get)
 
     response = bot_client.get(f"{API}/bot/players/some%20one")
     assert response.json() == {"player_id": 42, "username": "Some One"}
@@ -521,7 +525,7 @@ def test_bot_player_lookup(bot_client, monkeypatch):
 
 
 def test_bot_classify(bot_client, seeded_db, monkeypatch):
-    monkeypatch.setattr(main, "connect_db", lambda read_only=False: sqlite3.connect(seeded_db.path))
+    monkeypatch.setattr(bot_routes, "connect_db", lambda read_only=False: sqlite3.connect(seeded_db.path))
     seeded_db.add_beatmap(20, predictions=None)
 
     response = bot_client.get(f"{API}/bot/classify/10")

@@ -46,7 +46,7 @@ def reset_osu_api_state(monkeypatch):
     calls of another test.
     """
     from beatmap_recommender.api import osu_api_client
-    from beatmap_recommender.content_similarity.core_modules import score_collector
+    from beatmap_recommender.core import score_collector
 
     monkeypatch.setattr(
         osu_api_client,

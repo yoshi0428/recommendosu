@@ -1,5 +1,5 @@
 """
-The full lists of played beatmaps (beatmap_recommender/content_similarity/core_modules/played_maps.py):
+The full lists of played beatmaps (beatmap_recommender/core/played_maps.py):
 the fetch of most_played, its store and refresh, its use to exclude played
 maps, and the background worker and low-priority rate limit that it uses.
 """
@@ -11,8 +11,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from beatmap_recommender.api import osu_api_client
-from beatmap_recommender.content_similarity.core_modules import played_maps
-from beatmap_recommender.content_similarity.core_modules.content_similarity import get_maps
+from beatmap_recommender.core import played_maps
+from beatmap_recommender.core.content_similarity import get_maps
 from tests.conftest import PLAYER_ID
 
 NOW = datetime(2026, 11, 20, tzinfo=timezone.utc)

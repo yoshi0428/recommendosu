@@ -4,18 +4,18 @@ import time
 import numpy as np
 
 from beatmap_recommender.cancellation import check_cancelled
-from beatmap_recommender.content_similarity.core_modules.ability import (
+from beatmap_recommender.core.ability import (
     get_ability_score_weight,
     weighted_mean_and_std,
 )
-from beatmap_recommender.content_similarity.core_modules.classifier_influence import (
+from beatmap_recommender.core.classifier_influence import (
     calculate_classifier_scores,
 )
-from beatmap_recommender.content_similarity.core_modules.mod_preferences import (
+from beatmap_recommender.core.mod_preferences import (
     canonicalize_mods,
     parse_mod_string,
 )
-from beatmap_recommender.content_similarity.core_modules.variant_table import (
+from beatmap_recommender.core.variant_table import (
     VariantRows,
     get_variant_table,
 )

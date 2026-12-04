@@ -42,7 +42,7 @@ The measurement is the time of `recommend_player_sync` on Python 3.13:
 
 - *Original*: before optimization.
 - *Numpy scoring*: vectorized scoring over Python row dicts.
-- *Columns*: in-memory columnar `VariantTable` (`core_modules/variant_table.py`).
+- *Columns*: in-memory columnar `VariantTable` (`core/variant_table.py`).
 - *Cached data*: static NM candidates and classifier predictions preloaded at startup.
 - *Current*: split immutable catalog / `app.db`, in-memory player variant lookups, and mmap'd sidecar cache.
 
@@ -63,7 +63,7 @@ A typical request (default settings, ~212,000 variants for the benchmark player)
 ### Architecture and optimizations
 
 - **Vectorized scoring:** Scoring runs on numpy arrays. Beatmap-level and mod-level values (content similarity, classifier score, mod preference) are computed once per distinct beatmap or mod combination and indexed onto variants.
-- **Columnar `VariantTable` (`core_modules/variant_table.py`):**
+- **Columnar `VariantTable` (`core/variant_table.py`):**
   - All ~3.1M `beatmap_variants` rows, beatmap metadata, and NM1–NM5 predictions are stored as compact numpy columns and category codes rather than Python dicts.
   - Candidate filters are boolean numpy masks instead of SQL `WHERE` clauses. `tests/test_variant_ranking.py` verifies parity with SQLite semantics.
   - `VariantTable` also keeps O(1) lookup indexes (`beatmap_codes`, `nm_row_by_beatmap_code`) so candidate filtering and player profile lookups avoid rebuilding dictionaries or running chunked SQL queries.
@@ -82,7 +82,7 @@ A typical request (default settings, ~212,000 variants for the benchmark player)
   - **Cached startup (`load_variant_table` + `BeatmapSearchIndex`) takes ~0.21s** (full container boot including `import main`: **~0.85s**), and startup `VmRSS` dropped from **~610 MB** to **~173 MB** (151 MB anonymous + 23 MB file-backed).
   - On a cache miss (first boot after swapping in a new `recommender.db`), the server rebuilds the cache automatically and calls `malloc_trim(0)` to release temporary Python objects. You can also pre-build the cache offline before restarting:
     ```bash
-    PYTHONPATH=. python -m beatmap_recommender.content_similarity.core_modules.variant_table \
+    PYTHONPATH=. python -m beatmap_recommender.core.variant_table \
       --db beatmap_recommender/recommender.db
     ```
   - Set `VARIANT_TABLE_CACHE=0` to disable disk caching.

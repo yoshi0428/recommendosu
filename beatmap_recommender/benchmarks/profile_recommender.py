@@ -31,7 +31,7 @@ from pathlib import Path
 from beatmap_recommender.benchmarks.common import DEFAULT_DB_PATH, DEFAULT_PLAYER_ID  # isort: skip
 
 from beatmap_recommender.api.model import RecommendationSettings
-from beatmap_recommender.content_similarity.core_modules.variant_table import load_variant_table
+from beatmap_recommender.core.variant_table import load_variant_table
 from beatmap_recommender import database
 from beatmap_recommender.recommender import recommend_player_sync
 

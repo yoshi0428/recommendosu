@@ -9,8 +9,7 @@ from urllib.parse import urlencode
 import httpx
 from dotenv import load_dotenv
 
-from beatmap_recommender.auth.session import delete_session
-from beatmap_recommender.auth.token_store import get_tokens, update_tokens
+from beatmap_recommender.auth.store import delete_session, get_tokens, update_tokens
 
 logger = logging.getLogger(__name__)
 

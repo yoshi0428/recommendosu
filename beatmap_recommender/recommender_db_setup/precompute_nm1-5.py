@@ -18,7 +18,7 @@ from beatmap_classifier.classifier.inference import (
     classify,
     load_classifier,
 )
-from beatmap_recommender.content_similarity.core_modules.classifier_influence import NM_LABELS
+from beatmap_recommender.core.classifier_influence import NM_LABELS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = PROJECT_ROOT / "beatmap_recommender/dummy.db"

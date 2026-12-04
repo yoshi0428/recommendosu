@@ -6,15 +6,15 @@ preferences or the NM category preferences. They still count as played, so
 "exclude already played" hides them.
 """
 
-from beatmap_recommender.content_similarity.core_modules.classifier_influence import (
+from beatmap_recommender.core.classifier_influence import (
     get_player_category_preferences,
 )
-from beatmap_recommender.content_similarity.core_modules.content_similarity import (
+from beatmap_recommender.core.content_similarity import (
     get_maps,
     get_player_seed_maps,
 )
-from beatmap_recommender.content_similarity.core_modules.mod_preferences import get_preferred_mods
-from beatmap_recommender.content_similarity.core_modules.variant_ranking import get_player_difficulty_profiles
+from beatmap_recommender.core.mod_preferences import get_preferred_mods
+from beatmap_recommender.core.variant_ranking import get_player_difficulty_profiles
 from tests.conftest import PLAYER_ID
 
 WEIGHTS = dict(recency_half_life_days=30.0, ability_top_weight=1.0, ability_recent_weight=2.0, ability_pp_weight=0.05)

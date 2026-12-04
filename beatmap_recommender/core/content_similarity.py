@@ -5,8 +5,8 @@ import weakref
 import numpy as np
 from tqdm import tqdm
 
-from beatmap_recommender.content_similarity.core_modules.played_maps import get_played_beatmap_ids
-from beatmap_recommender.content_similarity.core_modules.variant_table import get_variant_table
+from beatmap_recommender.core.played_maps import get_played_beatmap_ids
+from beatmap_recommender.core.variant_table import get_variant_table
 
 logger = logging.getLogger(__name__)
 

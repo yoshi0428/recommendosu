@@ -6,16 +6,16 @@ from beatmap_recommender.api.model import RecommendationSettings
 from beatmap_recommender.api.osu_api_client import OsuAPIClient
 from beatmap_recommender.auth.osu_oauth import get_access_token, get_application_access_token
 from beatmap_recommender.cancellation import check_cancelled
-from beatmap_recommender.content_similarity.core_modules.classifier_influence import get_player_category_preferences
-from beatmap_recommender.content_similarity.core_modules.content_similarity import build_seed_similarity_index
-from beatmap_recommender.content_similarity.core_modules.mod_preferences import get_preferred_mods
-from beatmap_recommender.content_similarity.core_modules.played_maps import request_sync
-from beatmap_recommender.content_similarity.core_modules.score_collector import (
+from beatmap_recommender.core.classifier_influence import get_player_category_preferences
+from beatmap_recommender.core.content_similarity import build_seed_similarity_index
+from beatmap_recommender.core.mod_preferences import get_preferred_mods
+from beatmap_recommender.core.played_maps import request_sync
+from beatmap_recommender.core.score_collector import (
     load_player_scores,
     scores_refreshed_recently,
     update_player_scores,
 )
-from beatmap_recommender.content_similarity.core_modules.variant_ranking import (
+from beatmap_recommender.core.variant_ranking import (
     RANGE_COLUMNS,
     get_player_difficulty_profiles,
     rank_variants,

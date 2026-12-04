@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 import main
 from beatmap_recommender import feedback
-from beatmap_recommender.auth import session
+from beatmap_recommender.auth import store as auth_store
+from beatmap_recommender.routes import recommend as recommend_routes
 
 PLAYER = 100
 CLICK = datetime(2026, 11, 20, 12, tzinfo=timezone.utc).timestamp()
@@ -132,7 +133,7 @@ def test_a_failed_fetch_does_not_stop_the_run(db):
 # ---------------------------------------------------------------------------
 @pytest.fixture
 def client(db, auth_db, monkeypatch):
-    monkeypatch.setattr(main, "connect_db", lambda read_only=False: sqlite3.connect(db.path))
+    monkeypatch.setattr(recommend_routes, "connect_db", lambda read_only=False: sqlite3.connect(db.path))
     return TestClient(main.app)
 
 
@@ -149,7 +150,7 @@ def test_endpoint_needs_a_login(client, db):
 
 
 def test_endpoint_stores_the_session_player(client, db):
-    client.cookies.set("session_id", session.create_session(PLAYER))
+    client.cookies.set("session_id", auth_store.create_session(PLAYER))
     assert client.post("/api/v1/feedback", json=body(db)).status_code == 204
     (event,) = events()
     assert (event["player_id"], event["for_player_id"], event["event_type"]) == (PLAYER, 7, "preview")
@@ -160,6 +161,6 @@ def test_endpoint_stores_the_session_player(client, db):
     [({"event_type": "hack"}, 422), ({"position": -1}, 422), ({"variant_id": 2**64}, 422), ({"variant_id": 10**9}, 404)],
 )
 def test_endpoint_rejects_bad_events(client, db, changes, status):
-    client.cookies.set("session_id", session.create_session(PLAYER))
+    client.cookies.set("session_id", auth_store.create_session(PLAYER))
     assert client.post("/api/v1/feedback", json=body(db, **changes)).status_code == status
     assert events() == []

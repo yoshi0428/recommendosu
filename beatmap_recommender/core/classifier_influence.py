@@ -1,9 +1,9 @@
 import numpy as np
 
-from beatmap_recommender.content_similarity.core_modules.ability import (
+from beatmap_recommender.core.ability import (
     get_ability_score_weight,
 )
-from beatmap_recommender.content_similarity.core_modules.variant_table import get_variant_table
+from beatmap_recommender.core.variant_table import get_variant_table
 
 NM_LABELS = ("NM1", "NM2", "NM3", "NM4", "NM5")
 

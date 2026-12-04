@@ -27,8 +27,8 @@ import pytest
 
 from beatmap_recommender.api import osu_api_client
 from beatmap_recommender.api.osu_api_client import OsuAPIClient, OsuAPINotFoundError
-from beatmap_recommender.content_similarity.core_modules import score_collector
-from beatmap_recommender.content_similarity.core_modules.score_collector import (
+from beatmap_recommender.core import score_collector
+from beatmap_recommender.core.score_collector import (
     PlayerNotFoundError,
     normalize_score,
     store_player_scores,
@@ -320,7 +320,7 @@ def test_stored_scores_feed_the_recommender(recommender_db):
     mods format, the unit tests above would still pass, but this test would
     fail.
     """
-    from beatmap_recommender.content_similarity.core_modules.variant_ranking import (
+    from beatmap_recommender.core.variant_ranking import (
         get_player_played_variants,
     )
 

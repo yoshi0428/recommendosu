@@ -11,8 +11,8 @@ import sqlite3
 import pytest
 
 from beatmap_recommender import database
-from beatmap_recommender.content_similarity.core_modules import variant_table
-from beatmap_recommender.content_similarity.core_modules.variant_table import get_variant_table
+from beatmap_recommender.core import variant_table
+from beatmap_recommender.core.variant_table import get_variant_table
 
 
 @pytest.fixture

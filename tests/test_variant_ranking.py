@@ -20,7 +20,7 @@ from beatmap_recommender.api.model import (
     RecommendationSettings,
 )
 from beatmap_recommender.cancellation import RecommendationCancelled
-from beatmap_recommender.content_similarity.core_modules.variant_ranking import (
+from beatmap_recommender.core.variant_ranking import (
     _descending_order,
     calculate_difficulty_scores,
     get_candidate_variants,
