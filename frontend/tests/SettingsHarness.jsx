@@ -34,7 +34,7 @@ export function renderSettings(component, initialSettings = {}) {
   return { user, latest };
 }
 
-export function SettingsHarness({ component: Component, initialSettings, onSettingsChange }) {
+function SettingsHarness({ component: Component, initialSettings, onSettingsChange }) {
   const [settings, setSettings] = useState(() => ({
     ...createDefaultSettings(),
     ...initialSettings,

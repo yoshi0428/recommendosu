@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getRecommendationPage, getRecommendations, sendFeedback } from "@/api/client";
 import RecommendationsPage from "@/pages/RecommendationsPage";
 import { createQueryClient } from "@/queryClient";
+import { stubStorage } from "./setup";
 
 vi.mock("@/api/client", () => ({
   getRecommendations: vi.fn(),
@@ -34,12 +35,7 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
 }));
 
 beforeEach(() => {
-  // The localStorage of jsdom does not work here. AudioPreview (its volume) needs only get/set.
-  const store = new Map();
-  vi.stubGlobal("localStorage", {
-    getItem: (key) => store.get(key) ?? null,
-    setItem: (key, value) => store.set(key, String(value)),
-  });
+  stubStorage("localStorage");
 });
 
 function renderPage(logout = async () => {}) {

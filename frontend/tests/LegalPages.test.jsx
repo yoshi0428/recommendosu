@@ -9,16 +9,14 @@ import About from "@/pages/About";
 import Privacy from "@/pages/Privacy";
 import Terms from "@/pages/Terms";
 
+const renderInRouter = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>);
+
 describe.each([
   ["Terms of Service", Terms, "Privacy Policy", "/privacy"],
   ["Privacy Policy", Privacy, "Terms of Service", "/terms"],
 ])("%s", (title, Page, otherTitle, otherPath) => {
   it("shows its title and links to the other page", () => {
-    render(
-      <MemoryRouter>
-        <Page />
-      </MemoryRouter>
-    );
+    renderInRouter(<Page />);
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(title);
     const links = screen.getAllByRole("link", { name: otherTitle });
@@ -30,22 +28,14 @@ it.each([
   ["login screen", AuthScreen],
   ["About page", About],
 ])("the %s links to both pages", (_, Page) => {
-  render(
-    <MemoryRouter>
-      <Page />
-    </MemoryRouter>
-  );
+  renderInRouter(<Page />);
 
   expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
   expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
 });
 
 it("renders the Privacy Policy stored-data Markdown table and Contact section", () => {
-  render(
-    <MemoryRouter>
-      <Privacy />
-    </MemoryRouter>
-  );
+  renderInRouter(<Privacy />);
 
   expect(screen.getByRole("table")).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "What" })).toBeInTheDocument();

@@ -1,20 +1,55 @@
 import { Card, Col, Form, Row } from "react-bootstrap";
 import { useState } from "react";
 
-// The years that have ranked maps (MIN/MAX_BEATMAP_YEAR in
-// beatmap_recommender/api/model.py).
+// The years that have ranked maps (MIN_BEATMAP_YEAR / MAX_BEATMAP_YEAR in
+// shared/.../Mods.java).
 const MIN_YEAR = 2007;
 const MAX_YEAR = 2026;
 
-const BEATMAP_STATUSES = [
-  ["all", "All"],
-  ["ranked", "Ranked"],
-  ["loved", "Loved"],
+const SELECT_FIELDS = [
+  {
+    id: "exclude-already-played",
+    label: "Already Played",
+    key: "exclude_already_played",
+    boolean: true,
+    options: [["true", "Exclude"], ["false", "Include"]],
+  },
+  {
+    id: "exclude-recent-plays",
+    label: "Recent Plays",
+    key: "exclude_recent_plays",
+    boolean: true,
+    options: [["false", "Include"], ["true", "Exclude"]],
+  },
+  {
+    id: "beatmap-status",
+    label: "Map Status",
+    key: "beatmap_status",
+    fallback: "all",
+    options: [["all", "All"], ["ranked", "Ranked"], ["loved", "Loved"]],
+  },
 ];
 
-// A text field for a 4-digit year. It accepts only digits, and the parent
-// applies the value when the field loses focus.
-function YearInput({ id, label, placeholder, value, setValue, onBlur }) {
+// A 4-digit year field that accepts only digits and validates [min, max] on blur,
+// reverting to the last committed value if invalid.
+function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
+  const [text, setText] = useState(value?.toString() ?? "");
+
+  const handleBlur = () => {
+    if (text === "") {
+      onCommit(null);
+      return;
+    }
+
+    const year = parseInt(text, 10);
+    if (text.length !== 4 || year < min || year > max) {
+      setText(value?.toString() ?? "");
+      return;
+    }
+
+    onCommit(year);
+  };
+
   return (
     <>
       <Form.Label htmlFor={id} visuallyHidden>
@@ -26,59 +61,15 @@ function YearInput({ id, label, placeholder, value, setValue, onBlur }) {
         inputMode="numeric"
         maxLength={4}
         placeholder={placeholder}
-        value={value}
-        onChange={(event) =>
-          setValue(event.target.value.replace(/\D/g, "").slice(0, 4))
-        }
-        onBlur={onBlur}
+        value={text}
+        onChange={(e) => setText(e.target.value.replace(/\D/g, "").slice(0, 4))}
+        onBlur={handleBlur}
       />
     </>
   );
 }
 
 function BasicOptions({ settings, updateSetting }) {
-  const [minYearInput, setMinYearInput] = useState(
-    settings.min_year?.toString() ?? ""
-  );
-  const [maxYearInput, setMaxYearInput] = useState(
-    settings.max_year?.toString() ?? ""
-  );
-
-  // When the field loses focus, apply the typed year. If it is not a 4-digit
-  // year in the range, or if it crosses the other bound, put the last valid
-  // value back.
-  const commitYear = (key, input, setInput, isValid) => {
-    if (input === "") {
-      updateSetting(key, null);
-      return;
-    }
-
-    const year = parseInt(input, 10);
-
-    if (input.length !== 4 || year < MIN_YEAR || year > MAX_YEAR || !isValid(year)) {
-      setInput(settings[key]?.toString() ?? "");
-      return;
-    }
-
-    updateSetting(key, year);
-  };
-
-  const commitMinYear = () =>
-    commitYear(
-      "min_year",
-      minYearInput,
-      setMinYearInput,
-      (year) => settings.max_year == null || year <= settings.max_year
-    );
-
-  const commitMaxYear = () =>
-    commitYear(
-      "max_year",
-      maxYearInput,
-      setMaxYearInput,
-      (year) => settings.min_year == null || year >= settings.min_year
-    );
-
   return (
     <Card className="mb-4">
       <Card.Header>
@@ -103,8 +94,7 @@ function BasicOptions({ settings, updateSetting }) {
                     updateSetting("player_id", null);
                   } else if (val.length <= 20) {
                     const parsed = parseInt(val, 10);
-                    const clamped = Math.max(1, isNaN(parsed) ? 1 : parsed);
-                    updateSetting("player_id", clamped);
+                    updateSetting("player_id", Math.max(1, isNaN(parsed) ? 1 : parsed));
                   }
                 }}
               />
@@ -113,62 +103,25 @@ function BasicOptions({ settings, updateSetting }) {
             </Form.Group>
           </Col>
 
-          <Col xl={2}>
-            <Form.Group controlId="exclude-already-played">
-              <Form.Label>Already Played</Form.Label>
-
-              <Form.Select
-                value={String(settings.exclude_already_played)}
-                onChange={(event) =>
-                  updateSetting(
-                    "exclude_already_played",
-                    event.target.value === "true"
-                  )
-                }
-              >
-                <option value="true">Exclude</option>
-                <option value="false">Include</option>
-              </Form.Select>
-            </Form.Group>
-          </Col>
-
-          <Col xl={2}>
-            <Form.Group controlId="exclude-recent-plays">
-              <Form.Label>Recent Plays</Form.Label>
-
-              <Form.Select
-                value={String(settings.exclude_recent_plays)}
-                onChange={(event) =>
-                  updateSetting(
-                    "exclude_recent_plays",
-                    event.target.value === "true"
-                  )
-                }
-              >
-                <option value="false">Include</option>
-                <option value="true">Exclude</option>
-              </Form.Select>
-            </Form.Group>
-          </Col>
-
-          <Col xl={2}>
-            <Form.Group controlId="beatmap-status">
-              <Form.Label>Map Status</Form.Label>
-
-              <Form.Select
-                value={settings.beatmap_status ?? "all"}
-                onChange={(event) =>
-                  updateSetting("beatmap_status", event.target.value)
-                }
-              >
-                {BEATMAP_STATUSES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </Form.Select>
-            </Form.Group>
-          </Col>
+          {SELECT_FIELDS.map(({ id, label, key, boolean, fallback, options }) => (
+            <Col xl={2} key={key}>
+              <Form.Group controlId={id}>
+                <Form.Label>{label}</Form.Label>
+                <Form.Select
+                  value={boolean ? String(settings[key]) : (settings[key] ?? fallback)}
+                  onChange={(e) =>
+                    updateSetting(key, boolean ? e.target.value === "true" : e.target.value)
+                  }
+                >
+                  {options.map(([value, text]) => (
+                    <option key={value} value={value}>
+                      {text}
+                    </option>
+                  ))}
+                </Form.Select>
+              </Form.Group>
+            </Col>
+          ))}
 
           <Col xl={4}>
             <Form.Group>
@@ -179,21 +132,25 @@ function BasicOptions({ settings, updateSetting }) {
                   id="min-year"
                   label="From year"
                   placeholder="From"
-                  value={minYearInput}
-                  setValue={setMinYearInput}
-                  onBlur={commitMinYear}
+                  value={settings.min_year}
+                  min={MIN_YEAR}
+                  max={settings.max_year ?? MAX_YEAR}
+                  onCommit={(year) => updateSetting("min_year", year)}
                 />
                 <YearInput
                   id="max-year"
                   label="To year"
                   placeholder="To"
-                  value={maxYearInput}
-                  setValue={setMaxYearInput}
-                  onBlur={commitMaxYear}
+                  value={settings.max_year}
+                  min={settings.min_year ?? MIN_YEAR}
+                  max={MAX_YEAR}
+                  onCommit={(year) => updateSetting("max_year", year)}
                 />
               </div>
 
-              <Form.Text className="text-muted">Lower/upper bounds default to {MIN_YEAR}/{MAX_YEAR}</Form.Text>
+              <Form.Text className="text-muted">
+                Lower/upper bounds default to {MIN_YEAR}/{MAX_YEAR}
+              </Form.Text>
             </Form.Group>
           </Col>
         </Row>

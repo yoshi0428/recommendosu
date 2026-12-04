@@ -8,7 +8,7 @@ import {
   sendFeedback,
 } from "../api/client";
 
-// Matches RECOMMENDATION_PAGE_SIZE in beatmap_recommender/routes/common.py.
+// Matches DEFAULT_PAGE_SIZE in backend/.../web/RecommendController.java.
 const RECOMMENDATION_PAGE_SIZE = 1000;
 const SEARCH_DEBOUNCE_MS = 200;
 // Matches RESULT_TTL_SECONDS on the backend (30 minutes).
@@ -33,12 +33,18 @@ const EMPTY_SEARCH = {
 
 const isAborted = (err) => err?.name === "AbortError" || isCancelledError(err);
 
-function buildSparseRows(firstPage, totalCount) {
+function buildSparseList(data, includePositions = false) {
+  const firstPage = Array.isArray(data?.recommendations) ? data.recommendations : [];
+  const totalCount = data?.total_count ?? firstPage.length;
   const rows = new Array(totalCount);
+  const positions = includePositions ? new Array(totalCount) : null;
   firstPage.forEach((item, index) => {
     rows[index] = item;
+    if (positions) {
+      positions[index] = data?.positions?.[index] ?? index;
+    }
   });
-  return rows;
+  return includePositions ? { totalCount, rows, positions } : { totalCount, rows };
 }
 
 export function useRecommendationResults() {
@@ -84,6 +90,22 @@ export function useRecommendationResults() {
     setSearchQuery("");
   }, [clearSearchResults]);
 
+  const fetchPage = useCallback(
+    (recommendationId, page, query = "") =>
+      queryClient.fetchQuery({
+        queryKey: ["recommendationPage", recommendationId, query, page],
+        queryFn: ({ signal }) =>
+          getRecommendationPage(
+            recommendationId,
+            page * RECOMMENDATION_PAGE_SIZE,
+            RECOMMENDATION_PAGE_SIZE,
+            { signal, ...(query ? { query } : {}) }
+          ),
+        staleTime: RESULT_STALE_TIME_MS,
+      }),
+    [queryClient]
+  );
+
   const runRecommendations = useCallback(
     async (settings, { onSuccess } = {}) => {
       runRef.current?.controller.abort();
@@ -105,24 +127,15 @@ export function useRecommendationResults() {
           return;
         }
 
-        const firstPage = Array.isArray(data?.recommendations)
-          ? data.recommendations
-          : [];
-        const totalCount = data?.total_count ?? firstPage.length;
         const resolvedId = data?.recommendation_id ?? recommendationId;
-
         queryClient.removeQueries({ queryKey: ["recommendationPage"] });
-        queryClient.setQueryData(
-          ["recommendationPage", resolvedId, "", 0],
-          data
-        );
+        queryClient.setQueryData(["recommendationPage", resolvedId, "", 0], data);
         resetSearch();
 
         setResult({
           id: resolvedId,
           playerId: data?.player_id ?? settings.player_id,
-          totalCount,
-          rows: buildSparseRows(firstPage, totalCount),
+          ...buildSparseList(data),
           version: 0,
         });
         onSuccess?.();
@@ -183,21 +196,11 @@ export function useRecommendationResults() {
 
       for (let page = firstPage; page <= lastPage; page++) {
         const offset = page * RECOMMENDATION_PAGE_SIZE;
-
         if (rows[offset] !== undefined) {
           continue;
         }
 
-        queryClient
-          .fetchQuery({
-            queryKey: ["recommendationPage", id, query, page],
-            queryFn: ({ signal }) =>
-              getRecommendationPage(id, offset, RECOMMENDATION_PAGE_SIZE, {
-                signal,
-                ...(query ? { query } : {}),
-              }),
-            staleTime: RESULT_STALE_TIME_MS,
-          })
+        fetchPage(id, page, query)
           .then((data) => {
             if (rows[offset] !== undefined) {
               return;
@@ -211,19 +214,14 @@ export function useRecommendationResults() {
               }
             });
 
-            if (isSearchActive) {
-              setSearchResult((current) =>
-                current.query === query
-                  ? { ...current, version: current.version + 1 }
-                  : current
-              );
-            } else {
-              setResult((current) =>
-                current.id === id
-                  ? { ...current, version: current.version + 1 }
-                  : current
-              );
-            }
+            const setTarget = isSearchActive ? setSearchResult : setResult;
+            const matchKey = isSearchActive ? "query" : "id";
+            const matchVal = isSearchActive ? query : id;
+            setTarget((current) =>
+              current[matchKey] === matchVal
+                ? { ...current, version: current.version + 1 }
+                : current
+            );
           })
           .catch((err) => {
             if (!isAborted(err)) {
@@ -238,7 +236,7 @@ export function useRecommendationResults() {
           });
       }
     },
-    [queryClient, result, searchResult, isSearchActive]
+    [fetchPage, result, searchResult, isSearchActive]
   );
 
   const runSearch = useCallback(
@@ -248,38 +246,15 @@ export function useRecommendationResults() {
         queryKey: ["recommendationPage", recommendationId],
       });
 
-      queryClient
-        .fetchQuery({
-          queryKey: ["recommendationPage", recommendationId, query, 0],
-          queryFn: ({ signal }) =>
-            getRecommendationPage(
-              recommendationId,
-              0,
-              RECOMMENDATION_PAGE_SIZE,
-              { signal, query }
-            ),
-          staleTime: RESULT_STALE_TIME_MS,
-        })
+      fetchPage(recommendationId, 0, query)
         .then((data) => {
           if (searchTokenRef.current !== token) {
             return;
           }
 
-          const firstPage = Array.isArray(data?.recommendations)
-            ? data.recommendations
-            : [];
-          const totalCount = data?.total_count ?? firstPage.length;
-          const positions = new Array(totalCount);
-
-          firstPage.forEach((_, index) => {
-            positions[index] = data?.positions?.[index] ?? index;
-          });
-
           setSearchResult({
             query,
-            totalCount,
-            rows: buildSparseRows(firstPage, totalCount),
-            positions,
+            ...buildSparseList(data, true),
             version: 0,
             loading: false,
           });
@@ -294,7 +269,7 @@ export function useRecommendationResults() {
           setSearchResult((current) => ({ ...current, loading: false }));
         });
     },
-    [queryClient]
+    [queryClient, fetchPage]
   );
 
   const handleSearchChange = useCallback(
@@ -319,29 +294,25 @@ export function useRecommendationResults() {
 
   const handleFeedback = useCallback(
     (eventType, recommendation) => {
-      const { id, playerId, rows } = result;
-      let position;
+      const target = isSearchActive ? searchResult : result;
+      const index = target.rows.indexOf(recommendation);
+      const position =
+        index === -1
+          ? -1
+          : isSearchActive
+            ? (searchResult.positions[index] ?? index)
+            : index;
 
-      if (isSearchActive) {
-        const searchIndex = searchResult.rows.indexOf(recommendation);
-        position =
-          searchIndex === -1
-            ? -1
-            : (searchResult.positions[searchIndex] ?? searchIndex);
-      } else {
-        position = rows.indexOf(recommendation);
-      }
-
-      if (!id || position === -1) {
+      if (!result.id || position === -1) {
         return;
       }
 
       sendFeedback({
         event_type: eventType,
-        recommendation_id: id,
+        recommendation_id: result.id,
         variant_id: recommendation.variant_id,
         position,
-        for_player_id: playerId,
+        for_player_id: result.playerId,
         final_score: recommendation.final_score,
       });
     },

@@ -9,7 +9,7 @@
 //   render(<X />)                  draws the component into the fake DOM
 //   screen.getByRole(...)          finds an element (throws if missing)
 //   userEvent.setup() + user.click simulates a real click, including focus
-//   expect(el).toBeChecked()       jest-dom matchers, from tests/frontend/setup.js
+//   expect(el).toBeChecked()       jest-dom matchers, from frontend/tests/setup.js
 
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";

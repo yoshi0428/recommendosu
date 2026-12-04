@@ -5,19 +5,14 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import PageErrorBoundary from "@/components/PageErrorBoundary";
+import { stubStorage } from "./setup";
 
 const FLAG = "page-chunk-reload";
 let store;
 let reload;
 
 beforeEach(() => {
-  // The storage of jsdom does not work here. The boundary needs only get/set/remove.
-  store = new Map();
-  vi.stubGlobal("sessionStorage", {
-    getItem: (key) => store.get(key) ?? null,
-    setItem: (key, value) => store.set(key, String(value)),
-    removeItem: (key) => store.delete(key),
-  });
+  store = stubStorage("sessionStorage");
   reload = vi.fn();
   Object.defineProperty(window, "location", {
     configurable: true,

@@ -31,7 +31,7 @@ let fetchMock;
 
 beforeEach(() => {
   // beforeEach runs before each test in this file, so each test starts with
-  // a new fake that has no recorded calls. tests/frontend/setup.js removes it
+  // a new fake that has no recorded calls. frontend/tests/setup.js removes it
   // after each test.
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);

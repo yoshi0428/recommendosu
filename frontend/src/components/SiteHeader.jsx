@@ -3,6 +3,7 @@ import { Form, Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
 import { ChevronUp, CupHot, Funnel, Search } from "react-bootstrap-icons";
 import ModCheckboxes from "./ModCheckboxes";
+import RecommendationSettingsModal from "./recommendations/RecommendationSettingsModal.jsx";
 import "./SiteHeader.css";
 
 // The quick filters for min_<name> / max_<name>. srName is the name that
@@ -54,10 +55,10 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
 function SiteHeader({
   settings,
   updateSetting,
+  updateNestedSetting,
   onRunRecommendations,
   onCancelRecommendations,
   loading,
-  advancedSettingsButton,
   showSearchToggle = false,
   searchOpen = false,
   onToggleSearch,
@@ -101,7 +102,7 @@ function SiteHeader({
 
           {/* Center: the title and the quick filters */}
           <div className="col-12 col-lg-8">
-            <div className="quick-mods d-flex flex-column align-items-center gap-2 text-center">
+            <div className="d-flex flex-column align-items-center gap-2 text-center w-100">
               <h1 className="mb-0 fs-4 site-header-title">
                 osu! Beatmap Recommender
               </h1>
@@ -120,7 +121,7 @@ function SiteHeader({
                 ))}
 
                 {/* The quick mod checkboxes */}
-                <div className="site-header-collapsible site-header-mods d-flex flex-wrap align-items-center gap-2 ps-3">
+                <div className="site-header-collapsible site-header-mods d-flex flex-wrap align-items-center gap-2 ps-md-3">
                   <ModCheckboxes
                     settings={settings}
                     updateSetting={updateSetting}
@@ -150,13 +151,20 @@ function SiteHeader({
                     </Button>
                   )}
 
-                  {advancedSettingsButton}
+                  <RecommendationSettingsModal
+                    settings={settings}
+                    updateSetting={updateSetting}
+                    updateNestedSetting={updateNestedSetting}
+                    onRunRecommendations={onRunRecommendations}
+                    onCancelRecommendations={onCancelRecommendations}
+                    loading={loading}
+                  />
 
                   <Button
                     type="button"
                     variant={controlsOpen ? "secondary" : "outline-secondary"}
                     size="sm"
-                    className="site-header-toggle d-inline-flex align-items-center gap-1"
+                    className="d-inline-flex d-md-none align-items-center gap-1"
                     onClick={() => setControlsOpen((open) => !open)}
                     aria-expanded={controlsOpen}
                   >
@@ -169,7 +177,7 @@ function SiteHeader({
                       type="button"
                       variant={searchOpen ? "secondary" : "outline-secondary"}
                       size="sm"
-                      className="site-header-search-toggle d-inline-flex align-items-center justify-content-center"
+                      className="d-inline-flex d-md-none align-items-center justify-content-center"
                       onClick={onToggleSearch}
                       aria-label={
                         searchOpen ? "Hide search" : "Search recommendations"
@@ -186,7 +194,7 @@ function SiteHeader({
 
           {/* Right side: About and Logout */}
           <div className="site-header-collapsible col-12 col-lg-2">
-            <div className="site-header-nav d-flex align-items-center justify-content-center justify-content-lg-end gap-2">
+            <div className="d-flex align-items-center justify-content-center justify-content-lg-end gap-2">
               <Button
                 as={Link}
                 to="/about"

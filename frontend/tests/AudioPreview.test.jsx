@@ -19,14 +19,15 @@ const RECOMMENDATION = {
   creator: "Mapper",
 };
 
-function Results({ showRow }) {
+function PreviewHarness({ showRow = true, recommendation = RECOMMENDATION, playlist, onFeedback }) {
   return (
-    <AudioPreviewProvider>
+    <AudioPreviewProvider playlist={playlist} onFeedback={onFeedback}>
       <table>
         <tbody>
           {showRow && (
             <RecommendationRow
-              recommendation={RECOMMENDATION}
+              recommendation={recommendation}
+              onFeedback={onFeedback}
               virtualRow={{ index: 0 }}
               rowVirtualizer={{ measureElement: () => {} }}
             />
@@ -36,6 +37,11 @@ function Results({ showRow }) {
     </AudioPreviewProvider>
   );
 }
+
+const renderPreview = (props = {}) => ({
+  user: userEvent.setup(),
+  ...render(<PreviewHarness {...props} />),
+});
 
 beforeEach(() => {
   // jsdom has no media playback.
@@ -69,8 +75,7 @@ async function expectPlayerClosed(container) {
 
 describe("AudioPreviewProvider", () => {
   it("plays osu!'s preview for the row's beatmapset", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<Results showRow />);
+    const { user, container } = renderPreview();
 
     await user.click(container.querySelector(".recommendation-cover"));
 
@@ -84,8 +89,7 @@ describe("AudioPreviewProvider", () => {
 
   it("doesn't open the player when the preview fails to load", async () => {
     failPlayback();
-    const user = userEvent.setup();
-    const { container } = render(<Results showRow />);
+    const { user, container } = renderPreview();
 
     await user.click(container.querySelector(".recommendation-cover"));
 
@@ -95,8 +99,7 @@ describe("AudioPreviewProvider", () => {
   });
 
   it("keeps playing after the row that started it unmounts", async () => {
-    const user = userEvent.setup();
-    const { container, rerender } = render(<Results showRow />);
+    const { user, container, rerender } = renderPreview();
 
     await user.click(container.querySelector(".recommendation-cover"));
 
@@ -105,7 +108,7 @@ describe("AudioPreviewProvider", () => {
     ).toBeInTheDocument();
 
     // Scroll the row out of view.
-    rerender(<Results showRow={false} />);
+    rerender(<PreviewHarness showRow={false} />);
 
     expect(
       screen.getByRole("button", { name: "Pause preview" })
@@ -114,8 +117,7 @@ describe("AudioPreviewProvider", () => {
   });
 
   it("closes the player and unloads the audio", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<Results showRow />);
+    const { user, container } = renderPreview();
 
     await user.click(container.querySelector(".recommendation-cover"));
     await user.click(
@@ -136,26 +138,10 @@ describe("previous, next and repeat", () => {
     undefined,
     { ...RECOMMENDATION, beatmap_id: 4, beatmapset_id: 4, variant_id: 13 },
   ];
-
-  function Player() {
-    return (
-      <AudioPreviewProvider playlist={PLAYLIST}>
-        <table>
-          <tbody>
-            <RecommendationRow
-              recommendation={PLAYLIST[0]}
-              virtualRow={{ index: 0 }}
-              rowVirtualizer={{ measureElement: () => {} }}
-            />
-          </tbody>
-        </table>
-      </AudioPreviewProvider>
-    );
-  }
+  const renderPlaylist = () => renderPreview({ playlist: PLAYLIST, recommendation: PLAYLIST[0] });
 
   it("skips variants with the same preview and rows not fetched yet", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<Player />);
+    const { user, container } = renderPlaylist();
     const src = () => container.querySelector("audio").getAttribute("src");
 
     await user.click(container.querySelector(".recommendation-cover"));
@@ -174,8 +160,7 @@ describe("previous, next and repeat", () => {
   });
 
   it("closes the player when the next preview fails to load", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<Player />);
+    const { user, container } = renderPlaylist();
 
     await user.click(container.querySelector(".recommendation-cover"));
     await screen.findByRole("button", { name: "Pause preview" });
@@ -189,8 +174,7 @@ describe("previous, next and repeat", () => {
   });
 
   it("repeat loops the preview", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<Player />);
+    const { user, container } = renderPlaylist();
 
     await user.click(container.querySelector(".recommendation-cover"));
     const repeat = await screen.findByRole("button", { name: "Repeat preview" });
@@ -203,27 +187,9 @@ describe("previous, next and repeat", () => {
 });
 
 describe("feedback", () => {
-  function Row({ onFeedback }) {
-    return (
-      <AudioPreviewProvider onFeedback={onFeedback}>
-        <table>
-          <tbody>
-            <RecommendationRow
-              recommendation={RECOMMENDATION}
-              onFeedback={onFeedback}
-              virtualRow={{ index: 0 }}
-              rowVirtualizer={{ measureElement: () => {} }}
-            />
-          </tbody>
-        </table>
-      </AudioPreviewProvider>
-    );
-  }
-
   it("reports a preview when it starts, not when it pauses or resumes", async () => {
     const onFeedback = vi.fn();
-    const user = userEvent.setup();
-    const { container } = render(<Row onFeedback={onFeedback} />);
+    const { user, container } = renderPreview({ onFeedback });
     const cover = container.querySelector(".recommendation-cover");
 
     await user.click(cover);
@@ -237,8 +203,7 @@ describe("feedback", () => {
   it("doesn't report a preview that fails to load", async () => {
     failPlayback();
     const onFeedback = vi.fn();
-    const user = userEvent.setup();
-    const { container } = render(<Row onFeedback={onFeedback} />);
+    const { user, container } = renderPreview({ onFeedback });
 
     await user.click(container.querySelector(".recommendation-cover"));
     await waitFor(() => expect(console.error).toHaveBeenCalled());
@@ -248,7 +213,7 @@ describe("feedback", () => {
 
   it("reports link clicks, middle clicks and row clicks", () => {
     const onFeedback = vi.fn();
-    const { container } = render(<Row onFeedback={onFeedback} />);
+    const { container } = renderPreview({ onFeedback });
     const link = container.querySelector("a");
 
     fireEvent.click(link);

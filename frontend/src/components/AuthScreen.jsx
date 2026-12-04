@@ -8,7 +8,14 @@ function AuthScreen() {
   return (
     <PageShell className="d-flex align-items-center">
       <div className="text-center">
-          <img src="/Osu!_Logo_2016.png" alt="osu! logo" className="mb-4" />
+          <img
+            src="/Osu!_Logo_2016.png"
+            alt="osu! logo"
+            width="300"
+            height="300"
+            fetchPriority="high"
+            className="mb-4"
+          />
 
           <h1 className="mb-3">osu! Beatmap Recommender</h1>
 

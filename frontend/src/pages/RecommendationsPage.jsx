@@ -4,7 +4,6 @@ import { Alert, Container } from "react-bootstrap";
 import { AudioPreviewProvider } from "../components/recommendations/AudioPreview";
 import RecommendationBody from "../components/recommendations/RecommendationBody";
 import RecommendationSearchBar from "../components/recommendations/RecommendationSearchBar";
-import RecommendationSettingsModal from "../components/recommendations/RecommendationSettingsModal.jsx";
 import SiteHeader from "../components/SiteHeader.jsx";
 import { useRecommendationResults } from "../hooks/useRecommendationResults";
 import { createDefaultSettings } from "../utils/recommendation";
@@ -48,6 +47,11 @@ function RecommendationsPage({ user, logout }) {
     handleFeedback,
   } = useRecommendationResults();
 
+  const openMobileSearch = useCallback(() => {
+    setMobileSearchOpen(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  }, []);
+
   // Press "/" to focus the search bar when recommendations are visible.
   useEffect(() => {
     if (!hasResults) {
@@ -70,15 +74,12 @@ function RecommendationsPage({ user, logout }) {
       }
 
       e.preventDefault();
-      setMobileSearchOpen(true);
-      requestAnimationFrame(() => {
-        searchInputRef.current?.focus();
-      });
+      openMobileSearch();
     };
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [hasResults]);
+  }, [hasResults, openMobileSearch]);
 
   // Hide the score breakdown automatically after 2 seconds.
   useEffect(() => {
@@ -116,12 +117,9 @@ function RecommendationsPage({ user, logout }) {
       resetSearch();
       setMobileSearchOpen(false);
     } else {
-      setMobileSearchOpen(true);
-      requestAnimationFrame(() => {
-        searchInputRef.current?.focus();
-      });
+      openMobileSearch();
     }
-  }, [isMobileSearchShown, resetSearch]);
+  }, [isMobileSearchShown, resetSearch, openMobileSearch]);
 
   const handleLogout = async () => {
     try {
@@ -134,90 +132,69 @@ function RecommendationsPage({ user, logout }) {
   return (
     <AudioPreviewProvider playlist={activeRows} onFeedback={handleFeedback}>
       <div
-        className="recommendations-page d-flex flex-column position-relative"
-        style={{
-          height: "100dvh",
-          overflow: "hidden",
-        }}
+        className="d-flex flex-column position-relative"
+        style={{ height: "100dvh", overflow: "hidden" }}
       >
         <SiteHeader
           settings={settings}
           updateSetting={updateSetting}
+          updateNestedSetting={updateNestedSetting}
           onRunRecommendations={handleSubmit}
           onCancelRecommendations={cancelRecommendations}
           loading={loading}
-          advancedSettingsButton={
-            <RecommendationSettingsModal
-              settings={settings}
-              updateSetting={updateSetting}
-              updateNestedSetting={updateNestedSetting}
-              onRunRecommendations={handleSubmit}
-              onCancelRecommendations={cancelRecommendations}
-              loading={loading}
-            />
-          }
           showSearchToggle={hasResults && !loading}
           searchOpen={isMobileSearchShown}
           onToggleSearch={handleToggleMobileSearch}
           logout={handleLogout}
         />
 
-        <main
-          className="recommendations-main flex-grow-1 d-flex flex-column overflow-hidden"
+        <Container
+          as="main"
+          fluid
+          className="px-2 px-md-4 py-2 flex-grow-1 d-flex flex-column overflow-hidden"
           style={{ minHeight: 0 }}
         >
-          <Container
-            fluid
-            className="recommendations-container px-2 px-md-4 py-2 flex-grow-1 d-flex flex-column overflow-hidden"
-            style={{ minHeight: 0 }}
-          >
-            {error && (
-              <Alert
-                variant="danger"
-                dismissible
-                onClose={() => setError(null)}
-                className="flex-shrink-0 mb-2"
-              >
-                {error}
-              </Alert>
-            )}
-
-            {hasResults && !loading && (
-              <RecommendationSearchBar
-                query={searchQuery}
-                onChange={handleSearchChange}
-                onClear={resetSearch}
-                onCloseMobile={() => setMobileSearchOpen(false)}
-                mobileOpen={mobileSearchOpen}
-                inputRef={searchInputRef}
-                totalCount={result.totalCount}
-                filteredCount={searchResult.totalCount}
-                isFiltered={isSearchActive}
-                searching={searchResult.loading}
-              />
-            )}
-
-            <div
-              className="flex-grow-1 d-flex flex-column overflow-hidden"
-              style={{ minHeight: 0 }}
+          {error && (
+            <Alert
+              variant="danger"
+              dismissible
+              onClose={() => setError(null)}
+              className="flex-shrink-0 mb-2"
             >
-              <RecommendationBody
-                recommendations={activeRows}
-                totalCount={activeTotalCount}
-                onVisibleRangeChange={loadRange}
-                loading={loading}
-                onSelectRecommendation={setSelectedRecommendation}
-                onFeedback={handleFeedback}
-                emptyMessage={
-                  isSearchActive
-                    ? `No recommendations match "${searchResult.query}".`
-                    : undefined
-                }
-                listKey={`${result.id ?? ""}:${isSearchActive ? searchResult.query : ""}`}
-              />
-            </div>
-          </Container>
-        </main>
+              {error}
+            </Alert>
+          )}
+
+          {hasResults && !loading && (
+            <RecommendationSearchBar
+              query={searchQuery}
+              onChange={handleSearchChange}
+              onClear={resetSearch}
+              onCloseMobile={() => setMobileSearchOpen(false)}
+              mobileOpen={mobileSearchOpen}
+              inputRef={searchInputRef}
+              totalCount={result.totalCount}
+              filteredCount={searchResult.totalCount}
+              isFiltered={isSearchActive}
+              searching={searchResult.loading}
+            />
+          )}
+
+          <RecommendationBody
+            recommendations={activeRows}
+            totalCount={activeTotalCount}
+            onVisibleRangeChange={loadRange}
+            loading={loading}
+            onSelectRecommendation={setSelectedRecommendation}
+            onFeedback={handleFeedback}
+            emptyMessage={
+              isSearchActive
+                ? `No recommendations match "${searchResult.query}".`
+                : undefined
+            }
+            listKey={`${result.id ?? ""}:${isSearchActive ? searchResult.query : ""}`}
+          />
+        </Container>
 
         {/* At the bottom right, next to the audio player. Small screens hide
             it (see RecommendationsPage.css). */}
