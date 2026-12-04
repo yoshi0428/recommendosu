@@ -4,7 +4,7 @@ This document explains the main tech choices behind the live application: why th
 
 ## Backend: Java + Spring Boot over Python + FastAPI
 
-FastAPI got this project up and running pretty fast, and for a while it made total sense since the classifier and database scripts were already in Python. Eventually though, I hit the point where most of my optimization work in the backend was just fighting Python's runtime instead of actually improving the recommender. Here's why I moved the live backend (and the Discord bot) to Java 25 + Spring Boot 3.5.
+FastAPI got this project up and running pretty fast, and for a while it made total sense since the classifier and database scripts were already in Python. Eventually though, I hit the point where most of my optimization work in the backend was just fighting Python's runtime instead of actually improving the recommender. I was already familiar with Java and Spring Boot from before—even though it's been a while since I last worked with Spring Boot, picking Java itself back up was fine since it was the first programming language I learned. Here's why I moved the live backend (and the Discord bot) to Java 25 + Spring Boot 3.5.
 
 ### Hitting the speed ceiling in Python
 
