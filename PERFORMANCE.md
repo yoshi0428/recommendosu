@@ -48,10 +48,10 @@ The measurement is the time of `recommend_player_sync` on Python 3.13:
 
 | Stage | Original | Numpy scoring | Columns | Cached data | Current |
 |---|---|---|---|---|---|
-| Content similarity (outside `rank_variants`) | | | ~0.9s | 0.27s | ~0.40–0.50s |
+| Content similarity (outside `rank_variants`) | | | ~0.9s | 0.27s | ~0.40-0.50s |
 | Load and filter candidates | 8.5s | 8.5s | 0.05s | 0.05s | 0.024s |
 | Classifier predictions | 0.5s | 0.5s | 0.3s | 0.02s | 0.015s |
-| Difficulty scores | 1.7s | 1.7s | 0.24s | 0.24–0.5s | 0.075s |
+| Difficulty scores | 1.7s | 1.7s | 0.24s | 0.24-0.5s | 0.075s |
 | Score variants | 7.5s | 0.9s | 0.3s | 0.06s | 0.05s |
 | Sort and truncate | 14.0s | 8.5s | 1.1s | 0.58s | 0.50s |
 | **Total** | **~37s** | **~21.5s** | **~2.8s** | **~1.5s** | **~1.19s** |
@@ -76,7 +76,7 @@ A typical request (default settings, ~212,000 variants for the benchmark player)
   - Player seed maps, played variants, and category preferences query `scores` from `app.db` and resolve beatmap/variant stats and predictions directly from `VariantTable` in memory, eliminating cross-table SQLite JOINs and chunked `IN (...)` queries.
   - Swapping in a recomputed `recommender.db` no longer touches or overwrites user scores or play history.
 - **On-disk columnar startup cache (`<db_path>.cache/`):**
-  - Reading 3.1M rows from SQLite into numpy columns and building `BeatmapSearchIndex` took **~14s locally** and **30–40s on the VPS**, causing noticeable downtime on every code deploy even when `recommender.db` had not changed.
+  - Reading 3.1M rows from SQLite into numpy columns and building `BeatmapSearchIndex` took **~14s locally** and **30-40s on the VPS**, causing noticeable downtime on every code deploy even when `recommender.db` had not changed.
   - Because `recommender.db` is immutable at runtime, `VariantTable` and `BeatmapSearchIndex` are persisted atomically to a sidecar directory (`<db_path>.cache/`, ~459 MB) fingerprinted by `(CACHE_VERSION, size, mtime_ns, inode)`.
   - Numeric/code columns and CSR search postings are loaded with `np.load(..., mmap_mode="r")`.
   - **Cached startup (`load_variant_table` + `BeatmapSearchIndex`) takes ~0.21s** (full container boot including `import main`: **~0.85s**), and startup `VmRSS` dropped from **~610 MB** to **~173 MB** (151 MB anonymous + 23 MB file-backed).
@@ -114,13 +114,13 @@ Earlier benchmarks compared official and `uv` (`python-build-standalone`) builds
 ### Memory allocator (`MALLOC_ARENA_MAX=1`)
 
 The server runs each recommendation in an `asyncio.to_thread` worker thread, whereas the benchmark scripts run on the main thread.
-Without tuning, glibc gives each worker thread its own malloc arena, which returns the recommender's large numpy temporaries (e.g. 64 MB seed × candidate distance batches) to the OS after each use. Every request then page-faults that memory back in, making production 2–3× slower than the benchmarks.
+Without tuning, glibc gives each worker thread its own malloc arena, which returns the recommender's large numpy temporaries (e.g. 64 MB seed × candidate distance batches) to the OS after each use. Every request then page-faults that memory back in, making production 2-3× slower than the benchmarks.
 
 `Dockerfile` sets `MALLOC_ARENA_MAX=1` so all threads share the main arena. Earlier in-container measurements through `asyncio.to_thread`:
 
 | | Default | `MALLOC_ARENA_MAX=1` |
 |---|---|---|
-| Content similarity | 1.4–2.1s | 0.23s |
+| Content similarity | 1.4-2.1s | 0.23s |
 | Typical request | ~1.17s | ~0.48s |
 | Worst case | ~2.5s | ~1.33s |
 

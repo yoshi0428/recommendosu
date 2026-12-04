@@ -7,27 +7,19 @@ To add the Discord bot to your server, use this [link](https://discord.com/oauth
 The project has a Discord server. To join it, use this [link](https://discord.gg/Dh4TzKGGB7).
 
 The recommender gets your top plays and recent plays with your osu! API token.
-It compares each ranked map and loved map (approximately 151,000) with each of these plays.
+It compares each ranked map and loved map (approximately 155,000) with each of these plays.
 Each map keeps only its highest similarity to one of your plays.
 
-The database stores each map as NM plus 19 mod combinations. This is approximately 3 million variants in total.
-The recommender applies your difficulty range and your filters first.
-Thus, a typical request scores approximately 150,000 variants to find the best recommendations.
+The catalog database (`recommender.db`) stores each map as NM plus 19 mod combinations (approximately 3.1 million variants in total) and is opened strictly read-only at runtime.
+All mutable state (player scores, full play history, OAuth sessions/tokens, feedback events, and Discord `/link` records) lives in a separate small SQLite database (`app.db`, configured with `APP_DB_PATH`).
+The recommender applies your difficulty range and your filters first, so a typical request scores approximately 150,000-210,000 variants.
 
-When the server starts, it reads each variant and its classifier predictions into numpy arrays. These arrays make the filters fast.
-The server reads all other data, and writes all new scores, directly in the SQLite file.
-
-On the server, a typical request takes approximately 0.5 seconds.
-This time does not include the requests to the osu! API (refer to [osu! API usage](#osu-api-usage)).
-
-The website has no limit on the number of recommendations.
-The worst-case request uses max_stars = inf and all mod combinations, which is approximately 3 million variants.
-On the server, this request takes approximately 1.5 seconds.
-In an earlier measurement, the server took approximately 3 seconds, and a real browser took a little more than 6 seconds.
-I did not measure the browser again after that.
+At startup, the backend memory-maps the variant columns and search index from a sidecar cache (`<db>.cache/`), booting in under a second (rebuilt automatically whenever `recommender.db` changes).
+On the server, a typical request takes approximately 0.5-0.6 seconds, and the worst-case request (`max_stars = inf`, all mod combinations, ~3 million variants) takes approximately 1.2-1.4 seconds.
+These times do not include the requests to the osu! API (refer to [osu! API usage](#osu-api-usage)).
 
 The frontend gets the first 1,000 recommendations immediately. When you scroll, it gets the remaining recommendations.
-For the measurement procedure, refer to [PERFORMANCE.md](PERFORMANCE.md).
+For the measurement procedure and architecture details, refer to [PERFORMANCE.md](PERFORMANCE.md).
 
 The recommender uses content similarity.
 I did not use user-user or item-item collaborative filtering.
@@ -79,7 +71,6 @@ osu-tools-py
 pydantic
 python-dotenv
 pytest
-Requests
 torch
 tqdm
 uvicorn[standard]
@@ -136,7 +127,7 @@ flowchart TD
     pool --> cat["Concatenate → 512"]
     mlp --> cat
     cat --> h1["Linear 512→128<br/>ReLU + Dropout 0.3"]
-    h1 --> h2["Linear 128→5<br/>logits NM1–NM5"]
+    h1 --> h2["Linear 128→5<br/>logits NM1-NM5"]
     h2 --> sig["Sigmoid per slot"]
     sig --> avg["Average of the 5 fold models"]
     avg --> norm["Scaled to sum to 1<br/>→ variant_predictions"]
@@ -167,14 +158,17 @@ To see these maps before they are removed, run `view_multicategory_maps.sql` in 
 The paths in this subsection and in the next subsection are in `beatmap_recommender/`.
 
 - `data/extract_osu.py`: Extracts the .osu files from directories of .osz archives.
-- `recommender_db_setup/populate.py`: Fills the recommender database. The default database is `dummy.db` (refer to `--db`). This is a different script from the classifier script, because the recommender needs the beatmapset IDs and does not need the CNN vectors.
+- `recommender_db_setup/populate.py`: Fills the recommender catalog database. The default database is `dummy.db` (refer to `--db`). This is a different script from the classifier script, because the recommender needs the beatmapset IDs and does not need the CNN vectors.
 - `recommender_db_setup/beatmap_id_resolution.py`: Finds the real beatmap ID of each .osu file before `populate.py` inserts it.
 - `recommender_db_setup/precompute_nm1-5.py`: Stores the NM1-NM5 probabilities of the fusion classifier for each NM variant in the recommender database. The default database is `dummy.db` (refer to `DB_PATH` at the top of the file).
-- `content_similarity/demo_recommender.py`: Shows examples of recommendations. To run it from the CLI, use this command: `PYTHONPATH=. python beatmap_recommender/content_similarity/demo_recommender.py`
+- `demo_recommender.py`: CLI demo for a single player (`PYTHONPATH=. python -m beatmap_recommender.demo_recommender`).
+- `migrate_to_app_db.py`: One-time idempotent migration script that copies legacy `auth.db`, `feedback.db`, `bot/data/links.db`, and user tables from `recommender.db` into `app.db` (`PYTHONPATH=. python -m beatmap_recommender.migrate_to_app_db`).
+- `core/variant_table.py`: Columnar variant table and sidecar disk cache (`*.db.cache/`). Pre-build offline with `PYTHONPATH=. python -m beatmap_recommender.core.variant_table --db beatmap_recommender/recommender.db`.
+- `routes/` & `auth/store.py`: FastAPI routers (`recommend.py`, `bot.py`, `auth.py`, `schemas.py`) and unified auth storage backed by `app.db`.
 - `changelog.json`: The changelog that the website shows at `/changelog` and that the bot shows with `/changelog`. The newest entry is first. Each entry has this format: `{"date": "2026-11-01", "title": "...", "changes": ["...", "..."]}`.
   - The backend reads this file at each request. Thus, on the server, a change shows immediately, and a restart is not necessary.
   - This is possible because `beatmap_recommender/` is mounted in the backend container.
-- `recommender.py`: The recommender of the backend. You can change some of its global variables.
+- `recommender.py`: The recommender orchestration of the backend.
 - `benchmarks/profile_recommender.py` and `benchmarks/snapshot_recommender.py`: Measure the time of the recommender, and make sure that a change does not change its output. Refer to [PERFORMANCE.md](PERFORMANCE.md).
 
 ### Rebuilding the recommender database
@@ -185,10 +179,12 @@ The [download link](#data) includes a complete database.
 The scripts read the .osu files from `data/<Ranked|Loved>/<year>/*.osu`.
 The scripts get the beatmap status and the year from the folder names.
 
-The application does not use the new database until you copy or rename it:
+The application does not use the new catalog database until you copy or rename it:
 
 - For a local run, use `recommender.local.db`.
 - For production, use `recommender.db`.
+
+Because user scores and play history live in `app.db`, replacing the catalog file does not overwrite player data, and the startup cache (`<db>.cache/`) rebuilds automatically on the next boot.
 
 Do the two steps from the project root, in this sequence:
 
@@ -304,7 +300,7 @@ Then, this data must move to a shared location, for example Redis.
 # Feedback
 
 The website logs what a logged-in player does with a recommendation. The Discord bot does not log feedback.
-Each event is one row of `feedback_events` in `beatmap_recommender/feedback.db`. `FEEDBACK_DB_PATH` selects a different file.
+Each event is one row of `feedback_events` in `app.db` (`APP_DB_PATH`).
 
 - `details`: the player clicked the row.
 - `preview`: the audio preview started.
@@ -368,7 +364,7 @@ The local stack also runs a dev Discord bot. This bot is a second Discord applic
 
 - It has its own token.
 - Its commands are only in your test server.
-- Its `/link` data is in `bot/data-dev/`.
+- It is stateless: its `/link` data is stored in the local backend's `app.local.db`.
 - It sends requests to the local backend.
 
 To set up the dev bot, do these steps:
@@ -417,7 +413,7 @@ The backend also reads `BOT_API_KEY`. Thus, restart the backend after you set it
 
 The commands of the bot are registered in each server that has the bot.
 A change to the commands can take approximately one hour to show.
-The `/link` data is in `bot/data/`.
+The bot container is stateless; `/link` data is stored in the backend's `app.db` (`discord_links` table).
 
 The local stack never uses `DISCORD_TOKEN`. Its bot logs in with `DEV_DISCORD_TOKEN` (refer to Local and dev Discord bot).
 If two bots log in with the same token, both bots reply to each command.
@@ -438,7 +434,7 @@ dc_prod build frontend backend && dc_prod up -d --no-deps frontend backend
 ### start or rebuild the bot, without touching the website
 dc_prod --profile bot build bot && dc_prod --profile bot up -d --no-deps bot
 
-### rebuild/recreate the backend and the bot (after changing the bot endpoints in main.py)
+### rebuild/recreate the backend and the bot (after changing the bot endpoints in routes/bot.py)
 dc_prod --profile bot build backend bot && dc_prod --profile bot up -d --no-deps backend bot
 
 ### soft shutdown and restart to test nginx-only page
