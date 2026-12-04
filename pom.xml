@@ -12,6 +12,7 @@
     <modules>
         <module>shared</module>
         <module>backend</module>
+        <module>bot</module>
     </modules>
 
     <properties>
