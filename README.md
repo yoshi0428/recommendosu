@@ -17,7 +17,7 @@ At startup, the backend memory-maps the variant columns and CSR search index fro
 
 For more details, see:
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for benchmarks and performance architecture.
-- [docs/RATIONALE.md](docs/RATIONALE.md) for why the live backend moved from Python + FastAPI to Java + Spring Boot.
+- [docs/RATIONALE.md](docs/RATIONALE.md) for why the backend moved from Python + FastAPI to Java + Spring Boot and why the frontend uses React, Bootstrap, and TanStack.
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/CONNECT.md](docs/CONNECT.md) for VPS setup and SSH notes.
 
 I went with content similarity instead of user-user or item-item collaborative filtering, since collaborative filtering needs play data from a huge number of users across every country and collecting all of that takes way too long.
