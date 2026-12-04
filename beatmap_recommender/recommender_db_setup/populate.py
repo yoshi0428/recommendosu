@@ -1,10 +1,19 @@
 """
-Fill the recommender database from the .osu files under data/<Status>/<Year>/.
+Build the split recommender databases from the .osu files under data/<Status>/<Year>/:
+
+  1. Immutable catalog DB (--db, default beatmap_recommender/dummy.db):
+     beatmaps, beatmap_variants, variant_predictions, classifier_prediction_status.
+     Checkpointed and switched back to DELETE journal mode on completion so it is
+     a self-contained file safe to mount read-only.
+  2. Mutable app DB (--app-db, default beatmap_recommender/app.db):
+     sessions, oauth_tokens, oauth_states, feedback_events, scores (+ indexes),
+     played_beatmaps, played_beatmaps_sync, discord_links (idempotent — existing
+     user data is preserved; pass --no-app-db to skip touching it).
 
 One pass:
 
-    1. Scan each .osu file (md5, mode, BeatmapID). The files that are not
-       osu!standard are dropped here, before any difficulty calculation.
+    1. Scan each .osu file (md5, mode, BeatmapID). Non-osu!standard files are
+       dropped here, before any difficulty calculation.
     2. Find the real beatmap ID of each file (see beatmap_id_resolution.py).
        Files with a missing, 0/-1 or shared BeatmapID go through the manual
        overrides CSV, then a seed database, then the osu! API checksum lookup.
@@ -21,8 +30,11 @@ Usage (from the project root):
     # First, check the ID search. Nothing is written to a database.
     python -m beatmap_recommender.recommender_db_setup.populate --resolve-only --seed-db beatmap_recommender/dummy.db
 
-    # Fill a new file again, with the IDs that dummy.db already found.
-    python -m beatmap_recommender.recommender_db_setup.populate --db beatmap_recommender/fresh.db --seed-db beatmap_recommender/dummy.db
+    # Build a fresh catalog DB and initialize app.db alongside it.
+    python -m beatmap_recommender.recommender_db_setup.populate \
+        --db beatmap_recommender/fresh.db \
+        --app-db beatmap_recommender/app.db \
+        --seed-db beatmap_recommender/dummy.db
 
 """
 
@@ -50,14 +62,15 @@ from beatmap_recommender.recommender_db_setup.db_insertion import (
     insert_variant,
 )
 from beatmap_recommender.recommender_db_setup.db_table_creation import (
-    create_recommender_tables,
-    create_tables,
+    create_app_tables,
+    create_catalog_tables,
 )
 from beatmap_recommender.recommender_db_setup.parser import parse_osu_file
 from beatmap_recommender.recommender_db_setup.star_calculator import VersionAwareOsuCalculator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATABASE_PATH = PROJECT_ROOT / "beatmap_recommender/dummy.db"
+APP_DATABASE_PATH = PROJECT_ROOT / "beatmap_recommender/app.db"
 ROOT_DIR = PROJECT_ROOT / "beatmap_recommender/data"
 LOG_DIR = Path(__file__).resolve().parent / "populate_logs"
 API_CACHE_PATH = LOG_DIR / "api_lookup_cache.json"
@@ -181,39 +194,53 @@ def insert_file(conn, file_path, result, resolution):
     return "inserted"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--db", type=Path, default=DATABASE_PATH, help="database to populate")
-    parser.add_argument("--data", type=Path, default=ROOT_DIR, help="root of the <Status>/<Year>/ .osu folders")
-    parser.add_argument(
-        "--seed-db",
-        type=Path,
-        default=None,
-        help="an existing database with IDs to use again (opened read-only). This saves API lookups.",
-    )
-    parser.add_argument("--overrides", type=Path, default=DEFAULT_OVERRIDES_PATH, help="manual md5 -> ID CSV")
-    parser.add_argument("--api-cache", type=Path, default=API_CACHE_PATH)
-    parser.add_argument("--resolve-only", action="store_true", help="scan + find IDs + log. Do not touch --db.")
-    parser.add_argument("--workers", type=int, default=NUM_WORKERS)
-    args = parser.parse_args()
+def initialize_app_database(app_db_path):
+    """Create the mutable app database (WAL mode + foreign keys) with all runtime tables."""
+    app_db_path = Path(app_db_path)
+    app_db_path.parent.mkdir(parents=True, exist_ok=True)
+    app_conn = sqlite3.connect(app_db_path)
+    try:
+        app_conn.execute("PRAGMA journal_mode = WAL")
+        app_conn.execute("PRAGMA foreign_keys = ON")
+        create_app_tables(app_conn)
+    finally:
+        app_conn.close()
 
-    log_path = LOG_DIR / f"populate_{datetime.now():%Y%m%d-%H%M%S}{'_resolve_only' if args.resolve_only else ''}.csv"
+
+def populate_databases(
+    db_path=DATABASE_PATH,
+    app_db_path=APP_DATABASE_PATH,
+    data_dir=ROOT_DIR,
+    seed_db=None,
+    overrides_path=DEFAULT_OVERRIDES_PATH,
+    api_cache_path=API_CACHE_PATH,
+    resolve_only=False,
+    workers=NUM_WORKERS,
+    log_dir=LOG_DIR,
+):
+    """Run the full scan -> ID resolution -> catalog population -> app DB initialization pipeline."""
+    db_path = Path(db_path)
+    app_db_path = Path(app_db_path) if app_db_path is not None else None
+    if app_db_path is not None and app_db_path.resolve() == db_path.resolve():
+        raise ValueError("--db (catalog) and --app-db (mutable runtime state) must be separate database files")
+
+    log_path = Path(log_dir) / f"populate_{datetime.now():%Y%m%d-%H%M%S}{'_resolve_only' if resolve_only else ''}.csv"
 
     # 1. Scan
-    headers = scan_osu_files(args.data)
+    headers = scan_osu_files(data_dir)
     standard = [h for h in headers if h["mode"] == 0]
     print(f"Found {len(headers):,} .osu files, {len(standard):,} osu!standard.")
 
     # 2. Find the IDs
     seed = {}
-    if args.seed_db is not None:
-        seed_conn = sqlite3.connect(f"file:{args.seed_db}?mode=ro", uri=True)
+    if seed_db is not None:
+        seed_conn = sqlite3.connect(f"file:{seed_db}?mode=ro", uri=True)
         seed = load_seed(seed_conn)
         seed_conn.close()
-        print(f"Seed DB: {len(seed):,} known md5s from {args.seed_db}")
+        print(f"Seed DB: {len(seed):,} known md5s from {seed_db}")
 
-    overrides = load_overrides(args.overrides)
-    lookup = ChecksumLookup(args.api_cache, make_api_client)
+    overrides = load_overrides(overrides_path)
+    lookup = ChecksumLookup(api_cache_path, make_api_client)
     resolutions, log_rows = resolve_beatmap_ids(standard, lookup, overrides, seed)
     for md5, resolution in resolutions.items():
         resolution["md5"] = md5
@@ -239,64 +266,123 @@ def main():
 
     final_rows = [log_row(h, None) for h in rejected]
 
-    if args.resolve_only:
+    if resolve_only:
         final_rows += [log_row(h, "resolved") for h in tasks if h["md5"] in log_rows]
         write_log(final_rows, log_path)
         print(f"\nLog: {log_path}")
-        return
+        return {"standard": len(standard), "rejected": len(rejected), "inserted": 0, "failed": 0}
 
-    # 3. Calculate + insert
-    conn = sqlite3.connect(args.db)
+    # 3. Calculate + insert into the immutable catalog DB
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA temp_store = MEMORY")
     conn.execute("PRAGMA cache_size = -200000")
 
-    create_tables(conn)
+    create_catalog_tables(conn)
 
     inserted = 0
     failed = 0
 
-    print(f"Starting {args.workers} difficulty workers...")
-
     try:
-        with ProcessPoolExecutor(max_workers=args.workers, initializer=init_worker) as executor:
-            results = executor.map(process_difficulty, [h["path"] for h in tasks], chunksize=1)
+        if tasks:
+            if workers == 1:
+                init_worker()
+                results_iter = map(process_difficulty, [h["path"] for h in tasks])
+                executor = None
+            else:
+                print(f"Starting {workers} difficulty workers...")
+                executor = ProcessPoolExecutor(max_workers=workers, initializer=init_worker)
+                results_iter = executor.map(process_difficulty, [h["path"] for h in tasks], chunksize=1)
 
-            for processed, (header, result) in enumerate(
-                tqdm(zip(tasks, results), total=len(tasks), desc="Processing beatmaps"), start=1
-            ):
-                outcome = insert_file(conn, header["path"], result, resolutions[header["md5"]])
+            try:
+                for processed, (header, result) in enumerate(
+                    tqdm(zip(tasks, results_iter), total=len(tasks), desc="Processing beatmaps"), start=1
+                ):
+                    outcome = insert_file(conn, header["path"], result, resolutions[header["md5"]])
 
-                if outcome == "inserted":
-                    inserted += 1
-                    if header["md5"] in log_rows:
+                    if outcome == "inserted":
+                        inserted += 1
+                        if header["md5"] in log_rows:
+                            final_rows.append(log_row(header, outcome))
+                    else:
+                        failed += 1
                         final_rows.append(log_row(header, outcome))
-                else:
-                    failed += 1
-                    final_rows.append(log_row(header, outcome))
-                    print(f"\n{outcome}: {header['path']}")
+                        print(f"\n{outcome}: {header['path']}")
 
-                if processed % BATCH_SIZE == 0:
-                    conn.commit()
-                    print(f"\nProgress: {processed:,}/{len(tasks):,} | inserted={inserted:,} | failed={failed:,}")
+                    if processed % BATCH_SIZE == 0:
+                        conn.commit()
+                        print(f"\nProgress: {processed:,}/{len(tasks):,} | inserted={inserted:,} | failed={failed:,}")
+            finally:
+                if executor is not None:
+                    executor.shutdown(wait=True)
 
         conn.commit()
-        create_recommender_tables(conn)
+        # Flush WAL and switch to DELETE mode so the catalog DB is a single
+        # self-contained file safe for read-only mounts and stable cache stats.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("PRAGMA journal_mode = DELETE")
 
     finally:
         conn.close()
         write_log(final_rows, log_path)
 
+    # 4. Initialize the separate mutable app DB (idempotent if it already exists)
+    if app_db_path is not None:
+        initialize_app_database(app_db_path)
+
     print()
     print("=" * 60)
     print("Processing complete")
     print("=" * 60)
+    print(f"Catalog DB:         {db_path}")
+    print(f"App DB:             {app_db_path if app_db_path is not None else '(skipped)'}")
     print(f"osu!standard files: {len(standard):,}")
     print(f"Rejected (ID):      {len(rejected):,}")
     print(f"Inserted:           {inserted:,}")
     print(f"Failed:             {failed:,}")
     print(f"\nLog: {log_path}")
+    return {"standard": len(standard), "rejected": len(rejected), "inserted": inserted, "failed": failed}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--db", type=Path, default=DATABASE_PATH, help="immutable catalog database to populate")
+    parser.add_argument(
+        "--app-db",
+        type=Path,
+        default=APP_DATABASE_PATH,
+        help=f"mutable app database to initialize (default {APP_DATABASE_PATH.name})",
+    )
+    parser.add_argument(
+        "--no-app-db",
+        action="store_true",
+        help="only build the catalog database (--db); do not create/touch --app-db",
+    )
+    parser.add_argument("--data", type=Path, default=ROOT_DIR, help="root of the <Status>/<Year>/ .osu folders")
+    parser.add_argument(
+        "--seed-db",
+        type=Path,
+        default=None,
+        help="an existing database with IDs to use again (opened read-only). This saves API lookups.",
+    )
+    parser.add_argument("--overrides", type=Path, default=DEFAULT_OVERRIDES_PATH, help="manual md5 -> ID CSV")
+    parser.add_argument("--api-cache", type=Path, default=API_CACHE_PATH)
+    parser.add_argument("--resolve-only", action="store_true", help="scan + find IDs + log. Do not touch --db or --app-db.")
+    parser.add_argument("--workers", type=int, default=NUM_WORKERS)
+    args = parser.parse_args()
+
+    populate_databases(
+        db_path=args.db.expanduser(),
+        app_db_path=None if args.no_app_db else args.app_db.expanduser(),
+        data_dir=args.data.expanduser(),
+        seed_db=args.seed_db.expanduser() if args.seed_db is not None else None,
+        overrides_path=args.overrides.expanduser(),
+        api_cache_path=args.api_cache.expanduser(),
+        resolve_only=args.resolve_only,
+        workers=args.workers,
+    )
 
 
 if __name__ == "__main__":

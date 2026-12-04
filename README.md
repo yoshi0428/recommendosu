@@ -131,7 +131,7 @@ To inspect multi-slot maps in either database, run `view_multicategory_maps.sql`
 The paths in this subsection and in the next subsection are in `beatmap_recommender/`.
 
 - `data/extract_osu.py`: Extracts the .osu files from directories of .osz archives.
-- `recommender_db_setup/populate.py`: Fills the recommender catalog database. The default database is `dummy.db` (refer to `--db`). This is a different script from the classifier script, because the recommender needs the beatmapset IDs and does not need the CNN vectors.
+- `recommender_db_setup/populate.py`: Builds the split recommender databases: populates the immutable catalog database (`--db`, default `dummy.db`, holding `beatmaps`, `beatmap_variants`, `variant_predictions`, `classifier_prediction_status`) and initializes the mutable runtime database (`--app-db`, default `app.db`, holding `scores`, `played_beatmaps`, `sessions`, `oauth_tokens`, `feedback_events`, `discord_links`; pass `--no-app-db` to skip).
 - `recommender_db_setup/beatmap_id_resolution.py`: Finds the real beatmap ID of each .osu file before `populate.py` inserts it.
 - `recommender_db_setup/precompute_nm1-5.py`: Stores the NM1-NM5 probabilities of the fusion classifier for each NM variant in the recommender database. The default database is `dummy.db` (refer to `DB_PATH` at the top of the file).
 - `demo_recommender.py`: CLI demo for a single player (`PYTHONPATH=. python -m beatmap_recommender.demo_recommender`).
@@ -161,18 +161,17 @@ Because user scores and play history live in `app.db`, replacing the catalog fil
 
 Do the two steps from the project root, in this sequence:
 
-1. `populate.py` makes the tables. It inserts each osu!standard beatmap and its 20 mod variants (NM and 19 mod combinations).
-   It calculates the star rating and the pp with `VersionAwareOsuCalculator`. This step takes approximately 7 hours 30 minutes.
+1. `populate.py` creates the immutable catalog tables (`beatmaps`, `beatmap_variants`, `variant_predictions`, `classifier_prediction_status`) in `--db` and initializes the separate mutable runtime tables in `--app-db` (default `app.db`, idempotent; pass `--no-app-db` to leave `app.db` untouched). It inserts each osu!standard beatmap and its 20 mod variants (NM and 19 mod combinations) and calculates star rating and pp with `VersionAwareOsuCalculator` (~7 hours 30 minutes).
 
    ```bash
    # Check the ID resolution first. Nothing is written to a database.
    python -m beatmap_recommender.recommender_db_setup.populate --resolve-only --seed-db beatmap_recommender/dummy.db
 
-   # Populate a fresh database
-   python -m beatmap_recommender.recommender_db_setup.populate --db beatmap_recommender/fresh.db --seed-db beatmap_recommender/dummy.db
+   # Populate a fresh catalog database and initialize app.db alongside it
+   python -m beatmap_recommender.recommender_db_setup.populate --db beatmap_recommender/fresh.db --app-db beatmap_recommender/app.db --seed-db beatmap_recommender/dummy.db
 
-   # No existing database to seed from: every unresolved file goes through the osu! API
-   python -m beatmap_recommender.recommender_db_setup.populate --db beatmap_recommender/fresh.db
+   # Rebuild only the catalog database without touching app.db
+   python -m beatmap_recommender.recommender_db_setup.populate --db beatmap_recommender/fresh.db --no-app-db --seed-db beatmap_recommender/dummy.db
    ```
 
    Without `--seed-db`, the ID resolution sends approximately 22,000 API requests at approximately 1 request each second.

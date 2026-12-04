@@ -1,5 +1,18 @@
-def create_tables(conn):
-    """Create the beatmap tables: beatmaps, beatmap_variants and variant_predictions."""
+"""
+Table creation for the two split recommender databases:
+
+  - Catalog DB (immutable at runtime, opened read-only by the live backend):
+    beatmaps, beatmap_variants, variant_predictions, classifier_prediction_status.
+  - App DB (mutable runtime state, WAL mode):
+    sessions, oauth_tokens, oauth_states, feedback_events, scores (+ indexes),
+    played_beatmaps, played_beatmaps_sync, discord_links.
+"""
+
+from beatmap_recommender.database import APP_DB_SCHEMA
+
+
+def create_catalog_tables(conn):
+    """Create the immutable catalog tables: beatmaps, beatmap_variants, variant_predictions, and classifier_prediction_status."""
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -7,13 +20,13 @@ def create_tables(conn):
             beatmap_id TEXT PRIMARY KEY,
             beatmapset_id TEXT,
             md5 TEXT,
-            
+
             title TEXT NOT NULL,
             artist TEXT NOT NULL,
             creator TEXT NOT NULL,
             version TEXT NOT NULL,
             preview_time REAL NOT NULL,
-            
+
             year INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL,
 
@@ -41,7 +54,7 @@ def create_tables(conn):
             beatmap_id TEXT NOT NULL,
             beatmapset_id TEXT,
             mods TEXT NOT NULL,
-            
+
             year INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL,
 
@@ -59,7 +72,7 @@ def create_tables(conn):
 
             length_seconds REAL NOT NULL,
             object_count INTEGER NOT NULL,
-            
+
             pp REAL,
             pp_aim REAL,
             pp_speed REAL,
@@ -80,7 +93,7 @@ def create_tables(conn):
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS variant_predictions (
             variant_id INTEGER PRIMARY KEY,
-            
+
             nm1 REAL,
             nm2 REAL,
             nm3 REAL,
@@ -93,42 +106,6 @@ def create_tables(conn):
         )
     """)
 
-    conn.commit()
-
-
-def create_recommender_tables(conn):
-    """Create the player tables: the played-maps tables, scores and its indexes, and classifier_prediction_status."""
-    from beatmap_recommender.core.played_maps import create_played_tables
-
-    create_played_tables(conn)
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS scores (
-            score_id TEXT PRIMARY KEY,
-            player_id INTEGER NOT NULL,
-            beatmap_id TEXT NOT NULL,
-            status TEXT,
-
-            score INTEGER,
-            max_combo INTEGER,
-            accuracy REAL,
-
-            pp REAL,
-
-            rank TEXT,
-            mods TEXT,
-
-            created_at TEXT,
-
-            source TEXT,
-
-            FOREIGN KEY (beatmap_id)
-                REFERENCES beatmaps(beatmap_id)
-                ON DELETE CASCADE
-        )
-    """)
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS classifier_prediction_status (
             variant_id INTEGER PRIMARY KEY,
@@ -137,27 +114,17 @@ def create_recommender_tables(conn):
             FOREIGN KEY (variant_id)
                 REFERENCES beatmap_variants(variant_id)
                 ON DELETE CASCADE
-        );
+        )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_scores_player
-        ON scores(player_id);
-    """)
+    conn.commit()
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_scores_beatmap
-        ON scores(beatmap_id);
-    """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_scores_player_beatmap
-        ON scores(player_id, beatmap_id);
-    """)
+# Backwards-compatible alias for catalog table creation.
+create_tables = create_catalog_tables
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_scores_player_created
-        ON scores(player_id, created_at);
-    """)
 
+def create_app_tables(conn):
+    """Create all mutable application/player tables in app.db using database.APP_DB_SCHEMA."""
+    conn.executescript(APP_DB_SCHEMA)
     conn.commit()
