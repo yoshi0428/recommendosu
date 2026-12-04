@@ -356,18 +356,18 @@ docker system df
 
 If osu! OAuth login breaks after a change, check `OSU_REDIRECT_URI` in `.env.local` or `.env.production` and make sure it matches your osu! OAuth application settings:
 
-![Example](./oauth-example.png)
+![Example](./docs/res/oauth-example.png)
 
 The schema diagrams below were generated with [SQLite to ER Diagram](https://sqltoerdiagram.com/sqlite/).
 
 Recommender immutable catalog schema (`recommender.db`):
 
-![Schema](./immutable-states.png)
+![Schema](./docs/res/immutable-states.png)
 
 Recommender mutable runtime schema (`app.db`):
 
-![Schema](./mutable-states.png)
+![Schema](./docs/res/mutable-states.png)
 
 Classifier database schema:
 
-![Schema](./classifier_schema.png)
+![Schema](./docs/res/classifier_schema.png)
