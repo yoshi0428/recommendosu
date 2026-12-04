@@ -146,7 +146,7 @@ def get_score_weight(source, pp, top_weight, recent_weight, pp_weight):
     return base_weight * pp_factor
 
 
-def get_player_mod_preferences(conn, player_id, top_weight, recent_weight, pp_weight):
+def get_player_mod_preferences(conn, player_id, top_weight, recent_weight, pp_weight, player_scores=None):
     """
     Return the weighted mod preferences from the scores of the player. Each
     score adds its source weight x its pp factor to its mod combination.
@@ -159,19 +159,22 @@ def get_player_mod_preferences(conn, player_id, top_weight, recent_weight, pp_we
             ...
         }
     """
-    rows = conn.execute(
-        """
-        SELECT
-            mods,
-            source,
-            pp
-        FROM scores
-        WHERE player_id = ?
-          -- A failed play (rank F) does not show what the player can do.
-          AND COALESCE(rank, '') != 'F'
-    """,
-        (player_id,),
-    ).fetchall()
+    if player_scores is not None:
+        rows = [(row[1], row[2], row[3]) for row in player_scores if (row[5] or "") != "F"]
+    else:
+        rows = conn.execute(
+            """
+            SELECT
+                mods,
+                source,
+                pp
+            FROM scores
+            WHERE player_id = ?
+              -- A failed play (rank F) does not show what the player can do.
+              AND COALESCE(rank, '') != 'F'
+        """,
+            (player_id,),
+        ).fetchall()
 
     preferences = defaultdict(float)
 
@@ -208,6 +211,7 @@ def get_preferred_mods(
     recent_weight,
     pp_weight,
     min_preference=0.0,
+    player_scores=None,
 ):
     """
     Return the preferred mod combinations of the player, from the most
@@ -223,7 +227,9 @@ def get_preferred_mods(
         ]
     """
 
-    raw_preferences = get_player_mod_preferences(conn, player_id, top_weight, recent_weight, pp_weight)
+    raw_preferences = get_player_mod_preferences(
+        conn, player_id, top_weight, recent_weight, pp_weight, player_scores=player_scores
+    )
     normalized_preferences = normalize_mod_preferences(raw_preferences)
 
     preferred_mods = [

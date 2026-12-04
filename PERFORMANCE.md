@@ -51,12 +51,12 @@ The measurement is the time of `recommend_player_sync` on Python 3.13:
 | Content similarity (outside `rank_variants`) | | | ~0.9s | 0.27s | ~0.40–0.50s |
 | Load and filter candidates | 8.5s | 8.5s | 0.05s | 0.05s | 0.024s |
 | Classifier predictions | 0.5s | 0.5s | 0.3s | 0.02s | 0.015s |
-| Difficulty scores | 1.7s | 1.7s | 0.24s | 0.24–0.5s | 0.27s |
+| Difficulty scores | 1.7s | 1.7s | 0.24s | 0.24–0.5s | 0.075s |
 | Score variants | 7.5s | 0.9s | 0.3s | 0.06s | 0.05s |
-| Sort and truncate | 14.0s | 8.5s | 1.1s | 0.58s | 0.49s |
-| **Total** | **~37s** | **~21.5s** | **~2.8s** | **~1.5s** | **~1.38s** |
+| Sort and truncate | 14.0s | 8.5s | 1.1s | 0.58s | 0.50s |
+| **Total** | **~37s** | **~21.5s** | **~2.8s** | **~1.5s** | **~1.19s** |
 
-*(Content similarity grew slightly alongside the beatmap pool and player score history; `rank_variants` itself takes ~0.85s worst-case and ~0.095s typical.)*
+*(Content similarity grew slightly alongside the beatmap pool and player score history; `rank_variants` itself takes ~0.67s worst-case and ~0.08s typical.)*
 
 A typical request (default settings, ~212,000 variants for the benchmark player) runs in **~0.55–0.63s** in the container (down from ~3.2s originally).
 

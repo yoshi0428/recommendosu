@@ -11,6 +11,7 @@ from beatmap_recommender.content_similarity.core_modules.content_similarity impo
 from beatmap_recommender.content_similarity.core_modules.mod_preferences import get_preferred_mods
 from beatmap_recommender.content_similarity.core_modules.played_maps import request_sync
 from beatmap_recommender.content_similarity.core_modules.score_collector import (
+    load_player_scores,
     scores_refreshed_recently,
     update_player_scores,
 )
@@ -70,6 +71,9 @@ def recommend_player_sync(
 
         check_cancelled(cancel_event)
 
+        # Fetch all stored scores for this player once and reuse them across every stage.
+        player_scores = load_player_scores(user_conn, settings.player_id)
+
         # ── Content similarity ────────────────────────────────
         logger.debug("Exclude already played: %s", settings.exclude_already_played)
         logger.debug("Similarity feature weights: %s", settings.similarity_feature_weights)
@@ -83,6 +87,7 @@ def recommend_player_sync(
             exclude_already_played=settings.exclude_already_played,
             status=None if settings.beatmap_status == "all" else settings.beatmap_status,
             user_conn=user_conn,
+            player_scores=player_scores,
         )
 
         check_cancelled(cancel_event)
@@ -97,6 +102,7 @@ def recommend_player_sync(
             top_weight=settings.top_weight,
             recent_weight=settings.recent_weight,
             pp_weight=settings.pp_weight,
+            player_scores=player_scores,
         )
 
         mod_preferences = dict(preferred_mods)
@@ -120,6 +126,7 @@ def recommend_player_sync(
             exclude_recent_plays=settings.exclude_recent_plays,
             cancel_event=cancel_event,
             user_conn=user_conn,
+            player_scores=player_scores,
         )
 
         check_cancelled(cancel_event)
@@ -142,6 +149,7 @@ def recommend_player_sync(
             ability_recent_weight=settings.ability_recent_weight,
             ability_pp_weight=settings.ability_pp_weight,
             user_conn=user_conn,
+            player_scores=player_scores,
         )
 
         logger.info(

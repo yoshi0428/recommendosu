@@ -18,7 +18,7 @@ from beatmap_recommender.content_similarity.core_modules.variant_ranking import 
     rank_variants,
 )
 from beatmap_recommender import database
-from beatmap_recommender.recommender_db_setup.osu_api_client import OsuAPIClient
+from beatmap_recommender.api.osu_api_client import AppOsuAPIClient as OsuAPIClient
 
 # ── Configuration ──────────────────────────────────────────────
 

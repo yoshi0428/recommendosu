@@ -15,8 +15,12 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from beatmap_recommender.api.model import RecommendationSettings
-from beatmap_recommender.api.osu_api import get_authenticated_user
-from beatmap_recommender.api.osu_api_client import OsuAPIClient, OsuAPINotFoundError
+from beatmap_recommender.api.osu_api_client import (
+    AppOsuAPIClient,
+    OsuAPIClient,
+    OsuAPINotFoundError,
+    get_authenticated_user,
+)
 from beatmap_recommender.auth.oauth_state import consume_state, store_state
 from beatmap_recommender.auth.osu_oauth import (
     OSU_CLIENT_ID,
@@ -44,7 +48,10 @@ from beatmap_recommender.cancellation import (
 from beatmap_recommender.content_similarity.core_modules.classifier_influence import NM_LABELS
 from beatmap_recommender.content_similarity.core_modules.played_maps import start_sync_worker
 from beatmap_recommender.content_similarity.core_modules.score_collector import PlayerNotFoundError
-from beatmap_recommender.content_similarity.core_modules.variant_table import load_variant_table
+from beatmap_recommender.content_similarity.core_modules.variant_table import (
+    get_variant_table,
+    load_variant_table,
+)
 from beatmap_recommender.database import connect_app_db, connect_db, initialize_app_db
 from beatmap_recommender.feedback import log_event, start_feedback_thread
 from beatmap_recommender.recommender import recommend_player
@@ -101,8 +108,6 @@ MAX_BOT_RECOMMENDATION_PAGE_SIZE = 100
 
 def make_background_api_client():
     """Return a client-credentials client of this app, at low priority, for the workers of played_maps.py and feedback.py."""
-    from beatmap_recommender.recommender_db_setup.osu_api_client import OsuAPIClient as AppOsuAPIClient
-
     client = AppOsuAPIClient()
     client.low_priority = True
     return client
@@ -599,41 +604,35 @@ class BotClassifyResponse(BaseModel):
 async def bot_classify(beatmap_id: str, bot_key: str | None = Header(default=None, alias="X-Bot-Key")):
     require_bot(bot_key)
 
-    # The predictions exist only for the NM variants.
+    # The predictions exist only for the NM variants. Look them up from VariantTable in RAM.
     conn = connect_db(read_only=True)
-
     try:
-        row = conn.execute(
-            """
-            SELECT
-                b.beatmap_id, b.beatmapset_id, b.title, b.artist, b.creator,
-                b.version, b.status, bv.star_rating,
-                vp.nm1, vp.nm2, vp.nm3, vp.nm4, vp.nm5
-            FROM beatmaps b
-            JOIN beatmap_variants bv
-                ON bv.beatmap_id = b.beatmap_id
-               AND bv.mods = 'NM'
-            LEFT JOIN variant_predictions vp
-                ON vp.variant_id = bv.variant_id
-            WHERE b.beatmap_id = ?
-            """,
-            (beatmap_id,),
-        ).fetchone()
+        table = get_variant_table(conn)
     finally:
         conn.close()
 
-    if row is None:
+    code = table.beatmap_codes.get(beatmap_id)
+    nm_row = int(table.nm_row_by_beatmap_code[code]) if code is not None else -1
+
+    if code is None or nm_row < 0:
         raise HTTPException(
             status_code=404, detail="Beatmap not found. Only ranked and loved osu!standard maps are in the database."
         )
 
-    info, predictions = row[:8], row[8:]
-
-    if any(probability is None for probability in predictions):
+    if not table.has_complete_nm_prediction[code]:
         raise HTTPException(status_code=404, detail="The classifier has no prediction for this beatmap.")
 
-    keys = ("beatmap_id", "beatmapset_id", "title", "artist", "creator", "version", "status", "star_rating")
-    return {**dict(zip(keys, info)), "predictions": dict(zip(NM_LABELS, predictions))}
+    return {
+        "beatmap_id": beatmap_id,
+        "beatmapset_id": table.categories["beatmapset_id"][int(table.columns["beatmapset_id"][nm_row])],
+        "title": table.metadata["title"][code],
+        "artist": table.metadata["artist"][code],
+        "creator": table.metadata["creator"][code],
+        "version": table.metadata["version"][code],
+        "status": table.categories["status"][int(table.columns["status"][nm_row])],
+        "star_rating": float(table.columns["star_rating"][nm_row]),
+        "predictions": {label: float(table.nm_predictions[code, i]) for i, label in enumerate(NM_LABELS)},
+    }
 
 
 # ── Authentication ────────────────────────────────────────────────────────

@@ -68,15 +68,18 @@ def create_played_tables(conn):
 # ============================================================
 # Reading
 # ============================================================
-def get_played_beatmap_ids(conn, player_id):
+def get_played_beatmap_ids(conn, player_id, player_scores=None):
     """
     Return all the beatmap IDs that the player played: the stored scores, plus
     the full most_played list if the worker fetched it. A database without the
     played_beatmaps table (an older copy, opened read-only) gives only the scores.
     """
-    played = {beatmap_id for (beatmap_id,) in conn.execute(
-        "SELECT DISTINCT beatmap_id FROM scores WHERE player_id = ?", (player_id,)
-    )}
+    if player_scores is not None:
+        played = {str(row[0]) for row in player_scores}
+    else:
+        played = {beatmap_id for (beatmap_id,) in conn.execute(
+            "SELECT DISTINCT beatmap_id FROM scores WHERE player_id = ?", (player_id,)
+        )}
     try:
         played.update(beatmap_id for (beatmap_id,) in conn.execute(
             "SELECT beatmap_id FROM played_beatmaps WHERE player_id = ?", (player_id,)

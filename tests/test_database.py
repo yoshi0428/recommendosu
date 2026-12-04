@@ -144,3 +144,23 @@ def test_split_catalog_and_app_db_end_to_end(seeded_db, tmp_path, monkeypatch):
     recommended_ids = {row["beatmap_id"] for row in ranked}
     assert recommended_ids.isdisjoint({"1", "2", "3", "4"})
     assert "10" in recommended_ids
+
+
+def test_recommend_player_queries_scores_once(seeded_db, monkeypatch):
+    from beatmap_recommender import recommender
+    from beatmap_recommender.api.model import RecommendationSettings
+    from tests.conftest import PLAYER_ID
+
+    score_queries = []
+
+    def traced_app_db(read_only=False):
+        conn = sqlite3.connect(seeded_db.path)
+        conn.set_trace_callback(lambda sql: score_queries.append(sql) if "FROM scores" in sql else None)
+        return conn
+
+    monkeypatch.setattr(recommender, "connect_db", lambda read_only=False: sqlite3.connect(seeded_db.path))
+    monkeypatch.setattr(recommender, "connect_app_db", traced_app_db)
+
+    ranked = recommender.recommend_player_sync(RecommendationSettings(player_id=PLAYER_ID), update_scores=False)
+    assert len(ranked) > 0
+    assert len(score_queries) == 1

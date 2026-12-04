@@ -18,7 +18,6 @@ import json
 import logging
 import os
 import pickle
-import re
 import shutil
 import threading
 import time
@@ -195,18 +194,6 @@ def _float_array(column):
         [value if type(value) in (int, float) else np.nan for value in column],
         dtype=np.float64,
     )
-
-
-def sql_like(pattern, value):
-    """Do the SQLite `value LIKE pattern`: % and _ are wildcards, and ASCII case does not matter."""
-    if value is None:
-        return None
-
-    regex = "".join(
-        ".*" if char == "%" else "." if char == "_" else re.escape(char)
-        for char in pattern
-    )
-    return re.fullmatch(regex, value, flags=re.IGNORECASE | re.DOTALL) is not None
 
 
 class VariantTable:

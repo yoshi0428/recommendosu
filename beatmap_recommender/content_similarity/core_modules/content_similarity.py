@@ -51,33 +51,36 @@ def _clean_features(matrix):
     return matrix
 
 
-def get_player_seed_maps(conn, player_id, user_conn=None):
+def get_player_seed_maps(conn, player_id, user_conn=None, player_scores=None):
     """
     Return (beatmap_ids, feature matrix) for the NM variants of the maps that
     the player has scores on. These maps are the seeds of the similarity search.
     """
-    score_conn = user_conn if user_conn is not None else conn
-    rows = score_conn.execute(
-        """
-        SELECT DISTINCT beatmap_id
-        FROM scores
-        WHERE player_id = ?
-          -- A failed play (rank F) does not show what the player can do.
-          -- It still counts as played.
-          AND COALESCE(rank, '') != 'F'
-        """,
-        (player_id,),
-    ).fetchall()
+    if player_scores is not None:
+        raw_ids = sorted({str(row[0]) for row in player_scores if (row[5] or "") != "F"})
+    else:
+        score_conn = user_conn if user_conn is not None else conn
+        rows = score_conn.execute(
+            """
+            SELECT DISTINCT beatmap_id
+            FROM scores
+            WHERE player_id = ?
+              -- A failed play (rank F) does not show what the player can do.
+              -- It still counts as played.
+              AND COALESCE(rank, '') != 'F'
+            """,
+            (player_id,),
+        ).fetchall()
+        raw_ids = [str(row[0]) for row in rows]
 
-    if not rows:
+    if not raw_ids:
         return _no_maps()
 
     table = get_variant_table(conn)
     seed_ids = []
     seed_rows = []
 
-    for (raw_beatmap_id,) in rows:
-        beatmap_id = str(raw_beatmap_id)
+    for beatmap_id in raw_ids:
         code = table.beatmap_codes.get(beatmap_id)
         if code is None:
             continue
@@ -99,7 +102,7 @@ def get_player_seed_maps(conn, player_id, user_conn=None):
     return beatmap_ids, _clean_features(matrix)
 
 
-def get_maps(conn, mods="NM", player_id=None, status=None, user_conn=None):
+def get_maps(conn, mods="NM", player_id=None, status=None, user_conn=None, player_scores=None):
     """
     Return all the variants with these mods (and this status), without the
     beatmaps that player_id played (played_maps.get_played_beatmap_ids()).
@@ -119,7 +122,7 @@ def get_maps(conn, mods="NM", player_id=None, status=None, user_conn=None):
 
     if player_id is not None:
         score_conn = user_conn if user_conn is not None else conn
-        played_beatmap_ids = list(get_played_beatmap_ids(score_conn, player_id))
+        played_beatmap_ids = list(get_played_beatmap_ids(score_conn, player_id, player_scores=player_scores))
         played = np.zeros(len(beatmap_categories), dtype=bool)
         played[table.codes_of("beatmap_id", played_beatmap_ids)] = True
         mask &= ~played[table.columns["beatmap_id"]]
@@ -277,6 +280,7 @@ def build_seed_similarity_index(
     exclude_already_played=True,
     status=None,
     user_conn=None,
+    player_scores=None,
 ):
     """
     Return {candidate beatmap_id: best content similarity} for the NM candidates
@@ -285,7 +289,9 @@ def build_seed_similarity_index(
     get_reference_scaling().
     """
     start = time.perf_counter()
-    seed_beatmap_ids, seed_matrix = get_player_seed_maps(conn, player_id, user_conn=user_conn)
+    seed_beatmap_ids, seed_matrix = get_player_seed_maps(
+        conn, player_id, user_conn=user_conn, player_scores=player_scores
+    )
     if len(seed_beatmap_ids) == 0:
         logger.info("Player %s: no NM seed maps found.", player_id)
         return {}
@@ -303,6 +309,7 @@ def build_seed_similarity_index(
         player_id=player_id if exclude_already_played else None,
         status=status,
         user_conn=user_conn,
+        player_scores=player_scores,
     )
 
     if len(candidate_beatmap_ids) == 0:

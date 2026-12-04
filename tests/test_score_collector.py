@@ -13,18 +13,17 @@ Fakes replace the osu! API at two different levels:
   * FakeOsuAPI replaces the full client. The tests of score_collector use it,
     because score_collector needs only *something* with a .get(endpoint,
     params) method.
-  * Fake HTTP responses replace requests.Session.get. The tests of the retry,
+  * Fake HTTP responses replace httpx.Client.get. The tests of the retry,
     rate limit and 404 logic of OsuAPIClient use them.
 
 The choice of the level to fake is an important testing skill. Fake the layer
 just below the code that you test, so that the tested code runs for real.
 """
 
-import json
 import sqlite3
 
+import httpx
 import pytest
-import requests
 
 from beatmap_recommender.api import osu_api_client
 from beatmap_recommender.api.osu_api_client import OsuAPIClient, OsuAPINotFoundError
@@ -340,17 +339,18 @@ def test_stored_scores_feed_the_recommender(recommender_db):
 # ---------------------------------------------------------------------------
 def http_response(status, body=None, headers=None):
     """
-    A real requests.Response object with fixed content.
+    A real httpx.Response object with fixed content.
 
     Because it is the real class (not a homemade fake), raise_for_status()
     and .json() work exactly as in production.
     """
-    response = requests.Response()
-    response.status_code = status
-    response._content = json.dumps(body if body is not None else {}).encode()
-    response.headers.update(headers or {})
-    response.url = "https://osu.ppy.sh/api/v2/test"
-    return response
+    request = httpx.Request("GET", "https://osu.ppy.sh/api/v2/test")
+    return httpx.Response(
+        status_code=status,
+        json=body if body is not None else {},
+        headers=headers or {},
+        request=request,
+    )
 
 
 @pytest.fixture
@@ -363,7 +363,7 @@ def fake_http(monkeypatch):
     * random.uniform returns 0, so the backoff delays are predictable.
     * The shared rate limiter never waits, so `fake.sleeps` holds only retry
       delays. (The rate limiter tests use their own clock.)
-    * requests.Session.get returns the queued responses in order.
+    * httpx.Client.get returns the queued responses in order.
 
     The tests put responses (or exceptions) into `fake.queue`.
     """
@@ -376,7 +376,7 @@ def fake_http(monkeypatch):
     fake = Fake()
     fake.queue, fake.sleeps, fake.calls = [], [], []
 
-    def fake_get(session, url, headers=None, params=None, timeout=None):
+    def fake_get(client, url, headers=None, params=None, timeout=None):
         fake.calls.append({"url": url, "headers": headers, "params": params})
         item = fake.queue.pop(0)
         if isinstance(item, Exception):
@@ -386,7 +386,7 @@ def fake_http(monkeypatch):
     monkeypatch.setattr(osu_api_client.time, "sleep", fake.sleeps.append)
     monkeypatch.setattr(osu_api_client.random, "uniform", lambda a, b: 0.0)
     monkeypatch.setattr(osu_api_client, "rate_limiter", osu_api_client.RateLimiter(burst=1, interval=0))
-    monkeypatch.setattr(requests.Session, "get", fake_get)
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
     return fake
 
 
@@ -413,13 +413,13 @@ def test_client_retries_server_errors_with_backoff(fake_http):
 def test_client_gives_up_after_max_retries(fake_http):
     fake_http.queue += [http_response(500)] * osu_api_client.MAX_RETRIES
 
-    with pytest.raises(requests.HTTPError):
+    with pytest.raises(httpx.HTTPStatusError):
         OsuAPIClient("t").get("/x")
     assert len(fake_http.calls) == osu_api_client.MAX_RETRIES
 
 
 def test_client_retries_network_errors(fake_http):
-    fake_http.queue += [requests.ConnectionError("reset"), http_response(200, ["ok"])]
+    fake_http.queue += [httpx.ConnectError("reset"), http_response(200, ["ok"])]
     assert OsuAPIClient("t").get("/x") == ["ok"]
 
 

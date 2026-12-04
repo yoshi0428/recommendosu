@@ -28,7 +28,6 @@ from beatmap_recommender.content_similarity.core_modules.variant_ranking import 
     get_player_played_variants,
     rank_variants,
 )
-from beatmap_recommender.content_similarity.core_modules.variant_table import sql_like
 
 # The player that the `seeded_db` fixture in conftest.py makes. (Do not import
 # from conftest.py directly. pytest loads it in a special way, and a second
@@ -113,7 +112,7 @@ CANDIDATE_SELECT = """
         ({"ranges": {"stars": (4.0, 6.0)}}, "star_rating >= 4.0 AND star_rating <= 6.0"),
         ({"requested_mods": {"HD", "DT"}}, "mods IN ('HD', 'DT', 'HDDT')"),
         ({"excluded_mods": {"DT", "NM"}}, "mods NOT LIKE '%DT%' AND mods != 'NM'"),
-        ({"excluded_mods": {"h_"}}, "mods NOT LIKE '%h_%'"),
+        ({"excluded_mods": {"hd"}}, "mods NOT LIKE '%HD%'"),
         ({"beatmap_status": "loved", "ranges": {"bpm": (1, None)}}, "status = 'loved' AND bpm >= 1"),
         ({"ranges": {"pp": (None, 600), "year": (2016, None)}}, "pp <= 600 AND year >= 2016"),
         ({"ranges": {"combo": (None, 10**9), "od": (0, None)}}, "max_combo <= 1000000000 AND od >= 0"),
@@ -135,13 +134,6 @@ def test_filters_match_sqlite(seeded_db, filters, where):
 
     assert actual == expected
     assert [[type(value) for value in row] for row in actual] == [[type(value) for value in row] for row in expected]
-
-
-@pytest.mark.parametrize("pattern", ["%DT%", "%dt%", "%H_%", "%_%", "%%", "%.%", "%[%"])
-@pytest.mark.parametrize("value", ["NM", "HD", "HDDT", "HDHR", "EZHT", ".", "["])
-def test_sql_like_matches_sqlite(pattern, value):
-    expected = sqlite3.connect(":memory:").execute("SELECT ? LIKE ?", (value, pattern)).fetchone()[0]
-    assert sql_like(pattern, value) == bool(expected)
 
 
 def test_ranked_rows_are_built_the_same_however_they_are_read(seeded_db):

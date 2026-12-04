@@ -239,7 +239,7 @@ def test_low_priority_client_uses_the_background_slot(monkeypatch):
 
     monkeypatch.setattr(osu_api_client, "rate_limiter", RecordingLimiter())
     client = osu_api_client.OsuAPIClient("t")
-    monkeypatch.setattr(client.session, "get", lambda *a, **k: OK())
+    monkeypatch.setattr(client.client, "get", lambda *a, **k: OK())
     client.get("/x")
     client.low_priority = True
     client.get("/x")

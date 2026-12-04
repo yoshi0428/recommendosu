@@ -18,7 +18,6 @@ from beatmap_recommender.content_similarity.core_modules.mod_preferences import 
 from beatmap_recommender.content_similarity.core_modules.variant_table import (
     VariantRows,
     get_variant_table,
-    sql_like,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,6 +52,7 @@ def get_player_played_variants(
     exclude_recent_plays=False,
     cancel_event=None,
     user_conn=None,
+    player_scores=None,
 ):
     """
     Return the beatmap variants that the scores of the player are on.
@@ -65,17 +65,24 @@ def get_player_played_variants(
     check_cancelled(cancel_event)
 
     # ── Fetch scores ────────────────────────────────────────────
-    score_conn = user_conn if user_conn is not None else conn
-    score_rows = score_conn.execute(
-        """
-        SELECT beatmap_id, mods, source, pp, created_at
-        FROM scores
-        WHERE player_id = ?
-          -- A failed play (rank F) does not show what the player can do.
-          AND COALESCE(rank, '') != 'F'
-        """,
-        (player_id,),
-    ).fetchall()
+    if player_scores is not None:
+        score_rows = [
+            (row[0], row[1], row[2], row[3], row[4])
+            for row in player_scores
+            if (row[5] or "") != "F"
+        ]
+    else:
+        score_conn = user_conn if user_conn is not None else conn
+        score_rows = score_conn.execute(
+            """
+            SELECT beatmap_id, mods, source, pp, created_at
+            FROM scores
+            WHERE player_id = ?
+              -- A failed play (rank F) does not show what the player can do.
+              AND COALESCE(rank, '') != 'F'
+            """,
+            (player_id,),
+        ).fetchall()
 
     check_cancelled(cancel_event)
     if not score_rows:
@@ -153,6 +160,7 @@ def get_player_difficulty_profiles(
     exclude_recent_plays,
     cancel_event=None,
     user_conn=None,
+    player_scores=None,
 ):
     """
     Return the global difficulty profile of the player: the weighted mean and
@@ -167,6 +175,7 @@ def get_player_difficulty_profiles(
         exclude_recent_plays=exclude_recent_plays,
         cancel_event=cancel_event,
         user_conn=user_conn,
+        player_scores=player_scores,
     )
 
     check_cancelled(cancel_event)
@@ -285,36 +294,36 @@ def get_candidate_variants(
     mask = allowed_beatmaps[table.columns["beatmap_id"]]
 
     # ── Mod filters ────────────────────────────────────────────
-    requested = set(requested_mods or ())
+    requested = {mod.strip().upper() for mod in (requested_mods or ()) if mod and mod.strip()}
     gameplay_requested = requested - {"NM"}
-
-    def mods_requested(mods):
-        variant_mods = set() if mods == "NM" else set(parse_mod_string(mods))
-
-        if exact_mods:
-            return variant_mods == gameplay_requested
-
-        return "NM" in requested if mods == "NM" else variant_mods <= gameplay_requested
-
-    excluded_mods = list(excluded_mods or [])
+    excluded = {mod.strip().upper() for mod in (excluded_mods or ()) if mod and mod.strip()}
+    gameplay_excluded = excluded - {"NM"}
 
     def mods_allowed(mods):
         if mods is None:
             return False
 
-        if requested and not mods_requested(mods):
+        variant_mods = set() if mods == "NM" else set(parse_mod_string(mods))
+
+        if requested:
+            if exact_mods:
+                if variant_mods != gameplay_requested:
+                    return False
+            elif mods == "NM":
+                if "NM" not in requested:
+                    return False
+            elif not (variant_mods <= gameplay_requested):
+                return False
+
+        if "NM" in excluded and mods == "NM":
             return False
 
-        for mod in excluded_mods:
-            if mod == "NM" and mods == "NM":
-                return False
-
-            if mod != "NM" and sql_like(f"%{mod}%", mods):
-                return False
+        if gameplay_excluded and (variant_mods & gameplay_excluded):
+            return False
 
         return True
 
-    if requested or excluded_mods:
+    if requested or excluded:
         mask &= table.category_mask("mods", mods_allowed)[table.columns["mods"]]
 
     # ── Status filter ──────────────────────────────────────────
@@ -376,9 +385,11 @@ def calculate_difficulty_scores(
     if not difficulty_profile:
         return np.full(len(variants), 0.5, dtype=np.float32)
 
-    # ── Build weighted feature matrix ──────────────────────────
-    feature_values = []
-    feature_weights = []
+    # ── Accumulate weighted squared z-scores in-place ──────────
+    n = len(variants)
+    weighted_sq_sum = np.zeros(n, dtype=np.float32)
+    total_weight = np.zeros(n, dtype=np.float32)
+    used_feature = False
 
     for feature, feature_weight in difficulty_feature_weights.items():
         check_cancelled(cancel_event)
@@ -403,28 +414,22 @@ def calculate_difficulty_scores(
 
         z = (values - mean) / std
         valid = np.isfinite(z)
-        feature_values.append(np.where(valid, z**2, 0.0))
-        feature_weights.append(np.where(valid, feature_weight, 0.0))
+        weight_f32 = np.float32(feature_weight)
+        weighted_sq_sum += np.where(valid, (z * z) * weight_f32, np.float32(0.0))
+        total_weight += np.where(valid, weight_f32, np.float32(0.0))
+        used_feature = True
 
     check_cancelled(cancel_event)
-    if not feature_values:
-        return np.full(len(variants), 0.5, dtype=np.float32)
+    if not used_feature:
+        return np.full(n, 0.5, dtype=np.float32)
 
-    # ── Weighted distance ──────────────────────────────────────
-    squared_z_matrix = np.stack(feature_values, axis=1)
-    weight_matrix = np.stack(feature_weights, axis=1)
-
-    check_cancelled(cancel_event)
-
-    weighted_squared_distance = squared_z_matrix * weight_matrix
-    total_weight = weight_matrix.sum(axis=1)
     valid_variants = total_weight > 0
-
-    scores = np.full(len(variants), 0.5, dtype=np.float32)
+    scores = np.full(n, 0.5, dtype=np.float32)
 
     if np.any(valid_variants):
-        distance = np.sqrt(weighted_squared_distance[valid_variants].sum(axis=1) / total_weight[valid_variants])
-        scores[valid_variants] = np.exp(-0.5 * distance**2)
+        scores[valid_variants] = np.exp(
+            np.float32(-0.5) * (weighted_sq_sum[valid_variants] / total_weight[valid_variants])
+        )
 
     check_cancelled(cancel_event)
     return scores

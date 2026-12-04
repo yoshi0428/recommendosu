@@ -16,6 +16,7 @@ def get_player_category_preferences(
     ability_recent_weight,
     ability_pp_weight,
     user_conn=None,
+    player_scores=None,
 ):
     """
     Return the preference of the player for each NM tournament category.
@@ -33,21 +34,24 @@ def get_player_category_preferences(
             "NM5": float,
         }
     """
-    score_conn = user_conn if user_conn is not None else conn
-    rows = score_conn.execute(
-        """
-        SELECT
-            beatmap_id,
-            source,
-            pp,
-            created_at
-        FROM scores
-        WHERE player_id = ?
-          -- A failed play (rank F) does not show what the player can do.
-          AND COALESCE(rank, '') != 'F'
-        """,
-        (player_id,),
-    ).fetchall()
+    if player_scores is not None:
+        rows = [(row[0], row[2], row[3], row[4]) for row in player_scores if (row[5] or "") != "F"]
+    else:
+        score_conn = user_conn if user_conn is not None else conn
+        rows = score_conn.execute(
+            """
+            SELECT
+                beatmap_id,
+                source,
+                pp,
+                created_at
+            FROM scores
+            WHERE player_id = ?
+              -- A failed play (rank F) does not show what the player can do.
+              AND COALESCE(rank, '') != 'F'
+            """,
+            (player_id,),
+        ).fetchall()
 
     if not rows:
         return {}

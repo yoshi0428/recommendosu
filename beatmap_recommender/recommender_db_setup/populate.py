@@ -128,8 +128,8 @@ def process_difficulty(file_path):
 
 def make_api_client():
     """Return an authenticated osu! API client of the app."""
-    # Import it only here, because osu_api_client needs the credentials in .env at import time.
-    from beatmap_recommender.recommender_db_setup.osu_api_client import OsuAPIClient
+    # Import it only here, because AppOsuAPIClient needs the credentials in .env.
+    from beatmap_recommender.api.osu_api_client import AppOsuAPIClient as OsuAPIClient
 
     client = OsuAPIClient()
     client.authenticate()

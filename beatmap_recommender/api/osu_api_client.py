@@ -1,13 +1,16 @@
 import logging
+import os
 import random
 import threading
 import time
 
-import requests
+import httpx
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://osu.ppy.sh/api/v2"
+TOKEN_URL = "https://osu.ppy.sh/oauth/token"
 
 # osu! permits at most 60 requests per minute for each app, with "some degree
 # of bursting". All the clients in the process share one budget, because they
@@ -26,8 +29,16 @@ def _backoff_delay(attempt: int) -> float:
     return BACKOFF_BASE**attempt + random.uniform(0, 1)
 
 
-class OsuAPINotFoundError(requests.HTTPError):
+class OsuAPINotFoundError(httpx.HTTPStatusError):
     """The osu! API returned 404 Not Found."""
+
+    def __init__(
+        self,
+        message: str,
+        request: httpx.Request | None = None,
+        response: httpx.Response | None = None,
+    ):
+        super().__init__(message, request=request, response=response)
 
 
 class RateLimiter:
@@ -99,11 +110,11 @@ rate_limiter = RateLimiter(
 
 
 class OsuAPIClient:
-    # Background work (played_maps.py) sets this, so that its requests wait for the live requests.
+    # Background work (played_maps.py, feedback.py) sets this so its requests wait for live traffic.
     low_priority = False
 
-    def __init__(self, access_token: str):
-        self.session = requests.Session()
+    def __init__(self, access_token: str | None):
+        self.client = httpx.Client(timeout=30.0)
         self.access_token = access_token
 
     def _on_unauthorized(self):
@@ -137,14 +148,14 @@ class OsuAPIClient:
             }
 
             try:
-                response = self.session.get(
+                response = self.client.get(
                     url,
                     headers=headers,
                     params=params,
-                    timeout=30,
+                    timeout=30.0,
                 )
 
-            except requests.RequestException as exc:
+            except httpx.RequestError as exc:
                 if attempt == MAX_RETRIES - 1:
                     raise
 
@@ -178,6 +189,7 @@ class OsuAPIClient:
             if response.status_code == 404:
                 raise OsuAPINotFoundError(
                     f"osu! API returned 404 Not Found: {url}",
+                    request=response.request,
                     response=response,
                 )
 
@@ -186,3 +198,65 @@ class OsuAPIClient:
             return response.json()
 
         raise RuntimeError(f"Failed request after {MAX_RETRIES} attempts: {url}")
+
+
+class AppOsuAPIClient(OsuAPIClient):
+    """
+    OsuAPIClient authenticated with the application's OAuth client credentials.
+    Used by background workers (played_maps.py, feedback.py) and DB setup scripts.
+    """
+
+    def __init__(self, client_id: str | None = None, client_secret: str | None = None):
+        super().__init__(access_token=None)
+        load_dotenv()
+        self.client_id = client_id or os.getenv("OSU_CLIENT_ID")
+        self.client_secret = client_secret or os.getenv("OSU_CLIENT_SECRET")
+        if not self.client_id or not self.client_secret:
+            raise RuntimeError("Missing OSU_CLIENT_ID or OSU_CLIENT_SECRET in environment")
+        self.token_expires_at = 0.0
+
+    def authenticate(self):
+        """Fetch a client-credentials OAuth token and store its expiry."""
+        response = self.client.post(
+            TOKEN_URL,
+            data={
+                "client_id": int(self.client_id),
+                "client_secret": self.client_secret,
+                "grant_type": "client_credentials",
+                "scope": "public",
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+        self.access_token = data["access_token"]
+        expires_in = data.get("expires_in", 3600)
+        self.token_expires_at = time.time() + expires_in - 60
+        logger.info("Authenticated with osu! API (client credentials).")
+
+    def ensure_authenticated(self):
+        """Refresh the token if it is missing or expires soon."""
+        if self.access_token is None or time.time() >= self.token_expires_at:
+            self.authenticate()
+
+    def _on_unauthorized(self):
+        logger.info("Received 401 from osu! API. Refreshing application access token...")
+        self.authenticate()
+
+    def get(self, endpoint: str, params: dict | None = None):
+        self.ensure_authenticated()
+        return super().get(endpoint, params)
+
+
+async def get_authenticated_user(access_token: str) -> dict:
+    """Return the osu!standard user profile for a user OAuth access token."""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.get(
+            f"{API_BASE}/me/osu",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+        )
+        response.raise_for_status()
+        return response.json()

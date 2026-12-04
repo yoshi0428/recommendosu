@@ -50,6 +50,24 @@ class PlayerNotFoundError(LookupError):
         )
 
 
+def load_player_scores(conn, player_id):
+    """
+    Fetch all stored score rows for player_id in a single query.
+
+    Returns a list of (beatmap_id, mods, source, pp, created_at, rank) tuples
+    that can be shared across seed selection, played-map exclusion, mod
+    preferences, difficulty profiling, and classifier preferences.
+    """
+    return conn.execute(
+        """
+        SELECT beatmap_id, mods, source, pp, created_at, rank
+        FROM scores
+        WHERE player_id = ?
+        """,
+        (player_id,),
+    ).fetchall()
+
+
 def fetch_player_scores(api, player_id, limit=200):
     """
     Fetch the top scores and the recent scores of a player from the osu! API.
