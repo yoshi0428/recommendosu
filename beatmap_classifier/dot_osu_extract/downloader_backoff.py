@@ -11,7 +11,7 @@ script waits between requests, and backs off on rate limits and server errors.
     python downloader_backoff.py [input.txt | folder]
 """
 
-import requests
+import httpx
 
 OUTPUTS = Path(__file__).resolve().parent / "outputs"
 BASE_URL = "https://osu.direct/api/osu"
@@ -58,8 +58,8 @@ def download_file(session, beatmap_id, file_path):
 
     for retry_number in range(MAX_RETRIES + 1):
         try:
-            response = session.get(url, timeout=TIMEOUT)  # The session sends HEADERS.
-        except requests.RequestException as e:
+            response = session.get(url, timeout=TIMEOUT)  # The client sends HEADERS.
+        except httpx.HTTPError as e:
             if retry_number >= MAX_RETRIES:
                 print(f"{beatmap_id}: request failed after {MAX_RETRIES} retries: {e}")
                 return False
@@ -114,8 +114,7 @@ def download_beatmaps(input_file, output_folder):
     with open(input_file, "r", encoding="utf-8") as infile:
         beatmap_ids = [line.strip() for line in infile if line.strip()]
 
-    with requests.Session() as session:
-        session.headers.update(HEADERS)
+    with httpx.Client(headers=HEADERS, follow_redirects=True) as session:
         total = len(beatmap_ids)
         for index, beatmap_id in enumerate(beatmap_ids, start=1):
             file_path = os.path.join(output_folder, f"{beatmap_id}.osu")

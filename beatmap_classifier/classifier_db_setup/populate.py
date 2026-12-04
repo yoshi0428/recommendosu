@@ -33,8 +33,8 @@ from beatmap_classifier.classifier_db_setup.db_insertion import (
     insert_variant,
 )
 from beatmap_classifier.classifier_db_setup.db_table_creation import create_tables
-from beatmap_classifier.classifier_db_setup.parser import parse_osu_file
 from beatmap_recommender.recommender_db_setup.beatmap_mods import calculate_difficulty
+from beatmap_recommender.recommender_db_setup.parser import parse_osu_file
 from beatmap_recommender.recommender_db_setup.star_calculator import VersionAwareOsuCalculator
 
 CLASSIFIER_DIR = Path(__file__).resolve().parents[1]
@@ -86,6 +86,10 @@ def process_beatmap(file_path):
 
     if beatmap_data is None:
         return {"success": False, "file_path": file_path, "reason": "not osu!standard"}
+
+    # Old .osu files omit ApproachRate; osu! uses OD as AR.
+    if beatmap_data["ar"] is None:
+        beatmap_data["ar"] = beatmap_data["od"]
 
     variant_results = {}
     for variant_name, mods in MOD_VARIANTS.items():

@@ -26,7 +26,7 @@ from beatmap_classifier import train_classifier  # noqa: E402
 from beatmap_classifier.classifier import features, inference  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CLASSIFIER_DB = PROJECT_ROOT / "beatmap_classifier" / "curated_collection.db"
+CLASSIFIER_DB = PROJECT_ROOT / "beatmap_classifier" / "expanded_collection.db"
 CLASSIFIER_DATA = PROJECT_ROOT / "beatmap_classifier" / "data"
 RECOMMENDER_DB = PROJECT_ROOT / "beatmap_recommender" / "dummy.db"
 DATA = PROJECT_ROOT / "beatmap_recommender" / "data"
@@ -35,7 +35,7 @@ pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(
         not (CLASSIFIER_DB.exists() and RECOMMENDER_DB.exists()),
-        reason="beatmap_classifier/curated_collection.db or beatmap_recommender/dummy.db not found",
+        reason="beatmap_classifier/expanded_collection.db or beatmap_recommender/dummy.db not found",
     ),
 ]
 

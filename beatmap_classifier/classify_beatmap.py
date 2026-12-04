@@ -16,7 +16,6 @@ from beatmap_classifier.classifier.inference import (
     classify,
     load_classifier,
 )
-from beatmap_classifier.classifier_db_setup.parser import parse_osu_file
 from beatmap_classifier.dot_osu_extract.downloader_backoff import BASE_URL, HEADERS
 from beatmap_recommender.recommender_db_setup.beatmap_mods import (
     apply_bpm_mod,
@@ -24,6 +23,7 @@ from beatmap_recommender.recommender_db_setup.beatmap_mods import (
     calculate_difficulty,
     get_modded_stats,
 )
+from beatmap_recommender.recommender_db_setup.parser import parse_osu_file
 from beatmap_recommender.recommender_db_setup.star_calculator import VersionAwareOsuCalculator
 
 
@@ -44,10 +44,17 @@ def get_stats_by_mod(file_path, star_calculator):
     STAT_MODS). They come from the .osu file, calculated as populate.py stores
     them in beatmap_variants (db_insertion.insert_variant()).
     """
-    beatmap_data = parse_osu_file(file_path, print_info=True)
+    beatmap_data = parse_osu_file(file_path)
 
     if beatmap_data is None:
         return None
+
+    if beatmap_data["ar"] is None:
+        beatmap_data["ar"] = beatmap_data["od"]
+
+    if beatmap_data["title"] or beatmap_data["artist"]:
+        print(f"Title: {beatmap_data['title']} by {beatmap_data['artist']}")
+        print(f"Mapper: {beatmap_data['creator']}\nDifficulty: {beatmap_data['version']}")
 
     stats_by_mod = {}
 
