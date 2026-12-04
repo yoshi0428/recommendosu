@@ -16,13 +16,7 @@ from beatmap_recommender.feedback import start_feedback_thread
 from beatmap_recommender.routes import auth as auth_routes
 from beatmap_recommender.routes import bot as bot_routes
 from beatmap_recommender.routes import recommend as recommend_routes
-from beatmap_recommender.routes.common import (
-    API_PREFIX,
-    BOT_RECOMMENDATION_PAGE_SIZE,
-    MAX_BOT_RECOMMENDATION_PAGE_SIZE,
-    MAX_RECOMMENDATION_PAGE_SIZE,
-    RECOMMENDATION_PAGE_SIZE,
-)
+from beatmap_recommender.routes.common import API_PREFIX
 
 # The logs always go to stdout (`docker compose logs`). If you set LOG_FILE,
 # the logs also go to that file. The file rotates at LOG_FILE_MAX_BYTES, and

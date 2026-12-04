@@ -7,7 +7,6 @@ parts work together (SQL filters + scoring + sorting) on a real, but very
 small, SQLite database.
 """
 
-import sqlite3
 import threading
 
 import numpy as np

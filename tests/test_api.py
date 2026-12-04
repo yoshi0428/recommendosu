@@ -21,7 +21,6 @@ from fastapi.testclient import TestClient
 
 import main
 from beatmap_recommender import recommender, result_cache
-from beatmap_recommender.auth import store as auth_store
 from beatmap_recommender.auth import store as oauth_state
 from beatmap_recommender.auth import store as session
 from beatmap_recommender.auth import store as token_store
@@ -216,7 +215,7 @@ def test_post_recommend_returns_first_page(logged_in_client, fake_recommender):
     assert body["recommendation_id"] == "rec-1"
     assert body["player_id"] == PLAYER_ID
     assert body["total_count"] == 2500
-    assert len(body["recommendations"]) == main.RECOMMENDATION_PAGE_SIZE
+    assert len(body["recommendations"]) == route_common.RECOMMENDATION_PAGE_SIZE
 
     # The player ID came from the session. The endpoint did not trust the body.
     assert fake_recommender["calls"][0]["settings"].player_id == PLAYER_ID
@@ -258,7 +257,7 @@ def test_paging_through_a_result(logged_in_client, fake_recommender):
 def test_page_size_limit(logged_in_client, fake_recommender):
     post_recommend(logged_in_client)
     response = logged_in_client.get(
-        f"{API}/recommend/rec-1/page", params={"limit": main.MAX_RECOMMENDATION_PAGE_SIZE + 1}
+        f"{API}/recommend/rec-1/page", params={"limit": route_common.MAX_RECOMMENDATION_PAGE_SIZE + 1}
     )
     assert response.status_code == 422
 
@@ -422,7 +421,7 @@ def test_bot_recommend_uses_any_player_without_a_session(bot_client, fake_recomm
     body = response.json()
     assert body["player_id"] == 555
     assert body["total_count"] == 2500
-    assert len(body["recommendations"]) == main.BOT_RECOMMENDATION_PAGE_SIZE
+    assert len(body["recommendations"]) == route_common.BOT_RECOMMENDATION_PAGE_SIZE
 
     call = fake_recommender["calls"][0]
     assert call["settings"].min_stars == 5.0
@@ -463,7 +462,7 @@ def test_bot_page_size_limit(bot_client, fake_recommender):
     recommendation_id = bot_client.post(f"{API}/bot/recommend", json={"player_id": 555}).json()["recommendation_id"]
     response = bot_client.get(
         f"{API}/bot/recommend/{recommendation_id}/page",
-        params={"limit": main.MAX_BOT_RECOMMENDATION_PAGE_SIZE + 1},
+        params={"limit": route_common.MAX_BOT_RECOMMENDATION_PAGE_SIZE + 1},
     )
     assert response.status_code == 422
 

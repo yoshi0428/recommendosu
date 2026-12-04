@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from beatmap_recommender import cancellation, result_cache
-from beatmap_recommender.auth import osu_oauth, store
+from beatmap_recommender.auth import osu_oauth
 from beatmap_recommender.auth import store as oauth_state
 from beatmap_recommender.auth import store as session
 from beatmap_recommender.auth import store as token_store
