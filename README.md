@@ -450,10 +450,14 @@ Make sure that this value is also in your OAuth application:
 
 [SQLite to ER Diagram](https://sqltoerdiagram.com/sqlite/) made the following diagrams.
 
-This is the recommender + auth + bot database schema.
+This is the recommender's immutable state database schema.
 
-![Schema](./recommender_schema.png)
+![Schema](./immutable-states.png)
 
-This is the classifier database schema.
+This is the recommender's mutable state database schema.
+
+![Schema](./mutable-states.png)
+
+This is the classifier's database schema.
 
 ![Schema](./classifier_schema.png)
