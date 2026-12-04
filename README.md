@@ -1,46 +1,33 @@
 # recommendosu
 
-This document is not complete. When I have time, I add to it. [recommendosu.com](https://recommendosu.com/) runs on a VPS.
+This README is a work in progress and I add to it whenever I have time. The live site is running at [recommendosu.com](https://recommendosu.com/) on a VPS.
 
-To add the Discord bot to your server, use this [link](https://discord.com/oauth2/authorize?client_id=1561877569727369296).
+- Add the Discord bot to your server using [this link](https://discord.com/oauth2/authorize?client_id=1561877569727369296).
+- Join the project's Discord server using [this link](https://discord.gg/Dh4TzKGGB7).
 
-The project has a Discord server. To join it, use this [link](https://discord.gg/Dh4TzKGGB7).
+## How it works
 
-The recommender gets your top plays and recent plays with your osu! API token.
-It compares each ranked map and loved map (approximately 155,000) with each of these plays.
-Each map keeps only its highest similarity to one of your plays.
+The recommender pulls your top plays and recent plays using your osu! API token, then compares every ranked and loved beatmap (~155,000 maps) against those plays. Each map keeps only its highest similarity to one of your plays.
 
-The catalog database (`recommender.db`) stores each map as NM plus 19 mod combinations (approximately 3.1 million variants in total) and is opened strictly read-only at runtime.
-All mutable state (player scores, full play history, OAuth sessions/tokens, feedback events, and Discord `/link` records) lives in a separate small SQLite database (`app.db`, configured with `APP_DB_PATH`).
-The live backend (`backend/`) is a **Java 25 + Spring Boot 3.5** service with Virtual Threads, and the Discord bot (`bot/`) is a stateless **Java 25 + JDA 5** client sharing DTOs and mod constants via `shared/`.
-The recommender applies your difficulty range and your filters first, so a typical request scores approximately 96,000-210,000 variants.
+The catalog database (`recommender.db`) stores each map as NM plus 19 mod combinations (~3.1 million variants total) and is opened strictly read-only at runtime. All mutable state (player scores, full play history, OAuth sessions and tokens, feedback events, and Discord `/link` records) lives in a separate small SQLite database (`app.db`, configured via `APP_DB_PATH`).
 
-At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~258 MB) via Java 25 `FileChannel.map` + `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.08-0.25 seconds (rebuilt automatically whenever `recommender.db`'s size, mtime, or inode changes).
-On this machine, a typical request takes approximately **60 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes approximately **195 ms**.
-These times do not include the requests to the osu! API (refer to [osu! API usage](#osu-api-usage)).
+The live backend (`backend/`) is a **Java 25 + Spring Boot 3.5** service with Virtual Threads, and the Discord bot (`bot/`) is a stateless **Java 25 + JDA 5** client sharing DTOs and mod constants through `shared/`. Because the recommender applies your difficulty range and filters first, a typical request only scores around 96,000–210,000 variants.
 
-The frontend gets the first 1,000 recommendations immediately. When you scroll, it gets the remaining recommendations.
-For the measurement procedure and architecture details, refer to [docs/PERFORMANCE.md](docs/PERFORMANCE.md). For why the live backend moved from Python + FastAPI to Java + Spring Boot, refer to [docs/RATIONALE.md](docs/RATIONALE.md).
+At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~258 MB) using Java 25 `FileChannel.map` and `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.08–0.25s (and rebuilding automatically whenever `recommender.db`'s size, mtime, or inode changes). On my PC, a typical request takes around **60 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes around **195 ms**. Those times exclude osu! API calls (see [osu! API usage](#osu-api-usage)). The frontend loads the first 1,000 recommendations right away and fetches the rest as you scroll.
 
-The recommender uses content similarity.
-I did not use user-user or item-item collaborative filtering.
-Collaborative filtering needs play data from many users in each country, and it takes too much time to collect this data.
+For more details, see:
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for benchmarks and performance architecture.
+- [docs/RATIONALE.md](docs/RATIONALE.md) for why the live backend moved from Python + FastAPI to Java + Spring Boot.
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/CONNECT.md](docs/CONNECT.md) for VPS setup and SSH notes.
 
-[osu!Oracle](https://github.com/token03/osu_oracle) gave the start for the beatmap classifier of this repository.
-These projects gave ideas for this project:
-[AlphaOSU](https://github.com/AlphaOSU/AlphaOSU),
-[pupsbot](https://github.com/Pupariaa/pupsbot),
-[osu-pps](https://osu-pps.com/#/osu/maps),
-and the recommender of [Bryan Chan](https://bryanchan.org/blog/pp-recommender).
+I went with content similarity instead of user-user or item-item collaborative filtering, since collaborative filtering needs play data from a huge number of users across every country and collecting all of that takes way too long.
 
-I developed this project on my PC (specifications below).
-The recommender does not need a GPU.
-The classifier sorts maps into the tournament categories NM1 to NM5 using a single-pass 50/50 ensemble of multi-output XGBoost and a small 2-layer tabular MLP (GPU is optional for faster training; inference runs on CPU in pure NumPy + XGBoost with no PyTorch needed).
-I calculated the classifier predictions for the ranked beatmaps from 2007 to 2026 before deployment.
-The predictions are in `catalog/recommender.local.db`. The file `catalog/recommender.db` has the same data.
+[osu!Oracle](https://github.com/token03/osu_oracle) was the starting point for the beatmap classifier in this repo. Ideas for the recommender also came from [AlphaOSU](https://github.com/AlphaOSU/AlphaOSU), [pupsbot](https://github.com/Pupariaa/pupsbot), [osu-pps](https://osu-pps.com/#/osu/maps), and [Bryan Chan's recommender](https://bryanchan.org/blog/pp-recommender).
 
-```
-OS - Fedora 44
+I developed everything on the PC below. The recommender doesn't need a GPU. The classifier sorts maps into the tournament slots NM1–NM5 using a single-pass 50/50 ensemble of multi-output XGBoost and a small 2-layer tabular MLP (a GPU helps speed up training, while inference runs on CPU in pure NumPy + XGBoost without PyTorch). I precomputed the classifier predictions for all ranked and loved maps from 2007 to 2026 before deployment, and stored them in `catalog/recommender.local.db` (same data as `catalog/recommender.db`).
+
+```text
+OS  - Fedora 44
 IDE - Visual Studio Code, with OpenJDK 25 + miniconda
 CPU - AMD Ryzen 7 5700X
 GPU - ASUS Prime RTX 5060 Ti 16GB
@@ -49,29 +36,26 @@ RAM - Crucial (2 x 32GB) DDR4-3200MHz CL32
 
 # Data
 
-The dataset of the classifier is the tournament maps from these [collections](https://osucollector.com/users/18473778/uploads/collections) on osu!collector.
-Before, it was the maps from [these collections](https://osucollector.com/users/14551370/uploads/collections) on osu!collector.
+The classifier's training set comes from the tournament map [collections](https://osucollector.com/users/18473778/uploads/collections) on osu!collector (previously from [these collections](https://osucollector.com/users/14551370/uploads/collections)). Huge thanks to [Specter](https://osu.ppy.sh/users/14551370) and [Mai-Sakurajima](https://osu.ppy.sh/users/18473778) for making so many tournament pools public.
 
-Thank you to [Specter](https://osu.ppy.sh/users/14551370) and [Mai-Sakurajima](https://osu.ppy.sh/users/18473778), who made many tournament collections public.
+The recommender's dataset covers all ranked and loved beatmaps from 2007 to 2026, mostly from [osu!dl](https://osudl.org/) along with the [2007-2023](https://osu.ppy.sh/community/forums/topics/330552?n=1) and [2024-2026](https://osu.ppy.sh/community/forums/topics/2045828?n=1) forum packs.
 
-The dataset of the recommender is all the ranked and loved beatmaps from 2007 to 2026. The main source is [osu!dl](https://osudl.org/). The forum posts [2007-2023](https://osu.ppy.sh/community/forums/topics/330552?n=1) and [2024-2026](https://osu.ppy.sh/community/forums/topics/2045828?n=1) are the other sources.
-
-The .osu files, the classifier database, and the recommender database are available at this [download link](https://drive.google.com/drive/folders/18nN9ndIKrnCCmfb1NyfjgoRwFgJCklU0?usp=sharing).
+You can download the `.osu` files, the classifier database, and the recommender database from [this Google Drive folder](https://drive.google.com/drive/folders/18nN9ndIKrnCCmfb1NyfjgoRwFgJCklU0?usp=sharing).
 
 # Requirements
 
 ### Live Backend & Discord Bot (Java 25 + Maven)
 
-- **JDK 25** (OpenJDK / Eclipse Temurin 25) and **Maven 3.9+**
-- **Spring Boot 3.5.7** (`spring-boot-starter-web`, Virtual Threads, Jackson, Logback)
-- **sqlite-jdbc 3.49.1.0**
-- **JDA 5.3.2** (Discord bot, excluding `opus-java`)
+- **JDK 25** (OpenJDK / Eclipse Temurin 25) and **Maven 3.9+**.
+- **Spring Boot 3.5.7** (`spring-boot-starter-web`, Virtual Threads, Jackson, Logback).
+- **sqlite-jdbc 3.49.1.0**.
+- **JDA 5.3.2** (Discord bot, excluding `opus-java`).
 
 ### Offline Classifier & Catalog DB Setup (Python)
 
-The offline training and catalog population pipelines in `classifier/` and `catalog/db_setup/` use these Python libraries:
+The offline training and catalog population scripts in `classifier/` and `catalog/db_setup/` use these Python packages:
 
-```
+```text
 numpy
 pandas
 scikit-learn
@@ -85,32 +69,30 @@ xgboost
 
 # Running the code
 
-This section lists the entry points.
-Each subsection names the folder that its file paths start from.
-Run all commands from the repository root.
+Run all commands below from the repository root. Each subsection notes which folder its file paths are relative to.
 
 ### Java Backend & Discord Bot
 
-The multi-module Maven reactor (`pom.xml`) builds three modules:
+The Maven multi-module build (`pom.xml`) has three modules:
 
-- `shared/`: Shared REST DTOs (`dto/*.java`), scoring defaults (`ScoringDefaults.java`), Jackson helper (`JsonSupport.java`), and osu! mod constants/canonicalizer (`Mods.java`) compiled into both `backend` and `bot`.
-- `backend/`: **Spring Boot 3.5** backend (`RecommendOsuApplication.java`) exposing all `/health`, `/api/v1/changelog`, `/api/v1/auth/*`, `/api/v1/recommend*`, `/api/v1/feedback`, and `/api/v1/bot/*` endpoints:
-  - `config/{RecommendOsuProperties,WebMvcConfig}.java` and `src/main/resources/application.yml`
-  - `web/{SystemController,AuthController,RecommendController,BotController,CurrentPlayer,CurrentPlayerArgumentResolver,BotTokenInterceptor,SessionAuthInterceptor,ApiHttpException,GlobalExceptionHandler}.java`
-  - `core/{VariantTable,VariantTableLoader,VariantTableCache,BeatmapSearchIndex,ContentSimilarity,VariantRanking,AbilityMath,ClassifierInfluence,ModPreferences,RecommenderService,ScoreCollector,PlayedMapsSyncWorker,FeedbackService}.java`
-  - `store/{SqliteStore,ScoreRepository,PlayedBeatmapRepository,SessionRepository,FeedbackRepository,DiscordLinkRepository}.java`, `auth/OsuOAuthService.java`, `osu/{OsuApiClient,OsuApiClientFactory,RateLimiter}.java`, `cache/ResultCache.java`, `changelog/ChangelogService.java`
-  - `BenchmarkRunner.java`: Offline 3.10M-variant benchmark against `recommender.db` + `app.db` (refer to [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
-- `bot/`: Stateless **JDA 5** Discord bot (`RecommendOsuBot.java`, `BackendClient.java`, `BotOptions.java`, `BotHelp.java`, `BotChangelog.java`) registering `/rec`, `/link`, `/unlink`, `/classify`, `/changelog`, and `/help`.
+- `shared/`: Shared REST DTOs (`dto/*.java`), scoring defaults (`ScoringDefaults.java`), Jackson config (`JsonSupport.java`), and osu! mod constants/canonicalizer (`Mods.java`), compiled into both `backend` and `bot`.
+- `backend/`: **Spring Boot 3.5** backend (`RecommendOsuApplication.java`) serving `/health`, `/api/v1/changelog`, `/api/v1/auth/*`, `/api/v1/recommend*`, `/api/v1/feedback`, and `/api/v1/bot/*`:
+  - `config/{RecommendOsuProperties,BackendBeansConfig,WebMvcConfig}.java` and `src/main/resources/application.yml`.
+  - `web/{SystemController,AuthController,RecommendController,BotController,AuthenticatedPlayer,CurrentPlayer,ApiHttpException,GlobalExceptionHandler}.java`.
+  - `core/{VariantTable,VariantTableLoader,VariantTableCache,BeatmapSearchIndex,ContentSimilarity,VariantRanking,AbilityMath,ClassifierInfluence,ModPreferences,RecommenderService,ScoreCollector,PlayedMapsSyncWorker,FeedbackService}.java`.
+  - `store/{SqliteStore,ScoreRepository,PlayedBeatmapRepository,SessionTokenRepository,FeedbackRepository,DiscordLinkRepository}.java`, `auth/OsuOAuthService.java`, `osu/{OsuApiClient,OsuApiClientFactory,RateLimiter}.java`, `cache/ResultCache.java`, `changelog/ChangelogService.java`.
+  - `BenchmarkRunner.java`: Offline 3.10M-variant benchmark against `recommender.db` + `app.db` (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+- `bot/`: Stateless **JDA 5** Discord bot (`RecommendOsuBot.java`, `BackendClient.java`, `BotOptions.java`, `BotHelp.java`, `BotChangelog.java`) providing `/rec`, `/link`, `/unlink`, `/classify`, `/changelog`, and `/help`.
 
 ```bash
-### Build shared, backend, and bot (and run all JUnit 5 tests)
+# Build shared, backend, and bot (and run all JUnit 5 tests)
 mvn package
 
-### Run the Spring Boot backend locally
+# Run the Spring Boot backend locally
 java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx1536m \
   -jar backend/target/backend.jar
 
-### Pre-build the binary sidecar catalog cache (<db>.jcache) offline
+# Pre-build the binary sidecar catalog cache (<db>.jcache) offline
 java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx2g \
   -Dloader.main=com.recommendosu.backend.core.VariantTable \
   -cp backend/target/backend.jar \
@@ -120,25 +102,18 @@ java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx2g \
 
 ### Beatmap Classifier
 
-The paths in this subsection are in `classifier/`.
+Paths in this subsection are inside `classifier/`.
 
-- `dot_osu_extract/downloader_backoff.py`: Downloads the .osu files of the beatmap IDs in a .txt file from osu.direct. If a download fails, the script waits for an exponentially longer time before it tries again.
-  - Give it a .txt file, or a folder to download all of its .txt files.
-  - Each list goes to a subfolder of `outputs/` with the name of its list folder: `tournament/NM1.txt` goes to `outputs/tournament/NM1/`, `general/aim.txt` to `outputs/general/aim/`, and `expanded_collection/NM1.txt` to `outputs/expanded_collection/NM1/`. Thus, lists from different folders do not share an output folder.
-- `db_setup/populate.py`: Builds both classifier databases simultaneously in one deduplicated pass (`curated_collection.db` from `data/curated/<SLOT>/` with multi-slot maps removed, and `expanded_collection.db` from `data/expanded/<SLOT>/` with multi-slot maps kept). Identical `.osu` files shared across folders or across both collections are parsed and difficulty-calculated once. The command is `python -m classifier.db_setup.populate`. Use `--db` and `--data-dir` (plus optional `--keep-multicategory`) for a single custom database.
-- `dot_osu_extract/osucollector_scraper.py`: Gets the tournament-slot collections from osu!collector. It sorts their beatmap IDs into one list for each slot, in `dot_osu_extract/expanded_collection/<SLOT>.txt`. These maps are the training data of the current model.
-  - It keeps the collection JSON and a manifest (slot, skill, beatmapset ID and checksum of each map) in `dot_osu_extract/outputs/expanded_collection_cache/`.
-  - To download the .osu files, use `downloader_backoff.py expanded_collection`. Place them under `data/expanded/` (and curated maps under `data/curated/`), then run `python -m classifier.db_setup.populate`.
-- `train_classifier.py`: Trains the single-pass 50/50 XGBoost + SmallMLP classifier that the website uses, and saves it in `models/classifier/`. The command is `python -m classifier.train_classifier`. By default, it reads `expanded_collection.db` (`data/expanded/`) and appends any NM1-NM5 maps present only in `curated_collection.db` (`data/curated/`). `--db`, `--osu-dir`, `--extra-db`, `--no-extra-db`, `--out`, `--mlp-weight`, and `--device` customize this.
-  - A single pass over each `.osu` file extracts rhythm-snap histograms, stream/burst/slider run lengths, slider curvature/SV dynamics, conditional jump/stream/slider-exit geometry, and windowed density/velocity peaks, combined with non-duplicated NM/HD/HR/DT stats and cross-mod ratios.
-  - Each fold trains one joint `XGBClassifier` (`multi_strategy="multi_output_tree"`) and one small 2-layer MLP (`297→256→128→5`, `LayerNorm + SiLU + EMA`, exported to portable `.npz` weights), predicting an independent probability for each of NM1 to NM5.
-  - The 5 folds keep all difficulties of a beatmapset together (`GroupKFold`). Prediction averages the 5 fold blends on CPU using pure NumPy + XGBoost (no PyTorch dependency at inference time).
-- `classify_beatmap.py`: Shows the prediction probabilities for the beatmap IDs that you type.
+- `dot_osu_extract/downloader_backoff.py`: Downloads `.osu` files from osu.direct for the beatmap IDs in a `.txt` file (or an entire folder of `.txt` files), backing off exponentially when a download fails. Each list writes into its own subfolder under `outputs/` (`tournament/NM1.txt` -> `outputs/tournament/NM1/`, `general/aim.txt` -> `outputs/general/aim/`, `expanded_collection/NM1.txt` -> `outputs/expanded_collection/NM1/`) so lists never clobber each other.
+- `dot_osu_extract/osucollector_scraper.py`: Scrapes the tournament-slot collections from osu!collector into `dot_osu_extract/expanded_collection/<SLOT>.txt` and saves the raw collection JSON plus a manifest under `dot_osu_extract/outputs/expanded_collection_cache/`. To grab the `.osu` files, run `downloader_backoff.py expanded_collection`, place them in `data/expanded/` (and curated maps in `data/curated/`), and run `python -m classifier.db_setup.populate`.
+- `db_setup/populate.py`: Builds both classifier databases in one deduplicated pass (`curated_collection.db` from `data/curated/<SLOT>/` with multi-slot maps cleaned out, and `expanded_collection.db` from `data/expanded/<SLOT>/` with multi-slot maps kept). Identical `.osu` files shared across folders are only parsed and difficulty-calculated once. Run `python -m classifier.db_setup.populate`, or pass `--db` and `--data-dir` (plus optional `--keep-multicategory`) for a single custom database.
+- `train_classifier.py`: Trains the single-pass 50/50 XGBoost + SmallMLP ensemble and saves it to `models/classifier/` (`python -m classifier.train_classifier`). By default it reads `expanded_collection.db` (`data/expanded/`) and appends any NM1–NM5 maps that only exist in `curated_collection.db` (`data/curated/`), customizable via `--db`, `--osu-dir`, `--extra-db`, `--no-extra-db`, `--out`, `--mlp-weight`, and `--device`.
+  - A single pass over each `.osu` file extracts rhythm-snap histograms, stream/burst/slider run lengths, slider curvature and SV dynamics, conditional jump/stream/slider-exit geometry, and windowed density/velocity peaks, combined with non-duplicated NM/HD/HR/DT stats and cross-mod ratios.
+  - Each fold trains one joint `XGBClassifier` (`multi_strategy="multi_output_tree"`) and one small 2-layer MLP (`297→256→128→5`, `LayerNorm + SiLU + EMA`, exported to portable `.npz` weights) that output an independent probability per slot (NM1–NM5).
+  - The 5 folds use `GroupKFold` so all difficulties of a beatmapset stay in the same fold. Inference averages the 5 fold blends on CPU with pure NumPy + XGBoost (no PyTorch needed).
+- `classify_beatmap.py`: Prints predicted slot probabilities for any beatmap IDs you pass in.
 - `model_evaluation.ipynb`: Evaluation and error-analysis notebook (confusion matrices, calibration/PR/ROC curves, stratified accuracy, feature importances, and top confident mistakes).
-- `core/inference.py`: Runs the trained model on one beatmap. `classify_beatmap.py` and `precompute_nm1-5.py` use it.
-  - `core/features.py` contains the single-pass `.osu` and variant feature extractor shared by training and inference.
-  - `core/model.py` contains the multi-output XGBoost + `NumpyMLP` blend, training, and `.ubj`/`.npz` save/load logic.
-  - `core/training_data.py` defines tournament slots and loads labels from a classifier database.
+- `core/inference.py`, `core/features.py`, `core/model.py`, `core/training_data.py`: Shared feature extraction, model training/blending, and label-loading code used by both `classify_beatmap.py` and `precompute_nm1-5.py`.
 
 #### The classifier pipeline
 
@@ -155,43 +130,31 @@ flowchart TD
     blend --> norm["Scaled to sum to 1<br/>→ variant_predictions"]
 ```
 
-Both training and inference call the same `extract_features()` function with no dataset-wide normalization constants, eliminating training/serving skew. `classifier/tests/test_classifier_features.py` verifies exact feature agreement between the classifier database and the recommender database.
+Training and inference call the exact same `extract_features()` function with no dataset-wide normalization constants, so there is no training/serving skew. `classifier/tests/test_classifier_features.py` checks that features match identically between the classifier database and the recommender database.
 
-When `populate.py` is complete, it runs `clean_multicategory_maps.sql` on `curated_collection.db` (removing maps pooled in more than one slot) while keeping multi-slot maps in `expanded_collection.db` (`--keep-curated-multicategory` and `--clean-expanded-multicategory` override these defaults).
-To inspect multi-slot maps in either database, run `view_multicategory_maps.sql` in a database browser. I used DB Browser for SQLite.
+After `populate.py` finishes, it runs `clean_multicategory_maps.sql` on `curated_collection.db` while leaving multi-slot maps intact in `expanded_collection.db` (override with `--keep-curated-multicategory` or `--clean-expanded-multicategory`). You can inspect multi-slot maps in either database with `view_multicategory_maps.sql` in DB Browser for SQLite.
 
 ### Catalog Data & Setup Scripts
 
-The paths in this subsection and in the next subsection are in `catalog/`.
+Paths in this subsection and the next are inside `catalog/`.
 
-- `db_setup/populate.py`: Builds the split recommender databases: populates the immutable catalog database (`--db`, default `dummy.db`, holding `beatmaps`, `beatmap_variants`, `variant_predictions`, `classifier_prediction_status`) and initializes the mutable runtime database (`--app-db`, default `app.db`, holding `scores`, `played_beatmaps`, `sessions`, `oauth_tokens`, `feedback_events`, `discord_links`; pass `--no-app-db` to skip).
-- `db_setup/beatmap_id_resolution.py`: Finds the real beatmap ID of each .osu file before `populate.py` inserts it.
-- `db_setup/precompute_nm1-5.py`: Stores the NM1-NM5 probabilities of the fusion classifier for each NM variant in the recommender database. The default database is `dummy.db` (refer to `DB_PATH` at the top of the file).
-- `changelog.json`: The changelog that the website shows at `/changelog` and that the bot shows with `/changelog`. The newest entry is first. Each entry has this format: `{"date": "2026-11-01", "title": "...", "changes": ["...", "..."]}`.
-  - The Spring Boot backend (`ChangelogService`) reads this file at each request. Thus, on the server, a change shows immediately, and a restart is not necessary.
-  - This is possible because `catalog/` is mounted in the backend container.
+- `db_setup/populate.py`: Builds the split databases—populates the immutable catalog (`--db`, default `dummy.db`, holding `beatmaps`, `beatmap_variants`, `variant_predictions`, `classifier_prediction_status`) and initializes the mutable runtime database (`--app-db`, default `app.db`, holding `scores`, `played_beatmaps`, `sessions`, `oauth_tokens`, `feedback_events`, `discord_links`; pass `--no-app-db` to skip).
+- `db_setup/beatmap_id_resolution.py`: Resolves the real beatmap ID of each `.osu` file before `populate.py` inserts it.
+- `db_setup/precompute_nm1-5.py`: Runs the classifier on every NM variant in the catalog database (configured by `DB_PATH`, default `dummy.db`) and stores the NM1–NM5 probabilities.
+- `changelog.json`: Powers `/changelog` on both the website and the Discord bot (newest entry first, format `{"date": "2026-11-01", "title": "...", "changes": ["...", "..."]}`). `ChangelogService` reads it on each request from the mounted `catalog/` volume, so edits show up immediately without restarting the backend.
 
 ### Rebuilding the recommender database
 
-If you want to make the database again from the .osu files, do this procedure. If not, you do not need it.
-The [download link](#data) includes a complete database.
+You only need this if you want to rebuild the catalog database from `.osu` files—the [download link](#data) already includes a complete database.
 
-The scripts read the .osu files from `data/<Ranked|Loved>/<year>/*.osu`.
-The scripts get the beatmap status and the year from the folder names.
+The setup scripts read `.osu` files from `data/<Ranked|Loved>/<year>/*.osu` and infer each map's status and year from those folder names. The backend won't use a newly built database until you copy or rename it to `recommender.local.db` (local) or `recommender.db` (production). Since all player data lives in `app.db`, swapping the catalog file never touches user scores or play history, and `<db>.jcache` rebuilds automatically on the next boot.
 
-The application does not use the new catalog database until you copy or rename it:
+Run these two steps in order from the repo root:
 
-- For a local run, use `recommender.local.db`.
-- For production, use `recommender.db`.
-
-Because user scores and play history live in `app.db`, replacing the catalog file does not overwrite player data, and the startup cache (`<db>.jcache`) rebuilds automatically on the next boot.
-
-Do the two steps from the project root, in this sequence:
-
-1. `populate.py` creates the immutable catalog tables (`beatmaps`, `beatmap_variants`, `variant_predictions`, `classifier_prediction_status`) in `--db` and initializes the separate mutable runtime tables in `--app-db` (default `app.db`, idempotent; pass `--no-app-db` to leave `app.db` untouched). It inserts each osu!standard beatmap and its 20 mod variants (NM and 19 mod combinations) and calculates star rating and pp with `VersionAwareOsuCalculator` (~7 hours 30 minutes).
+1. Run `populate.py` to create the catalog tables in `--db`, initialize `--app-db`, and compute star ratings and pp for all 20 mod variants per map with `VersionAwareOsuCalculator` (takes around 7 hours 30 minutes).
 
    ```bash
-   # Check the ID resolution first. Nothing is written to a database.
+   # Check ID resolution first without writing to any database
    python -m catalog.db_setup.populate --resolve-only --seed-db catalog/dummy.db
 
    # Populate a fresh catalog database and initialize app.db alongside it
@@ -201,121 +164,82 @@ Do the two steps from the project root, in this sequence:
    python -m catalog.db_setup.populate --db catalog/fresh.db --no-app-db --seed-db catalog/dummy.db
    ```
 
-   Without `--seed-db`, the ID resolution sends approximately 22,000 API requests at approximately 1 request each second.
-   This adds approximately 6 hours before the difficulty calculation starts.
-   The API requests need `OSU_CLIENT_ID` and `OSU_CLIENT_SECRET` in `.env`.
+   Without `--seed-db`, ID resolution makes ~22,000 osu! API requests at ~1 req/s (~6 extra hours, requiring `OSU_CLIENT_ID` and `OSU_CLIENT_SECRET` in `.env`). Responses are cached in `db_setup/populate_logs/api_lookup_cache.json`, so an interrupted run picks up where it left off. You can also run `--resolve-only` first and inspect the log before starting the full build.
 
-   The script keeps the API responses in `db_setup/populate_logs/api_lookup_cache.json`.
-   If the run stops, run the same command again. The script continues from the last request.
-   You can also run `--resolve-only` first, without `--seed-db`. This sends all the requests. Then, examine the log before you start the full run.
+   ID resolution is needed because `BeatmapID` inside `.osu` files isn't always reliable—files before v10 don't include it, some guest diffs have `0` or `-1`, and some diffs copy another difficulty's ID. Since `beatmap_id` is the primary key, inserting raw IDs would silently overwrite maps. For any ambiguous file (or files missing `ApproachRate` or `BeatmapSetID`), the script checks three sources in order:
+   1. `db_setup/fixed_beatmap_rows.csv`: Manual overrides for maps the API can't match by checksum.
+   2. `--seed-db`: Previously resolved IDs for the same file contents (opened read-only).
+   3. The osu! API (`/beatmaps/lookup?checksum=<md5>`), cached in `db_setup/populate_logs/api_lookup_cache.json`.
 
-   Before the difficulty calculation, the script finds the real beatmap ID of each file.
-   The `BeatmapID` in the file is not always correct:
-   - Files before format v10 do not have it.
-   - Some files have `0` or `-1`, for example some guest difficulties.
-   - Some different files have the same ID. For example, each difficulty copies the ID of the Normal difficulty.
+   Unresolvable files are skipped. If AR is missing everywhere, it falls back to OD just like osu! does. Every file is inserted inside its own savepoint so one broken `.osu` file never rolls back a batch, and `db_setup/populate_logs/populate_<timestamp>.csv` logs every resolved, skipped, or failed file.
 
-   `beatmap_id` is the primary key. If the script inserts these IDs without a change, the files overwrite each other.
-   For these files, and for files without `ApproachRate` or `BeatmapSetID`, the script uses these sources in this sequence:
-   1. `db_setup/fixed_beatmap_rows.csv`: IDs, beatmapset IDs, and ARs that I corrected manually. These are for maps that the API cannot find by checksum. These values replace the ID in the file.
-   2. `--seed-db`: the IDs that an existing database found for the same file contents. The script opens this database read-only. This source is optional, but without it a full run sends approximately 22,000 more API requests.
-   3. The osu! API (`/beatmaps/lookup?checksum=<md5>`). The script keeps the responses in `db_setup/populate_logs/api_lookup_cache.json`, so a second run does not send the requests again.
-
-   The script does not insert files that it cannot resolve.
-   If no source gives the AR of a file, the script uses the OD, as osu! does.
-   The script inserts each file in its own transaction savepoint. Thus, one bad file cannot roll back the other files of a batch.
-   The file `db_setup/populate_logs/populate_<timestamp>.csv` lists each file that needed resolution, that the script skipped, or that failed.
-
-2. `precompute_nm1-5.py` runs the classifier on each NM variant. It stores the NM1 to NM5 probabilities.
-   Each value is the probability of the slot, scaled so that the five values add up to 1.
-   - The script reads and writes the database in `DB_PATH` at the top of the file. Set it to the database that you filled in step 1.
-   - The script reads the model files in `classifier/models/classifier/` in the repository root. `train_classifier.py` writes these files.
-   - The script also reads the NM/HD/HR/DT `beatmap_variants` rows of each map.
-   - `SELECTION_MODE` selects the variants to classify:
-     - `"pending"`: the variants that are not classified.
-     - `"failed"`: the pending variants and the variants that failed before.
-     - `"all"`: all variants. Use this value after you train the model again.
+2. Run `precompute_nm1-5.py` to fill in the NM1–NM5 probabilities (scaled to sum to 1) for every NM variant.
+   - Point `DB_PATH` at the top of the file to the database from step 1.
+   - It loads the trained model from `classifier/models/classifier/` and reads each map's NM/HD/HR/DT `beatmap_variants` rows.
+   - `SELECTION_MODE` controls what gets classified: `"pending"` (unclassified only), `"failed"` (pending plus previous failures), or `"all"` (reclassify everything after retraining).
 
 ### Frontend
 
-Use Docker Compose to run the frontend. Refer to the section [Docker Commands](#docker-commands).
+Run the frontend through Docker Compose—see [Docker Commands](#docker-commands).
 
 # Testing
 
-Tests live inside their respective modules so every directory is self-contained:
+Every module keeps its own tests right next to its code:
 
-- **Spring Boot backend** (`backend/src/test/java/`): JUnit 5 + `@SpringBootTest`
-- **JDA Discord bot** (`bot/src/test/java/`): JUnit 5
-- **React frontend** (`frontend/tests/`): Vitest
-- **Offline Python classifier & DB setup** (`classifier/tests/` and `catalog/tests/`): pytest (`pytest.ini` discovers both)
+- **Spring Boot backend** (`backend/src/test/java/`): JUnit 5 + `@SpringBootTest`.
+- **JDA Discord bot** (`bot/src/test/java/`): JUnit 5.
+- **React frontend** (`frontend/tests/`): Vitest.
+- **Offline Python classifier & DB setup** (`classifier/tests/` and `catalog/tests/`): pytest (`pytest.ini` discovers both).
 
 ```bash
-### Java backend (57 tests) + Discord bot (16 tests), from the repository root
+# Java backend (57 tests) + Discord bot (16 tests), from the repo root
 mvn test
 
-### Offline Python classifier & DB setup tests, from the repository root
+# Offline Python classifier & DB setup tests, from the repo root
 pip install -r requirements-dev.txt
 python -m pytest
 
-### also run the slower Python tests against the real catalog/dummy.db
+# Include slower Python tests that read the real catalog/dummy.db
 python -m pytest -m slow
 
-### frontend
+# Frontend tests
 cd frontend
 npm install
 npm test
 ```
 
-The Java backend test suite covers the full Spring Boot HTTP API (`BackendIntegrationTest`), content similarity (`ContentSimilarityTest`), variant ranking (`VariantRankingTest`), scoring math & failed plays (`ScoringMathAndFailedScoresTest`), mod preferences (`ModPreferencesTest`), fuzzy search, result cache & OAuth token refresh (`SearchAndInfrastructureTest`), feedback & played-maps sync (`FeedbackAndPlayedMapsTest`), score collection & osu! API retry/rate-limit (`ScoreCollectorAndApiClientTest`), read-only catalog / WAL `app.db` / `.jcache` sidecar / changelog (`DatabaseCatalogCacheAndChangelogTest`), and frontend/backend constant contract tests (`SharedConstantsAndFrontendContractTest`).
+The backend test suite covers the HTTP API (`BackendIntegrationTest`), content similarity (`ContentSimilarityTest`), variant ranking (`VariantRankingTest`), scoring math and failed plays (`ScoringMathAndFailedScoresTest`), mod preferences (`ModPreferencesTest`), fuzzy search / result cache / OAuth refresh (`SearchAndInfrastructureTest`), feedback and played-maps sync (`FeedbackAndPlayedMapsTest`), score collection and osu! API retry/rate limiting (`ScoreCollectorAndApiClientTest`), read-only catalog / WAL `app.db` / `.jcache` sidecar / changelog (`DatabaseCatalogCacheAndChangelogTest`), and frontend/backend constant contracts (`SharedConstantsAndFrontendContractTest`).
 
-The Java bot test suite covers option parsing, markdown/link escaping & formatting (`BotOptionsFormattingTest`, `RecommendOsuBotTest`), HTTP backend client & `/help` limits (`BotClientAndHelpTest`), and `/changelog` Discord embed limits (`BotChangelogTest`).
+The bot test suite covers option parsing and markdown/link escaping (`BotOptionsFormattingTest`), the HTTP backend client and `/help` embed limits (`BotClientAndHelpTest`), and `/changelog` embed limits (`BotChangelogTest`).
 
-Some offline Python tests need files that are not in the repository: `dummy.db`, the .osu files in `catalog/data`, or `osu-tools-py`.
-If these files are not available, those tests are skipped automatically.
+Offline Python tests that depend on files outside git (`dummy.db`, `.osu` files in `catalog/data`, or `osu-tools-py`) skip automatically when those files aren't present.
 
 # osu! API usage
 
-The osu! API asks for [a maximum of 60 requests each minute](https://osu.ppy.sh/docs/). It permits some short bursts.
-The API issues each user token to this application. Thus, the backend uses one request limit for all users together:
+The osu! API asks apps to stay under [60 requests per minute](https://osu.ppy.sh/docs/) (with short bursts allowed). Because user tokens are tied to this application, the backend shares a single rate limit across all users:
 
-- One rate limiter serves the full JVM process (`RateLimiter.SHARED` in `backend/src/main/java/com/recommendosu/backend/osu/RateLimiter.java`).
-  - It sends a maximum of 4 requests at the same time (`REQUEST_BURST`). After that, it sends one request each 1.07 seconds (approximately).
-  - Thus, a 60-second period never has more than 60 requests (`REQUESTS_PER_MINUTE`).
-  - All `OsuApiClient` instances share it, and low-priority background workers (`PlayedMapsSyncWorker`, `FeedbackService`) wait for a full bucket and 2 seconds of foreground idle time before consuming a token.
-- A score refresh is 4 requests. These are 2 pages of 100 top plays and 2 pages of 100 recent plays.
-  - The backend fetches the top list and the recent list concurrently on Java 25 virtual threads (`ScoreCollector.fetchPlayerScores`).
-  - Thus, a refresh takes approximately one round trip for each page, not 4 round trips and 3.3 seconds of interval.
-  - With 300 ms for each request, this is approximately 0.6 seconds, not 4.5 seconds.
-- The backend does not refresh scores that are new.
-  - If the scores of a player had a successful refresh in the last 2 minutes, the next recommendation uses them again. The interval is `SCORE_REFRESH_INTERVAL_SEC` in `ScoreCollector.java`.
-  - For example, a player changes a setting and starts the recommendation again.
-  - The recommendations include a map that the player played in these 2 minutes, until the next refresh.
+- `RateLimiter.SHARED` (`backend/src/main/java/com/recommendosu/backend/osu/RateLimiter.java`) allows bursts of up to 4 concurrent requests (`REQUEST_BURST`), then spaces requests by ~1.07 seconds so a 60-second window never exceeds 60 requests (`REQUESTS_PER_MINUTE`). Low-priority background workers (`PlayedMapsSyncWorker`, `FeedbackService`) wait for a full bucket and 2 seconds of foreground idle time before taking a token.
+- Each score refresh makes 4 API calls (2 pages of 100 top plays and 2 pages of 100 recent plays), fetched concurrently on Java 25 virtual threads (`ScoreCollector.fetchPlayerScores`). At ~300 ms per request, a refresh takes ~0.6s instead of ~4.5s sequentially.
+- Fresh scores aren't re-fetched: if a player's scores were refreshed within the last 2 minutes (`SCORE_REFRESH_INTERVAL_SEC` in `ScoreCollector.java`), tweaking a setting and re-running reuses those stored scores right away. Any map played during those 2 minutes won't show up until the next refresh.
 
-The rate limiter and the refresh times are in the memory of the backend.
-This is satisfactory because production runs one Spring Boot JVM process.
-With more replicas, each one gets its own limit of 60 requests each minute; moving this state to a shared store (such as Redis) would then be required.
+Both the rate limiter and refresh timestamps live in JVM memory, which works cleanly since production runs a single Spring Boot process. If you ever run multiple replicas, you'd need to move that shared state to something like Redis.
 
 # Feedback
 
-The website logs what a logged-in player does with a recommendation. The Discord bot does not log feedback.
-Each event is one row of `feedback_events` in `app.db` (`APP_DB_PATH`).
+The website records implicit feedback when a logged-in user interacts with a recommendation (the Discord bot does not). Each interaction adds a row to `feedback_events` in `app.db` (`APP_DB_PATH`):
 
-- `details`: the player clicked the row.
-- `preview`: the audio preview started.
-- `open`: the player opened the osu! page of the map.
+- `details`: The player clicked the row.
+- `preview`: The player started the audio preview.
+- `open`: The player opened the beatmap's osu! page.
 
-A background daemon thread (`FeedbackService`) then finds out whether the player played the map in the 7 days after the event.
-It reads the scores that the backend stored. Failed plays count as plays.
-The thread also fetches the recent scores of the player one time, approximately 20 hours after an event.
-If you do not want the thread, set `FEEDBACK_CHECK=0` (or `false`).
+A background daemon thread (`FeedbackService`) checks whether the player actually played that map within the next 7 days (including failed plays), and does a one-time recent-scores check about 20 hours after the event. Set `FEEDBACK_CHECK=0` (or `false`) to disable the background thread.
 
-The columns show the result:
+Each row's state is tracked by `played_at` and `checked_at`:
+- `played_at` set: The player played the map (`played_mods` and `played_rank` record the first play).
+- `played_at` is NULL and `checked_at` is set: The player hadn't played it as of `checked_at`.
+- Both NULL: Not checked yet (don't count as "not played").
 
-- `played_at` is set: the player played the map. `played_mods` and `played_rank` describe the first play.
-- `played_at` is NULL and `checked_at` is set: the player did not play the map before `checked_at`.
-- `played_at` is NULL and `checked_at` is NULL: the result is not known. Do not count this event as "not played".
-
-This query shows the result of each event type:
+Quick breakdown query by event type:
 
 ```sql
 SELECT event_type, COUNT(*) AS events, COUNT(played_at) AS played,
@@ -326,140 +250,102 @@ GROUP BY event_type;
 
 # Logging
 
-The Spring Boot backend writes its logs via SLF4J / Logback (configured in `backend/src/main/resources/application.yml`).
-To change the quantity of log messages, set `LOG_LEVEL`. The default value is `INFO`.
+The backend logs through SLF4J / Logback (configured in `backend/src/main/resources/application.yml`). Set `LOG_LEVEL` to change verbosity (default `INFO`).
 
-In production (`compose.production.yml`), the backend also writes rotating logs to `logs/backend.log` in the repository folder (`LOG_FILE=/app/logs/backend.log`).
-The local stack writes logs only to stdout (`docker compose logs`).
-
-When the log file reaches 10 MB, Logback rotates it and keeps up to 5 archived files.
-To write to a file outside Docker Compose, set `LOG_FILE` to a path.
+In production (`compose.production.yml`), logs also write to `logs/backend.log` (`LOG_FILE=/app/logs/backend.log`), rotating at 10 MB and keeping up to 5 archived files. The local stack logs to stdout (`docker compose logs`). Outside Docker Compose, you can point `LOG_FILE` at any path.
 
 # Docker Commands
 
-This section gives some Docker commands.
-
-Each stack needs a long `docker compose` prefix: the project name and two compose files.
-These two shell functions hold the prefixes, so that the commands below show only what changes.
-Run them in your shell from the repository root before you use the commands. They work in bash and zsh.
+Each stack uses a long `docker compose` prefix, so define these two helper functions in bash or zsh from the repo root (add them to `~/.bashrc` or `~/.zshrc` if you want them permanently):
 
 ```bash
-# The local stack. The local compose file runs the containers as your user.
+# Local stack (runs containers as your UID/GID)
 dc_local() { HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose -p recommendosu-local -f compose.yml -f compose.local.yml "$@"; }
 
-# The production stack.
+# Production stack
 dc_prod() { docker compose -p recommendosu-prod -f compose.yml -f compose.production.yml "$@"; }
 ```
 
-The functions stay only for the current shell session.
-To keep them, add the two lines to your `~/.bashrc` or `~/.zshrc`.
-
 ### Local and dev Discord bot
 
-The local stack also runs a dev Discord bot. This bot is a second Discord application. It is different from the deployed bot:
+The local stack supports a separate dev Discord bot pointing at your local backend and `app.local.db`, scoped to your test server so it never clashes with the production bot's token:
 
-- It has its own token.
-- Its commands are only in your test server.
-- It is stateless: its `/link` data is stored in the local backend's `app.local.db`.
-- It sends requests to the local backend.
+1. Create a second Discord application (e.g. "recommendosu dev") in the [Discord developer portal](https://discord.com/developers/applications) and copy its token from Bot -> Reset Token.
+2. Invite it to your test server via OAuth2 -> URL Generator (`bot` and `applications.commands` scopes).
+3. Set `DEV_DISCORD_TOKEN` and `DEV_BOT_GUILD_ID` (right-click your test server with Developer Mode enabled -> Copy Server ID) in `.env`. Guild commands update instantly.
 
-To set up the dev bot, do these steps:
-
-1. In the [Discord developer portal](https://discord.com/developers/applications), make a new application (for example, "recommendosu dev"). Copy its token from Bot -> Reset Token.
-2. Add the bot to your test server. Use OAuth2 -> URL Generator, with the scopes `bot` and `applications.commands`.
-3. In `.env`, set `DEV_DISCORD_TOKEN` to the token of the bot.
-4. In `.env`, set `DEV_BOT_GUILD_ID` to the ID of the test server. To get the ID, turn on Developer Mode, right-click the server, and select Copy Server ID. The commands in this server update immediately.
-
-If `DEV_DISCORD_TOKEN` is not set, all other services start. The dev bot cannot log in, and it stops.
-The links of the dev bot go to the live website. These links are the "full list at recommendosu.com" footer and the link of `/changelog`.
+If `DEV_DISCORD_TOKEN` isn't set, the website still starts normally and only the dev bot exits. Note that links embedded in the dev bot's replies (like the footer and `/changelog` link) still point to `recommendosu.com`.
 
 ```bash
-### everything, website and dev bot
+# Everything (website + dev bot)
 dc_local --profile bot up --build -d
 
-### rebuild/recreate nginx first
+# Rebuild/recreate nginx first
 dc_local build nginx && dc_local up -d --no-deps nginx
 
-### rebuild/recreate frontend and backend without touching nginx
+# Rebuild/recreate frontend and backend without touching nginx
 dc_local build frontend backend && dc_local up -d --no-deps frontend backend
 
-### start or rebuild only the dev bot, without touching the website
+# Start or rebuild only the dev bot
 dc_local --profile bot up --build -d --no-deps bot
 
-### soft shutdown and restart to test nginx-only page
+# Soft stop/start to test the nginx restarting page
 dc_local stop frontend backend
 dc_local start frontend backend
 
-### logs (add bot, backend, ... at the end for one service)
+# Follow logs (pass a service name like backend or bot to filter)
 dc_local --profile bot logs -f
 
-### full shutdown, website and dev bot
+# Full shutdown
 dc_local --profile bot down
 ```
 
 ### Production and Discord bot
 
-The Discord bot (`bot/`) is in the `bot` compose profile. Commands without `--profile bot` do not change the bot.
+The Discord bot (`bot/`) sits behind the `bot` profile, so commands without `--profile bot` leave it alone. It reaches the backend over the Compose network, which is why both must share `-p recommendosu-prod`.
 
-The bot sends requests to the backend through the compose network. Thus, it must run in the same project as the website (`-p recommendosu-prod`).
-Without `-p`, Compose starts a different project with a second backend.
-
-The bot needs `DISCORD_TOKEN` and `BOT_API_KEY` in `.env` (refer to `.env.example`).
-The backend also reads `BOT_API_KEY`. Thus, restart the backend after you set it.
-
-The commands of the bot are registered in each server that has the bot.
-A change to the commands can take approximately one hour to show.
-The bot container is stateless; `/link` data is stored in the backend's `app.db` (`discord_links` table).
-
-The local stack never uses `DISCORD_TOKEN`. Its bot logs in with `DEV_DISCORD_TOKEN` (refer to [Local and dev Discord bot](#local-and-dev-discord-bot)).
-If two bots log in with the same token, both bots reply to each command.
+Set `DISCORD_TOKEN` and `BOT_API_KEY` in `.env` (see `.env.example`), and restart `backend` whenever you change `BOT_API_KEY`. Production slash commands are registered globally (changes can take up to an hour to propagate), and `/link` records live in `app.db` (`discord_links` table). The local stack never touches `DISCORD_TOKEN`—running two bots on the same token makes both reply to every command.
 
 ```bash
-### everything, website and bot
+# Everything (website + bot)
 dc_prod --profile bot up --build -d
 
-### website only, without touching the bot
+# Website only
 dc_prod up --build -d
 
-### rebuild/recreate nginx first
+# Rebuild/recreate nginx first
 dc_prod build nginx && dc_prod up -d --no-deps nginx
 
-### rebuild/recreate frontend and backend without touching nginx
+# Rebuild/recreate frontend and backend without touching nginx
 dc_prod build frontend backend && dc_prod up -d --no-deps frontend backend
 
-### start or rebuild the bot, without touching the website
+# Start or rebuild only the bot
 dc_prod --profile bot build bot && dc_prod --profile bot up -d --no-deps bot
 
-### rebuild/recreate the backend and the bot (after changing BotController.java or shared/)
+# Rebuild backend and bot together (after changing BotController.java or shared/)
 dc_prod --profile bot build backend bot && dc_prod --profile bot up -d --no-deps backend bot
 
-### soft shutdown and restart to test nginx-only page
+# Soft stop/start to test the nginx restarting page
 dc_prod stop frontend backend
 dc_prod start frontend backend
 
-### stop and start the bot only
+# Stop/start only the bot
 dc_prod --profile bot stop bot
 dc_prod --profile bot start bot
 
-### frontend, backend, and nginx logs
+# Logs
 dc_prod logs -f
-
-### frontend, backend, nginx, and Discord bot logs
 dc_prod --profile bot logs -f
-
-### only Discord bot logs
 dc_prod --profile bot logs -f bot
 
-### full shutdown, website only
+# Full shutdown
 dc_prod down
-
-### full shutdown, website and bot
 dc_prod --profile bot down
 ```
 
 ### Clearing Cache
 
-```
+```bash
 docker builder du
 docker builder prune -a
 docker builder du
@@ -468,21 +354,20 @@ docker system df
 
 # Tips
 
-If you change the code and the login does not work, examine `OSU_REDIRECT_URI` in `.env.local` or `.env.production`.
-Make sure that this value is also in your OAuth application:
+If osu! OAuth login breaks after a change, check `OSU_REDIRECT_URI` in `.env.local` or `.env.production` and make sure it matches your osu! OAuth application settings:
 
 ![Example](./oauth-example.png)
 
-[SQLite to ER Diagram](https://sqltoerdiagram.com/sqlite/) made the following diagrams.
+The schema diagrams below were generated with [SQLite to ER Diagram](https://sqltoerdiagram.com/sqlite/).
 
-This is the recommender's immutable state database schema.
+Recommender immutable catalog schema (`recommender.db`):
 
 ![Schema](./immutable-states.png)
 
-This is the recommender's mutable state database schema.
+Recommender mutable runtime schema (`app.db`):
 
 ![Schema](./mutable-states.png)
 
-This is the classifier's database schema.
+Classifier database schema:
 
 ![Schema](./classifier_schema.png)
