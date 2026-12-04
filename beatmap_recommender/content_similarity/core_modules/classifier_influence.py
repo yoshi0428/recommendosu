@@ -3,6 +3,7 @@ import numpy as np
 from beatmap_recommender.content_similarity.core_modules.ability import (
     get_ability_score_weight,
 )
+from beatmap_recommender.content_similarity.core_modules.variant_table import get_variant_table
 
 NM_LABELS = ("NM1", "NM2", "NM3", "NM4", "NM5")
 
@@ -14,6 +15,7 @@ def get_player_category_preferences(
     ability_top_weight,
     ability_recent_weight,
     ability_pp_weight,
+    user_conn=None,
 ):
     """
     Return the preference of the player for each NM tournament category.
@@ -31,39 +33,33 @@ def get_player_category_preferences(
             "NM5": float,
         }
     """
-
-    rows = conn.execute(
+    score_conn = user_conn if user_conn is not None else conn
+    rows = score_conn.execute(
         """
         SELECT
-            s.source,
-            s.pp,
-            s.created_at,
-            vp.nm1,
-            vp.nm2,
-            vp.nm3,
-            vp.nm4,
-            vp.nm5
-        FROM scores s
-        JOIN beatmap_variants bv
-            ON bv.beatmap_id = s.beatmap_id
-           AND bv.mods = 'NM'
-        JOIN variant_predictions vp
-            ON vp.variant_id = bv.variant_id
-        WHERE s.player_id = ?
+            beatmap_id,
+            source,
+            pp,
+            created_at
+        FROM scores
+        WHERE player_id = ?
           -- A failed play (rank F) does not show what the player can do.
-          AND COALESCE(s.rank, '') != 'F'
-          AND vp.nm1 IS NOT NULL
-          AND vp.nm2 IS NOT NULL
-          AND vp.nm3 IS NOT NULL
-          AND vp.nm4 IS NOT NULL
-          AND vp.nm5 IS NOT NULL
+          AND COALESCE(rank, '') != 'F'
         """,
         (player_id,),
     ).fetchall()
 
+    if not rows:
+        return {}
+
+    table = get_variant_table(conn)
     totals = {label: 0.0 for label in NM_LABELS}
 
-    for source, pp, created_at, *probabilities in rows:
+    for raw_beatmap_id, source, pp, created_at in rows:
+        code = table.beatmap_codes.get(str(raw_beatmap_id))
+        if code is None or not table.has_complete_nm_prediction[code]:
+            continue
+
         weight = get_ability_score_weight(
             source,
             pp,
@@ -74,8 +70,9 @@ def get_player_category_preferences(
             ability_pp_weight,
         )
 
-        for label, probability in zip(NM_LABELS, probabilities):
-            totals[label] += weight * float(probability)
+        probabilities = table.nm_predictions[code]
+        for index, label in enumerate(NM_LABELS):
+            totals[label] += weight * float(probabilities[index])
 
     total = sum(totals.values())
 

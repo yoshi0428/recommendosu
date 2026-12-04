@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field
 from beatmap_recommender.api.model import RecommendationSettings
 from beatmap_recommender.api.osu_api import get_authenticated_user
 from beatmap_recommender.api.osu_api_client import OsuAPIClient, OsuAPINotFoundError
-from beatmap_recommender.auth.db import initialize_auth_db
 from beatmap_recommender.auth.oauth_state import consume_state, store_state
 from beatmap_recommender.auth.osu_oauth import (
     OSU_CLIENT_ID,
@@ -46,8 +45,8 @@ from beatmap_recommender.content_similarity.core_modules.classifier_influence im
 from beatmap_recommender.content_similarity.core_modules.played_maps import start_sync_worker
 from beatmap_recommender.content_similarity.core_modules.score_collector import PlayerNotFoundError
 from beatmap_recommender.content_similarity.core_modules.variant_table import load_variant_table
-from beatmap_recommender.database import connect_db
-from beatmap_recommender.feedback import initialize_feedback_db, log_event, start_feedback_thread
+from beatmap_recommender.database import connect_app_db, connect_db, initialize_app_db
+from beatmap_recommender.feedback import log_event, start_feedback_thread
 from beatmap_recommender.recommender import recommend_player
 from beatmap_recommender.result_cache import get_result_page, search_result_page, store_result
 
@@ -111,15 +110,18 @@ def make_background_api_client():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Prepare the databases, the variant table and the background workers before the first request."""
+    """Prepare the app database, the variant table and the background workers before the first request."""
     logger.info("OAuth client ID: %r, redirect URI: %r", OSU_CLIENT_ID, OSU_REDIRECT_URI)
-    initialize_auth_db()
-    initialize_feedback_db()
+    initialize_app_db()
     load_variant_table()
     if os.getenv("PLAYED_MAPS_SYNC", "1") != "0":
-        start_sync_worker(connect=connect_db, make_api=make_background_api_client)
+        start_sync_worker(connect=connect_app_db, make_api=make_background_api_client)
     if os.getenv("FEEDBACK_CHECK", "1") != "0":
-        start_feedback_thread(connect=connect_db, make_api=make_background_api_client)
+        start_feedback_thread(
+            connect=connect_app_db,
+            make_api=make_background_api_client,
+            connect_catalog=lambda: connect_db(read_only=True),
+        )
     yield
 
 

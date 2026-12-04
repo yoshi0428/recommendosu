@@ -14,8 +14,12 @@ Any other connection, such as a test database, gets a new table on each call.
 """
 
 import ctypes
+import json
 import logging
+import os
+import pickle
 import re
+import shutil
 import threading
 import time
 from collections.abc import Sequence
@@ -26,6 +30,9 @@ import numpy as np
 from beatmap_recommender import database
 
 logger = logging.getLogger(__name__)
+
+# Bump when the on-disk columnar cache format or column definitions change.
+CACHE_VERSION = 1
 
 # The columns of each variant dict, in the order that get_candidate_variants()
 # always used.
@@ -72,6 +79,32 @@ _shared_table = None
 _shared_table_lock = threading.Lock()
 
 
+def cache_dir_for(db_path: Path) -> Path:
+    """Return the sidecar columnar cache directory for a catalog database file."""
+    resolved = Path(db_path).resolve()
+    return resolved.parent / f"{resolved.name}.cache"
+
+
+def _db_fingerprint(db_path: Path) -> dict:
+    """Return the cache validation fingerprint for an immutable catalog DB file."""
+    stat = Path(db_path).resolve().stat()
+    return {
+        "version": CACHE_VERSION,
+        "db_size": stat.st_size,
+        "db_mtime_ns": stat.st_mtime_ns,
+        "db_ino": stat.st_ino,
+        "variant_columns": list(VARIANT_COLUMNS),
+        "filter_only_columns": list(FILTER_ONLY_COLUMNS),
+        "text_columns": list(TEXT_COLUMNS),
+        "metadata_fields": list(METADATA_FIELDS),
+        "prediction_columns": list(PREDICTION_COLUMNS),
+    }
+
+
+def _cache_enabled() -> bool:
+    return os.getenv("VARIANT_TABLE_CACHE", "1") != "0"
+
+
 def get_variant_table(conn):
     """Return the variant table for conn. The table of the recommender database (DB_PATH) is cached."""
     global _shared_table
@@ -82,14 +115,25 @@ def get_variant_table(conn):
     path = Path(database.DB_PATH).resolve()
 
     with _shared_table_lock:
-        if _shared_table is None or _shared_table[0] != path:
-            _shared_table = (path, VariantTable.load(conn))
+        if _shared_table is not None and _shared_table[0] == path:
+            return _shared_table[1]
 
-        return _shared_table[1]
+        table = None
+        if _cache_enabled():
+            table = VariantTable.load_cache(path)
+
+        if table is None:
+            table = VariantTable.load(conn)
+            if _cache_enabled():
+                table.search_index()
+                table.save_cache(path)
+
+        _shared_table = (path, table)
+        return table
 
 
 def load_variant_table():
-    """Build the shared table now (for example, at startup), not on the first request."""
+    """Build (or load from disk cache) the shared table and search index at startup."""
     conn = database.connect_db(read_only=True)
 
     try:
@@ -98,7 +142,8 @@ def load_variant_table():
     finally:
         conn.close()
 
-    _release_freed_memory()
+    if not table.loaded_from_cache:
+        _release_freed_memory()
 
 
 def _release_freed_memory():
@@ -179,7 +224,18 @@ class VariantTable:
     with 0.0 for NULL. has_nm_prediction marks the beatmaps that have a row.
     """
 
-    def __init__(self, columns, categories, float_columns, metadata, nm_predictions, has_nm_prediction):
+    def __init__(
+        self,
+        columns,
+        categories,
+        float_columns,
+        metadata,
+        nm_predictions,
+        has_nm_prediction,
+        has_complete_nm_prediction=None,
+        nm_row_by_beatmap_code=None,
+        loaded_from_cache=False,
+    ):
         self.columns = columns
         self.categories = categories
         # The numeric columns as float64 with NaN for NULL, for the filters.
@@ -189,9 +245,27 @@ class VariantTable:
         self.metadata = metadata
         self.nm_predictions = nm_predictions
         self.has_nm_prediction = has_nm_prediction
+        self.has_complete_nm_prediction = (
+            has_nm_prediction if has_complete_nm_prediction is None else has_complete_nm_prediction
+        )
+        self.beatmap_codes = {beatmap_id: code for code, beatmap_id in enumerate(categories["beatmap_id"])}
+        self.nm_row_by_beatmap_code = (
+            self._build_nm_row_index() if nm_row_by_beatmap_code is None else nm_row_by_beatmap_code
+        )
         self.row_count = len(columns["variant_id"])
+        self.loaded_from_cache = loaded_from_cache
         self._search_index = None
         self._search_index_lock = threading.Lock()
+
+    def _build_nm_row_index(self) -> np.ndarray:
+        """Map beatmap_id code -> row index of its NM variant (-1 if none)."""
+        nm_rows_by_code = np.full(len(self.categories["beatmap_id"]), -1, dtype=np.int32)
+        mods_categories = self.categories["mods"]
+        if "NM" in mods_categories:
+            nm_mod_code = mods_categories.index("NM")
+            nm_rows = np.flatnonzero(self.columns["mods"] == nm_mod_code)
+            nm_rows_by_code[self.columns["beatmap_id"][nm_rows]] = nm_rows
+        return nm_rows_by_code
 
     def search_index(self):
         """Return the cached BeatmapSearchIndex for this table, building it on first use."""
@@ -203,6 +277,126 @@ class VariantTable:
                     self._search_index = BeatmapSearchIndex(self.metadata)
 
         return self._search_index
+
+    def save_cache(self, db_path: Path) -> bool:
+        """
+        Atomically persist this VariantTable (and its BeatmapSearchIndex, if built)
+        into a sidecar cache directory next to db_path.
+
+        Returns True on success, False if writing failed (e.g. read-only mount).
+        """
+        start = time.perf_counter()
+        target = cache_dir_for(db_path)
+        tmp_dir = target.with_name(f"{target.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+        old_dir = target.with_name(f"{target.name}.old.{os.getpid()}.{threading.get_ident()}")
+
+        try:
+            fingerprint = _db_fingerprint(db_path)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+
+            object_columns = {}
+            for name, col in self.columns.items():
+                if col.dtype == object:
+                    object_columns[name] = col.tolist()
+                else:
+                    np.save(tmp_dir / f"col_{name}.npy", col)
+
+            np.save(tmp_dir / "nm_predictions.npy", self.nm_predictions)
+            np.save(tmp_dir / "has_nm_prediction.npy", self.has_nm_prediction)
+            np.save(tmp_dir / "has_complete_nm_prediction.npy", self.has_complete_nm_prediction)
+            np.save(tmp_dir / "nm_row_by_beatmap_code.npy", self.nm_row_by_beatmap_code)
+
+            metadata_lists = {field: self.metadata[field].tolist() for field in METADATA_FIELDS}
+            with open(tmp_dir / "table_meta.pkl", "wb") as f:
+                pickle.dump((self.categories, metadata_lists, object_columns), f, protocol=pickle.HIGHEST_PROTOCOL)
+
+            has_search = self._search_index is not None
+            if has_search:
+                self._search_index.save_cache(tmp_dir)
+
+            fingerprint["has_search_index"] = has_search
+            with open(tmp_dir / "meta.json", "w", encoding="utf-8") as f:
+                json.dump(fingerprint, f)
+
+            # Atomic directory swap on POSIX filesystems.
+            if target.exists():
+                if old_dir.exists():
+                    shutil.rmtree(old_dir, ignore_errors=True)
+                os.replace(target, old_dir)
+            os.replace(tmp_dir, target)
+            if old_dir.exists():
+                shutil.rmtree(old_dir, ignore_errors=True)
+
+            logger.info("Saved variant table cache to %s: %.2fs", target, time.perf_counter() - start)
+            return True
+        except OSError as exc:
+            logger.warning("Could not write variant table cache %s: %s", target, exc)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return False
+
+    @classmethod
+    def load_cache(cls, db_path: Path) -> "VariantTable | None":
+        """Load a previously saved VariantTable from db_path's sidecar cache if still valid."""
+        target = cache_dir_for(db_path)
+        meta_file = target / "meta.json"
+        if not meta_file.is_file():
+            return None
+
+        start = time.perf_counter()
+        try:
+            expected = _db_fingerprint(db_path)
+            with open(meta_file, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+
+            for key, value in expected.items():
+                if saved.get(key) != value:
+                    logger.info("Variant table cache invalidated (%s changed); rebuilding.", key)
+                    return None
+
+            with open(target / "table_meta.pkl", "rb") as f:
+                categories, metadata_lists, object_columns = pickle.load(f)
+
+            names = VARIANT_COLUMNS + FILTER_ONLY_COLUMNS
+            columns = {}
+            for name in names:
+                if name in object_columns:
+                    columns[name] = np.array(object_columns[name], dtype=object)
+                else:
+                    columns[name] = np.load(target / f"col_{name}.npy", mmap_mode="r")
+
+            float_columns = {
+                name: columns[name] if columns[name].dtype != object else _float_array(columns[name])
+                for name in names
+                if name not in TEXT_COLUMNS
+            }
+            metadata = {field: np.array(metadata_lists[field], dtype=object) for field in METADATA_FIELDS}
+            nm_predictions = np.load(target / "nm_predictions.npy", mmap_mode="r")
+            has_nm_prediction = np.load(target / "has_nm_prediction.npy", mmap_mode="r")
+            has_complete_nm_prediction = np.load(target / "has_complete_nm_prediction.npy", mmap_mode="r")
+            nm_row_by_beatmap_code = np.load(target / "nm_row_by_beatmap_code.npy", mmap_mode="r")
+
+            table = cls(
+                columns,
+                categories,
+                float_columns,
+                metadata,
+                nm_predictions,
+                has_nm_prediction,
+                has_complete_nm_prediction=has_complete_nm_prediction,
+                nm_row_by_beatmap_code=nm_row_by_beatmap_code,
+                loaded_from_cache=True,
+            )
+
+            if saved.get("has_search_index"):
+                from beatmap_recommender.search import BeatmapSearchIndex
+
+                table._search_index = BeatmapSearchIndex.load_cache(target)
+
+            logger.info("Loaded %d variants from cache: %.2fs", table.row_count, time.perf_counter() - start)
+            return table
+        except Exception as exc:
+            logger.warning("Failed to load variant table cache %s (%s); rebuilding from SQLite.", target, exc)
+            return None
 
     @classmethod
     def load(cls, conn):
@@ -258,6 +452,7 @@ class VariantTable:
 
         nm_predictions = np.zeros((len(beatmap_codes), len(PREDICTION_COLUMNS)), dtype=np.float64)
         has_nm_prediction = np.zeros(len(beatmap_codes), dtype=bool)
+        has_complete_nm_prediction = np.zeros(len(beatmap_codes), dtype=bool)
 
         rows = conn.execute(
             f"""
@@ -275,8 +470,17 @@ class VariantTable:
             if code is not None:
                 nm_predictions[code] = [0.0 if value is None else value for value in probabilities]
                 has_nm_prediction[code] = True
+                has_complete_nm_prediction[code] = all(value is not None for value in probabilities)
 
-        table = cls(columns, categories, float_columns, metadata, nm_predictions, has_nm_prediction)
+        table = cls(
+            columns,
+            categories,
+            float_columns,
+            metadata,
+            nm_predictions,
+            has_nm_prediction,
+            has_complete_nm_prediction=has_complete_nm_prediction,
+        )
         logger.info("Loaded %d variants into columns: %.2fs", table.row_count, time.perf_counter() - start)
         return table
 
@@ -289,7 +493,9 @@ class VariantTable:
 
     def codes_of(self, column, values):
         """Return the codes of the values in a text column. Skip the values that the column does not have."""
-        index = {value: code for code, value in enumerate(self.categories[column])}
+        index = self.beatmap_codes if column == "beatmap_id" else {
+            value: code for code, value in enumerate(self.categories[column])
+        }
         return np.array([index[value] for value in values if value in index], dtype=np.int64)
 
 
@@ -366,3 +572,32 @@ class VariantRows(Sequence):
                 values.append(table.metadata[field][beatmap_codes].tolist())
 
         return [dict(zip(keys, row)) for row in zip(*values)]
+
+
+def build_cache(db_path: Path | None = None) -> Path:
+    """Force-rebuild the on-disk columnar cache (and search index) for db_path."""
+    target_db = Path(db_path or database.DB_PATH).resolve()
+    conn = database.connect_db(read_only=True) if target_db == Path(database.DB_PATH).resolve() else None
+    if conn is None:
+        import sqlite3
+
+        conn = sqlite3.connect(f"{target_db.as_uri()}?mode=ro", uri=True, timeout=database.CONNECTION_TIMEOUT)
+    try:
+        table = VariantTable.load(conn)
+        table.search_index()
+        if not table.save_cache(target_db):
+            raise RuntimeError(f"Failed to write cache for {target_db}")
+        return cache_dir_for(target_db)
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    parser = argparse.ArgumentParser(description="Pre-build the VariantTable + BeatmapSearchIndex disk cache.")
+    parser.add_argument("--db", type=Path, default=database.DB_PATH, help="Path to the catalog SQLite database.")
+    args = parser.parse_args()
+    cache_path = build_cache(args.db)
+    print(f"Cache built at {cache_path}")

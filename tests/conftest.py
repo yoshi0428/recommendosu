@@ -343,23 +343,26 @@ def seeded_db(recommender_db):
 
 
 # ---------------------------------------------------------------------------
-# Auth database
+# App / Auth database
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture
-def auth_db(tmp_path, monkeypatch):
+def app_db(tmp_path, monkeypatch):
     """
-    Point the auth stores at a new temporary auth.db, and create the tables.
-
-    `monkeypatch` is a built-in pytest fixture. It replaces an attribute for
-    the time of the test (here, the AUTH_DB_PATH constant of the module), and
-    puts the original back after the test. Without it, the tests would write
-    sessions into your real beatmap_recommender/auth.db.
+    Point database.APP_DB_PATH at a new temporary app.db, and create all
+    runtime tables (sessions, oauth_tokens, oauth_states, feedback_events,
+    scores, played_beatmaps).
     """
-    from beatmap_recommender.auth import db
+    from beatmap_recommender import database
 
-    path = tmp_path / "auth.db"
-    monkeypatch.setattr(db, "AUTH_DB_PATH", path)
-    db.initialize_auth_db()
+    path = tmp_path / "app.db"
+    monkeypatch.setattr(database, "APP_DB_PATH", path)
+    database.initialize_app_db()
     return path
+
+
+@pytest.fixture
+def auth_db(app_db):
+    """Alias for app_db (kept for tests written before auth.db merged into app.db)."""
+    return app_db

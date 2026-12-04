@@ -356,7 +356,8 @@ def test_recommend_end_to_end_with_test_database(logged_in_client, seeded_db, mo
     data type.
     """
     monkeypatch.setattr(recommender, "connect_db", lambda read_only=False: sqlite3.connect(seeded_db.path))
-    monkeypatch.setattr(recommender, "update_player_scores", lambda conn, api, player_id: None)
+    monkeypatch.setattr(recommender, "connect_app_db", lambda read_only=False: sqlite3.connect(seeded_db.path))
+    monkeypatch.setattr(recommender, "update_player_scores", lambda conn, api, player_id, catalog_conn=None: None)
 
     response = post_recommend(logged_in_client, {})
 

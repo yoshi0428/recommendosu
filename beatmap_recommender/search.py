@@ -14,10 +14,12 @@ Plain sequences of dicts (tests) reuse BeatmapSearchIndex directly.
 """
 
 import logging
+import pickle
 import re
 import time
 import unicodedata
 from collections.abc import Sequence
+from pathlib import Path
 
 import numpy as np
 
@@ -206,6 +208,55 @@ class BeatmapSearchIndex:
             len(self.word_to_ids),
             time.perf_counter() - start,
         )
+
+    def save_cache(self, cache_dir: Path) -> None:
+        """Persist the built search index into cache_dir using CSR arrays + pickle."""
+        words = list(self.word_to_ids.keys())
+        offsets = np.empty(len(words) + 1, dtype=np.int64)
+        offsets[0] = 0
+        arrays = []
+        pos = 0
+        for i, word in enumerate(words):
+            arr = self.word_to_ids[word]
+            arrays.append(arr)
+            pos += len(arr)
+            offsets[i + 1] = pos
+
+        postings = np.concatenate(arrays) if arrays else np.empty(0, dtype=np.int32)
+        np.save(cache_dir / "search_offsets.npy", offsets)
+        np.save(cache_dir / "search_postings.npy", postings)
+        with open(cache_dir / "search_meta.pkl", "wb") as f:
+            pickle.dump(
+                (self.num_beatmaps, self.texts, words, self.words_by_len, self.max_word_len),
+                f,
+                protocol=pickle.HIGHEST_PROTOCOL,
+            )
+
+    @classmethod
+    def load_cache(cls, cache_dir: Path) -> "BeatmapSearchIndex":
+        """Reconstruct a BeatmapSearchIndex saved by save_cache()."""
+        start = time.perf_counter()
+        offsets = np.load(cache_dir / "search_offsets.npy")
+        postings = np.load(cache_dir / "search_postings.npy", mmap_mode="r")
+        with open(cache_dir / "search_meta.pkl", "rb") as f:
+            num_beatmaps, texts, words, words_by_len, max_word_len = pickle.load(f)
+
+        index = cls.__new__(cls)
+        index.num_beatmaps = num_beatmaps
+        index.texts = texts
+        index.words_by_len = words_by_len
+        index.max_word_len = max_word_len
+        index.word_to_ids = {
+            word: postings[int(offsets[i]) : int(offsets[i + 1])]
+            for i, word in enumerate(words)
+        }
+        logger.info(
+            "Loaded beatmap search index from cache (%d beatmaps, %d words): %.2fs",
+            index.num_beatmaps,
+            len(index.word_to_ids),
+            time.perf_counter() - start,
+        )
+        return index
 
     def _match_token(self, token: str) -> np.ndarray:
         """Return a boolean mask over beatmap codes matching a single normalized token."""

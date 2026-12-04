@@ -139,18 +139,22 @@ def normalize_score(score, source):
     }
 
 
-def store_player_scores(conn, top_scores, recent_scores):
+def store_player_scores(conn, top_scores, recent_scores, catalog_conn=None):
     """
-    Store the scores in the connected database. Skip a score if its beatmap
-    is not in the beatmaps table. Return the number of stored scores.
+    Store the scores in conn (the app DB). Skip a score if its beatmap is not
+    in the beatmaps table of catalog_conn (or conn, for single-DB callers).
+    Return the number of stored scores.
     """
+    lookup_conn = catalog_conn if catalog_conn is not None else conn
     all_scores = [(score, "top") for score in top_scores] + [(score, "recent") for score in recent_scores]
     to_insert = []
 
     for score, source in all_scores:
         normalized = normalize_score(score, source)
 
-        exists = conn.execute("SELECT 1 FROM beatmaps WHERE beatmap_id = ?", (normalized["beatmap_id"],)).fetchone()
+        exists = lookup_conn.execute(
+            "SELECT 1 FROM beatmaps WHERE beatmap_id = ?", (normalized["beatmap_id"],)
+        ).fetchone()
 
         if exists is None:
             logger.debug(
@@ -171,7 +175,7 @@ def store_player_scores(conn, top_scores, recent_scores):
     return stored
 
 
-def update_player_scores(conn, api, player_id, limit=200):
+def update_player_scores(conn, api, player_id, limit=200, catalog_conn=None):
     """
     Fetch and store the top scores and the recent scores of a player.
 
@@ -185,7 +189,7 @@ def update_player_scores(conn, api, player_id, limit=200):
     """
 
     top_scores, recent_scores = fetch_player_scores(api, player_id, limit=limit)
-    stored = store_player_scores(conn, top_scores, recent_scores)
+    stored = store_player_scores(conn, top_scores, recent_scores, catalog_conn=catalog_conn)
     _mark_refreshed(player_id)
     logger.info(
         "Player %s: %d top scores, %d recent scores, %d records processed.",

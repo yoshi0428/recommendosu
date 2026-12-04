@@ -69,9 +69,10 @@ def hash_rows(rows):
     return digest.hexdigest()
 
 
-def save(path, db_path, player_id):
+def save(path, db_path, player_id, app_db_path=None):
     ability.datetime = FrozenDatetime
     database.DB_PATH = db_path
+    database.APP_DB_PATH = app_db_path or db_path
     snapshot = {}
 
     for name, overrides in CASES.items():
@@ -114,6 +115,7 @@ def main():
     save_parser = commands.add_parser("save", help="run every case and save the result hashes")
     save_parser.add_argument("path", type=Path)
     save_parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+    save_parser.add_argument("--app-db", type=Path, default=None)
     save_parser.add_argument("--player-id", type=int, default=DEFAULT_PLAYER_ID)
 
     compare_parser = commands.add_parser("compare", help="compare two saved snapshots")
@@ -123,7 +125,7 @@ def main():
     args = parser.parse_args()
 
     if args.command == "save":
-        save(args.path, args.db, args.player_id)
+        save(args.path, args.db, args.player_id, app_db_path=args.app_db)
     elif not compare(args.before, args.after):
         sys.exit(1)
 

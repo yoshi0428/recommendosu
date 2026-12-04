@@ -47,6 +47,7 @@ WORST_CASE_SETTINGS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+    parser.add_argument("--app-db", type=Path, default=None, help="Path to app DB holding scores (defaults to --db).")
     parser.add_argument("--player-id", type=int, default=DEFAULT_PLAYER_ID)
     parser.add_argument("--runs", type=int, default=2)
     parser.add_argument("--cprofile", action="store_true", help="profile one run with cProfile")
@@ -61,6 +62,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
 
     database.DB_PATH = args.db
+    database.APP_DB_PATH = args.app_db or args.db
 
     # The server builds this at startup, so it is not part of a request.
     start = time.perf_counter()

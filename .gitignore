@@ -253,6 +253,8 @@ node_modules
 *.db
 *.db-wal
 *.db-shm
+*.db.cache/
+*.db.cache.*
 
 # Discord bot's /link database
 bot/data/

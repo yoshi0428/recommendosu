@@ -79,3 +79,68 @@ def test_variant_table_reloads_when_db_path_changes(db_path, monkeypatch, tmp_pa
         assert get_variant_table(other) is get_variant_table(other)
     finally:
         other.close()
+
+
+def test_variant_table_disk_cache_round_trip_and_invalidation(db_path, monkeypatch):
+    # First load builds and writes the sidecar cache directory.
+    first = get_variant_table(db_path.conn)
+    assert first.loaded_from_cache is False
+    cache_dir = variant_table.cache_dir_for(db_path.path)
+    assert (cache_dir / "meta.json").is_file()
+
+    # Clear the in-memory table; the next load should hit the disk cache.
+    monkeypatch.setattr(variant_table, "_shared_table", None)
+    cached = get_variant_table(db_path.conn)
+    assert cached.loaded_from_cache is True
+    assert cached.row_count == first.row_count
+    assert cached.categories == first.categories
+    assert cached.search_index().match_mask("Song 1").any()
+
+    # Modifying the catalog DB invalidates the cache and forces a rebuild.
+    db_path.add_beatmap(2, title="Brand New Song")
+    monkeypatch.setattr(variant_table, "_shared_table", None)
+    rebuilt = get_variant_table(db_path.conn)
+    assert rebuilt.loaded_from_cache is False
+    assert rebuilt.row_count > first.row_count
+    assert rebuilt.search_index().match_mask("Brand New").any()
+
+
+def test_split_catalog_and_app_db_end_to_end(seeded_db, tmp_path, monkeypatch):
+    """
+    Verify the recommender works cleanly when catalog tables live in a
+    read-only DB with NO scores table, and scores/played_beatmaps live in a
+    separate app.db with NO beatmaps table.
+    """
+    from beatmap_recommender.api.model import RecommendationSettings
+    from beatmap_recommender.migrate_to_app_db import migrate_to_app_db
+    from beatmap_recommender.recommender import recommend_player_sync
+    from tests.conftest import PLAYER_ID
+
+    catalog_path = tmp_path / "catalog.db"
+    app_path = tmp_path / "app.db"
+
+    # Copy only catalog tables into catalog.db (no scores table).
+    cat_conn = sqlite3.connect(catalog_path)
+    try:
+        cat_conn.executescript("\n".join(seeded_db.conn.iterdump()))
+        cat_conn.execute("DROP TABLE scores")
+        cat_conn.commit()
+    finally:
+        cat_conn.close()
+
+    # Migrate scores from seeded_db into app.db (which has no beatmaps table).
+    copied = migrate_to_app_db(target_path=app_path, recommender_path=seeded_db.path)
+    assert copied["scores"] == 4
+    # Re-running migration is idempotent.
+    copied_again = migrate_to_app_db(target_path=app_path, recommender_path=seeded_db.path)
+    assert copied_again["scores"] == 0
+
+    monkeypatch.setattr(database, "DB_PATH", catalog_path)
+    monkeypatch.setattr(database, "APP_DB_PATH", app_path)
+    monkeypatch.setattr(variant_table, "_shared_table", None)
+
+    ranked = recommend_player_sync(RecommendationSettings(player_id=PLAYER_ID), update_scores=False)
+    assert len(ranked) > 0
+    recommended_ids = {row["beatmap_id"] for row in ranked}
+    assert recommended_ids.isdisjoint({"1", "2", "3", "4"})
+    assert "10" in recommended_ids

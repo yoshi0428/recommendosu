@@ -20,9 +20,7 @@ def iso(timestamp):
 
 
 @pytest.fixture
-def db(recommender_db, tmp_path, monkeypatch):
-    monkeypatch.setattr(feedback, "FEEDBACK_DB_PATH", tmp_path / "feedback.db")
-    feedback.initialize_feedback_db()
+def db(recommender_db, app_db):
     recommender_db.add_beatmap(1)
     recommender_db.add_beatmap(2)
     return recommender_db

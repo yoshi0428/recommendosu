@@ -19,7 +19,7 @@ from beatmap_recommender.content_similarity.core_modules.variant_ranking import 
     get_player_difficulty_profiles,
     rank_variants,
 )
-from beatmap_recommender.database import connect_db
+from beatmap_recommender.database import connect_app_db, connect_db
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +48,10 @@ def recommend_player_sync(
     logger.debug("Recommendation config: %s", recommendation_config)
 
     check_cancelled(cancel_event)
-    # Open the database read-only, unless the code must write fetched scores.
-    conn = connect_db(read_only=not update_scores)
+    # The catalog database is immutable at runtime, so open it read-only.
+    # Player scores and played history live in the separate app database.
+    conn = connect_db(read_only=True)
+    user_conn = connect_app_db(read_only=not update_scores)
 
     try:
         # ── Update player scores ───────────────────────────────
@@ -59,7 +61,12 @@ def recommend_player_sync(
             if access_token is None:
                 raise ValueError("An osu! API access token is required to update player scores.")
 
-            update_player_scores(conn, OsuAPIClient(access_token=access_token), settings.player_id)
+            update_player_scores(
+                user_conn,
+                OsuAPIClient(access_token=access_token),
+                settings.player_id,
+                catalog_conn=conn,
+            )
 
         check_cancelled(cancel_event)
 
@@ -75,6 +82,7 @@ def recommend_player_sync(
             similarity_feature_weights=settings.similarity_feature_weights,
             exclude_already_played=settings.exclude_already_played,
             status=None if settings.beatmap_status == "all" else settings.beatmap_status,
+            user_conn=user_conn,
         )
 
         check_cancelled(cancel_event)
@@ -84,7 +92,7 @@ def recommend_player_sync(
 
         # ── Mod preferences ───────────────────────────────────
         preferred_mods = get_preferred_mods(
-            conn,
+            user_conn,
             player_id=settings.player_id,
             top_weight=settings.top_weight,
             recent_weight=settings.recent_weight,
@@ -111,6 +119,7 @@ def recommend_player_sync(
             ability_pp_weight=settings.ability_pp_weight,
             exclude_recent_plays=settings.exclude_recent_plays,
             cancel_event=cancel_event,
+            user_conn=user_conn,
         )
 
         check_cancelled(cancel_event)
@@ -132,6 +141,7 @@ def recommend_player_sync(
             ability_top_weight=settings.ability_top_weight,
             ability_recent_weight=settings.ability_recent_weight,
             ability_pp_weight=settings.ability_pp_weight,
+            user_conn=user_conn,
         )
 
         logger.info(
@@ -193,6 +203,7 @@ def recommend_player_sync(
 
     finally:
         conn.close()
+        user_conn.close()
 
 
 async def recommend_player(

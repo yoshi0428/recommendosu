@@ -53,6 +53,7 @@ def dummy_db_path():
     # one test only, so a module-scoped fixture uses its context manager form.
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setattr(database, "DB_PATH", DUMMY_DB)
+        monkeypatch.setattr(database, "APP_DB_PATH", DUMMY_DB)
         yield
 
 

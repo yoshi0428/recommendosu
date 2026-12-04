@@ -26,6 +26,8 @@ _plans
 **/*.db
 **/*.db-shm
 **/*.db-wal
+**/*.db.cache
+**/*.db.cache.*
 **/*.sqlite
 **/*.sqlite3
 

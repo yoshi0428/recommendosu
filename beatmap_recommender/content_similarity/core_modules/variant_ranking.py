@@ -52,18 +52,21 @@ def get_player_played_variants(
     player_id,
     exclude_recent_plays=False,
     cancel_event=None,
+    user_conn=None,
 ):
     """
     Return the beatmap variants that the scores of the player are on.
 
-    The score data comes from scores. The variant data comes from
-    beatmap_variants. The code makes the mod strings canonical before it
-    matches them. Thus DTHD and HDDT find the same variant.
+    The score data comes from scores (in user_conn, or conn for single-DB
+    callers). The variant data comes from VariantTable in memory. The code
+    makes the mod strings canonical before it matches them, so DTHD and HDDT
+    find the same variant.
     """
     check_cancelled(cancel_event)
 
     # ── Fetch scores ────────────────────────────────────────────
-    score_rows = conn.execute(
+    score_conn = user_conn if user_conn is not None else conn
+    score_rows = score_conn.execute(
         """
         SELECT beatmap_id, mods, source, pp, created_at
         FROM scores
@@ -78,45 +81,40 @@ def get_player_played_variants(
     if not score_rows:
         return []
 
-    beatmap_ids = sorted({str(row[0]) for row in score_rows})
+    table = get_variant_table(conn)
+    beatmap_ids = {str(row[0]) for row in score_rows}
+    wanted_codes = table.codes_of("beatmap_id", beatmap_ids)
     check_cancelled(cancel_event)
+    if len(wanted_codes) == 0:
+        return []
 
-    # ── Fetch variants, in chunks below the SQLite parameter limit ──────────
-    variant_rows = []
-    chunk_size = 900
-    for i in range(0, len(beatmap_ids), chunk_size):
-        check_cancelled(cancel_event)
-        chunk = beatmap_ids[i : i + chunk_size]
-        placeholders = ",".join("?" for _ in chunk)
-
-        rows = conn.execute(
-            f"""
-            SELECT
-                variant_id,
-                beatmap_id,
-                mods,
-                star_rating,
-                ar,
-                od,
-                bpm
-            FROM beatmap_variants
-            WHERE beatmap_id IN ({placeholders})
-            """,
-            chunk,
-        ).fetchall()
-        variant_rows.extend(rows)
+    # ── Resolve matching variants from VariantTable in memory ──
+    wanted_mask = np.zeros(len(table.categories["beatmap_id"]), dtype=bool)
+    wanted_mask[wanted_codes] = True
+    matching_rows = np.flatnonzero(wanted_mask[table.columns["beatmap_id"]])
 
     check_cancelled(cancel_event)
+    beatmap_cats = table.categories["beatmap_id"]
+    mod_cats = table.categories["mods"]
     variants_by_key = {}
 
-    for variant_id, beatmap_id, mods, star_rating, ar, od, bpm in variant_rows:
-        canonical_mods = canonicalize_mods(mods)
-        key = (str(beatmap_id), canonical_mods)
+    for variant_id, bm_code, mod_code, star_rating, ar, od, bpm in zip(
+        table.columns["variant_id"][matching_rows].tolist(),
+        table.columns["beatmap_id"][matching_rows].tolist(),
+        table.columns["mods"][matching_rows].tolist(),
+        table.columns["star_rating"][matching_rows].tolist(),
+        table.columns["ar"][matching_rows].tolist(),
+        table.columns["od"][matching_rows].tolist(),
+        table.columns["bpm"][matching_rows].tolist(),
+    ):
+        beatmap_id = beatmap_cats[bm_code]
+        canonical_mods = canonicalize_mods(mod_cats[mod_code])
+        key = (beatmap_id, canonical_mods)
 
         if key not in variants_by_key:
             variants_by_key[key] = {
                 "variant_id": variant_id,
-                "beatmap_id": str(beatmap_id),
+                "beatmap_id": beatmap_id,
                 "mods": canonical_mods,
                 "star_rating": star_rating,
                 "ar": ar,
@@ -154,6 +152,7 @@ def get_player_difficulty_profiles(
     ability_pp_weight,
     exclude_recent_plays,
     cancel_event=None,
+    user_conn=None,
 ):
     """
     Return the global difficulty profile of the player: the weighted mean and
@@ -167,6 +166,7 @@ def get_player_difficulty_profiles(
         player_id,
         exclude_recent_plays=exclude_recent_plays,
         cancel_event=cancel_event,
+        user_conn=user_conn,
     )
 
     check_cancelled(cancel_event)
