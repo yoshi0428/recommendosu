@@ -1,8 +1,9 @@
 import { lazy, Suspense } from "react";
-import { Container, Spinner } from "react-bootstrap";
+import { Spinner } from "react-bootstrap";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 
 import PageErrorBoundary from "./components/PageErrorBoundary";
+import PageShell from "./components/PageShell";
 import { useAuth } from "./hooks/useAuth";
 
 // Each page is a separate chunk, so a visitor downloads only the page that
@@ -23,13 +24,11 @@ function App() {
   const { pathname } = useLocation();
 
   const loadingScreen = (label) => (
-    <div className="bg-dark text-light min-vh-100">
-      <Container className="py-5 text-center">
-        <Spinner animation="border" />
+    <PageShell containerClassName="text-center">
+      <Spinner animation="border" />
 
-        <div className="mt-3">{label}</div>
-      </Container>
-    </div>
+      <div className="mt-3">{label}</div>
+    </PageShell>
   );
 
   if (loading) {

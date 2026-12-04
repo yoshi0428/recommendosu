@@ -1,15 +1,13 @@
-import { Button, Container } from "react-bootstrap";
+import { Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
 
 import { login } from "../api/client";
+import PageShell from "./PageShell";
 
 function AuthScreen() {
   return (
-    <div
-      className="bg-dark text-light min-vh-100 d-flex align-items-center"
-    >
-      <Container className="py-5">
-        <div className="text-center">
+    <PageShell className="d-flex align-items-center">
+      <div className="text-center">
           <img src="/Osu!_Logo_2016.png" alt="osu! logo" className="mb-4" />
 
           <h1 className="mb-3">osu! Beatmap Recommender</h1>
@@ -42,14 +40,13 @@ function AuthScreen() {
             Log in with osu!
           </Button>
 
-          <p className="text-muted small mt-3 mb-0">
-            By logging in, you agree to the{" "}
-            <Link to="/terms">Terms of Service</Link> and the{" "}
-            <Link to="/privacy">Privacy Policy</Link>.
-          </p>
-        </div>
-      </Container>
-    </div>
+        <p className="text-muted small mt-3 mb-0">
+          By logging in, you agree to the{" "}
+          <Link to="/terms">Terms of Service</Link> and the{" "}
+          <Link to="/privacy">Privacy Policy</Link>.
+        </p>
+      </div>
+    </PageShell>
   );
 }
 

@@ -4,6 +4,7 @@
 // functions, not fetch, and a stub replaces the results table (which needs a
 // real layout to render rows).
 
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -11,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getRecommendationPage, getRecommendations, sendFeedback } from "@/api/client";
 import RecommendationsPage from "@/pages/RecommendationsPage";
+import { createQueryClient } from "@/queryClient";
 
 vi.mock("@/api/client", () => ({
   getRecommendations: vi.fn(),
@@ -42,9 +44,11 @@ beforeEach(() => {
 
 function renderPage(logout = async () => {}) {
   render(
-    <MemoryRouter>
-      <RecommendationsPage user={{ player_id: 42 }} logout={logout} />
-    </MemoryRouter>
+    <QueryClientProvider client={createQueryClient()}>
+      <MemoryRouter>
+        <RecommendationsPage user={{ player_id: 42 }} logout={logout} />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
   return userEvent.setup();
 }
@@ -171,6 +175,12 @@ describe("RecommendationsPage", () => {
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.getByText("3 results: Alpha")).toBeInTheDocument();
     expect(screen.getByText("3 results")).toBeInTheDocument();
+
+    // Re-running the same search query serves from the TanStack Query cache without re-fetching.
+    getRecommendationPage.mockClear();
+    await user.type(searchInput, "ralse swrd");
+    expect(await screen.findByText("1 results: Raise My Sword")).toBeInTheDocument();
+    expect(getRecommendationPage).not.toHaveBeenCalled();
   });
 
   it("shows a helpful empty message when no recommendations match the search", async () => {

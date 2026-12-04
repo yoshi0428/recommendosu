@@ -1,19 +1,23 @@
 // Tests for pages/Changelog.jsx, with the API call replaced by a fake.
 
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { getChangelog } from "@/api/client";
 import Changelog from "@/pages/Changelog";
+import { createQueryClient } from "@/queryClient";
 
 vi.mock("@/api/client", () => ({ getChangelog: vi.fn() }));
 
 function renderPage() {
   render(
-    <MemoryRouter>
-      <Changelog />
-    </MemoryRouter>
+    <QueryClientProvider client={createQueryClient()}>
+      <MemoryRouter>
+        <Changelog />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 }
 

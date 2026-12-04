@@ -39,3 +39,18 @@ it.each([
   expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
   expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
 });
+
+it("renders the Privacy Policy stored-data Markdown table and Contact section", () => {
+  render(
+    <MemoryRouter>
+      <Privacy />
+    </MemoryRouter>
+  );
+
+  expect(screen.getByRole("table")).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "What" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Contact" })).toBeInTheDocument();
+  const external = screen.getByRole("link", { name: "GitHub issues" });
+  expect(external).toHaveAttribute("target", "_blank");
+  expect(external).toHaveAttribute("rel", "noopener noreferrer");
+});

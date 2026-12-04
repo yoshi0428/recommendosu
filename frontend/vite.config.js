@@ -54,6 +54,8 @@ export default defineConfig({
       "@testing-library/user-event",
       "@testing-library/jest-dom",
       "react-router-dom",
+      "@tanstack/react-query",
+      "@tanstack/markdown",
     ],
   },
 });
