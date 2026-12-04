@@ -1,0 +1,222 @@
+package com.recommendosu.backend;
+
+import com.recommendosu.backend.core.ClassifierInfluence;
+import com.recommendosu.backend.core.ContentSimilarity;
+import com.recommendosu.backend.core.ModPreferences;
+import com.recommendosu.backend.core.VariantRanking;
+import com.recommendosu.backend.core.VariantTable;
+import com.recommendosu.backend.store.ScoreRepository;
+import com.recommendosu.shared.ScoringDefaults;
+import com.recommendosu.shared.dto.Recommendation;
+import com.recommendosu.shared.dto.RecommendationConfig;
+import com.recommendosu.shared.dto.RecommendationSettings;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class VariantRankingTest {
+
+    @TempDir Path tempDir;
+
+    @Test
+    void defaultRecommendationWeightsSumToOne() {
+        double sum = ScoringDefaults.RECOMMENDATION_WEIGHTS.values().stream().mapToDouble(Double::doubleValue).sum();
+        assertEquals(1.0, sum, 1e-12);
+    }
+
+    @Test
+    void difficultyScoreHighestAtPlayersMeanAndNeutralWithoutProfile() throws Exception {
+        try (TestCatalogBuilder db = new TestCatalogBuilder(tempDir)) {
+            db.addBeatmap(10, 5.5, 180.0);
+            db.addBeatmap(11, 7.5, 220.0);
+            VariantTable table = db.loadTable();
+            double[] sim = fullSim(table, Set.of("10", "11"));
+            RecommendationSettings s = nmSettings(cfg -> cfg.minStars = 0.0);
+
+            Map<String, Double> profile = Map.of(
+                    "star_rating_mean", 5.5, "star_rating_std", 0.4,
+                    "ar_mean", 9.0, "ar_std", 0.5, "od_mean", 8.0, "od_std", 0.5, "bpm_mean", 180.0, "bpm_std", 15.0);
+            List<Recommendation> recs = VariantRanking.rankVariants(table, sim, Map.of(), profile, Map.of(), s, null).slice(0, 10);
+            assertEquals("10", recs.getFirst().beatmapId());
+            assertEquals(1.0, recs.getFirst().difficultyScore(), 1e-5);
+            assertTrue(recs.get(1).difficultyScore() < recs.getFirst().difficultyScore());
+
+            for (Recommendation r : VariantRanking.rankVariants(table, sim, Map.of(), Map.of(), Map.of(), s, null).slice(0, 10)) {
+                assertEquals(0.5, r.difficultyScore(), 1e-9);
+            }
+        }
+    }
+
+    @Test
+    void requestedModsExactModsAndExclusionsWork() throws Exception {
+        try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
+            VariantTable table = db.loadTable();
+            double[] sim = fullSim(table, Set.of("10"));
+
+            RecommendationSettings s1 = new RecommendationSettings();
+            s1.mods = List.of("hd", "nm");
+            s1.normalizeAndValidate();
+            assertEquals(Set.of("NM", "HD"), rankMods(table, sim, s1));
+
+            RecommendationSettings s2 = new RecommendationSettings();
+            s2.mods = List.of("HD", "DT");
+            s2.exactMods = true;
+            assertEquals(Set.of("HDDT"), rankMods(table, sim, s2));
+
+            RecommendationSettings s3 = new RecommendationSettings();
+            s3.excludedMods = List.of("DT", "HR");
+            assertEquals(Set.of("NM", "HD"), rankMods(table, sim, s3));
+        }
+    }
+
+    @Test
+    void numericStatusAndYearFiltersWork() throws Exception {
+        try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
+            VariantTable table = db.loadTable();
+            double[] sim = fullSim(table, Set.of("10", "11", "12", "13", "14"));
+
+            assertEquals(List.of("11"), rankIds(table, sim, Map.of(), nmSettings(s -> s.beatmapStatus = "loved")));
+            assertEquals(List.of("12"), rankIds(table, sim, Map.of(), nmSettings(s -> { s.minYear = 2009; s.maxYear = 2012; })));
+            assertEquals(List.of("10"), rankIds(table, sim, Map.of(), nmSettings(s -> {
+                s.minStars = 4.9; s.maxStars = 5.5; s.minBpm = 180.0; s.maxBpm = 188.0;
+            })));
+        }
+    }
+
+    @Test
+    void playedVariantsCanonicalModsNightcoreAndExcludeRecentPlays() throws Exception {
+        try (TestCatalogBuilder db = new TestCatalogBuilder(tempDir)) {
+            db.addBeatmap(1, 5.0, 180.0);
+            db.addBeatmap(2, 4.5, 170.0);
+            db.addScore(100L, 1, "NC,HD", "top", 300.0);
+            db.addScore(100L, 2, "", "recent", 120.0);
+
+            VariantTable table = db.loadTable();
+            List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(100L);
+            List<VariantRanking.PlayedVariant> all = VariantRanking.getPlayerPlayedVariants(table, scores, false, null);
+            assertEquals(2, all.size());
+            assertTrue(all.stream().anyMatch(v -> v.beatmapId().equals("1") && v.mods().equals("HDDT")));
+
+            List<VariantRanking.PlayedVariant> topOnly = VariantRanking.getPlayerPlayedVariants(table, scores, true, null);
+            assertEquals(1, topOnly.size());
+            assertEquals("1", topOnly.getFirst().beatmapId());
+            assertTrue(VariantRanking.getPlayerDifficultyProfiles(table, List.of(), 30.0, 1.0, 2.0, 0.05, false, null).isEmpty());
+        }
+    }
+
+    @Test
+    void starWindowExplicitStarsAndMinPpCeilingBehavior() throws Exception {
+        try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
+            VariantTable table = db.loadTable();
+            List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
+            Map<String, Double> profile = VariantRanking.getPlayerDifficultyProfiles(table, scores, 30.0, 1.0, 2.0, 0.05, false, null);
+            double[] sim = fullSim(table, Set.of("10", "13", "14"));
+
+            List<String> wIds = rankIds(table, sim, profile, nmSettings(s -> {}));
+            assertTrue(wIds.contains("10") && !wIds.contains("13") && !wIds.contains("14"));
+
+            assertEquals(3, rankIds(table, sim, profile, nmSettings(s -> s.minStars = 0.0)).size());
+
+            List<String> ppIds = rankIds(table, sim, profile, nmSettings(s -> s.minPp = 500.0));
+            assertTrue(ppIds.contains("13") && !ppIds.contains("14"));
+
+            assertFalse(rankIds(table, sim, profile, nmSettings(s -> { s.minPp = 100.0; s.maxStars = 6.0; })).contains("13"));
+        }
+    }
+
+    @Test
+    void finalScoreWeightedSumLimitTruncationValidationAndCancellation() throws Exception {
+        try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
+            VariantTable table = db.loadTable();
+            List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
+            Set<String> played = db.playedBeatmaps.loadPlayedBeatmapIds(TestCatalogBuilder.PLAYER_ID, scores);
+            double[] sim = ContentSimilarity.buildSeedSimilarityArray(table, scores, played, null, null, true, null, null);
+            Map<String, Double> modPrefs = ModPreferences.getPreferredMods(TestCatalogBuilder.PLAYER_ID, scores, 3.0, 1.0, 0.25);
+            Map<String, Double> profile = VariantRanking.getPlayerDifficultyProfiles(table, scores, 30.0, 1.0, 2.0, 0.05, false, null);
+            Map<String, Double> catPrefs = ClassifierInfluence.getPlayerCategoryPreferences(table, scores, 30.0, 1.0, 2.0, 0.05);
+
+            RecommendationSettings s = new RecommendationSettings();
+            s.minStars = 0.0;
+            s.limit = 3;
+            List<Recommendation> recs = VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, s, null).slice(0, 3);
+            assertEquals(3, recs.size());
+            for (int i = 0; i < recs.size(); i++) {
+                Recommendation r = recs.get(i);
+                double expected = 0.50 * r.contentSimilarity() + 0.05 * r.modPreference()
+                        + 0.25 * r.difficultyScore() + 0.20 * r.classifierScore();
+                assertEquals(expected, r.finalScore(), 1e-6);
+                if (i > 0) {
+                    assertTrue(recs.get(i - 1).finalScore() >= r.finalScore());
+                }
+            }
+
+            RecommendationSettings badRange = new RecommendationSettings();
+            badRange.minStars = 7.0;
+            badRange.maxStars = 5.0;
+            assertThrows(IllegalArgumentException.class, () ->
+                    VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, badRange, null));
+
+            double[] emptySim = new double[table.beatmapCount];
+            Arrays.fill(emptySim, Double.NaN);
+            assertEquals(0, VariantRanking.rankVariants(table, emptySim, modPrefs, profile, catPrefs, s, null).size());
+            assertThrows(ContentSimilarity.CancellationException.class, () ->
+                    VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, s, new AtomicBoolean(true)));
+        }
+    }
+
+    @Test
+    void tieBreakSortingUsesConfiguredSortKeys() throws Exception {
+        try (TestCatalogBuilder db = new TestCatalogBuilder(tempDir)) {
+            db.addBeatmap(10, 5.0, 180.0);
+            db.addBeatmap(11, 5.0, 180.0);
+            VariantTable table = db.loadTable();
+            double[] sim = new double[table.beatmapCount];
+            sim[table.beatmapCodeById.get("10")] = 0.5;
+            sim[table.beatmapCodeById.get("11")] = 0.9;
+
+            RecommendationSettings s = nmSettings(cfg -> cfg.recommendationConfig = new RecommendationConfig(
+                    Map.of("content", 0.0, "mod_preference", 0.0, "difficulty", 1.0, "classifier", 0.0),
+                    List.of("final_score", "content_similarity")));
+            List<Recommendation> recs = VariantRanking.rankVariants(table, sim, Map.of(), Map.of(), Map.of(), s, null).slice(0, 2);
+            assertEquals(recs.get(0).finalScore(), recs.get(1).finalScore(), 1e-12);
+            assertEquals(List.of("11", "10"), recs.stream().map(Recommendation::beatmapId).toList());
+        }
+    }
+
+    private static RecommendationSettings nmSettings(Consumer<RecommendationSettings> customizer) {
+        RecommendationSettings s = new RecommendationSettings();
+        s.mods = List.of("NM");
+        s.exactMods = true;
+        customizer.accept(s);
+        return s;
+    }
+
+    private static List<String> rankIds(VariantTable t, double[] sim, Map<String, Double> profile, RecommendationSettings s) {
+        return VariantRanking.rankVariants(t, sim, Map.of(), profile, Map.of(), s, null)
+                .slice(0, 20).stream().map(Recommendation::beatmapId).toList();
+    }
+
+    private static Set<String> rankMods(VariantTable t, double[] sim, RecommendationSettings s) {
+        return Set.copyOf(VariantRanking.rankVariants(t, sim, Map.of(), Map.of(), Map.of(), s, null)
+                .slice(0, 20).stream().map(Recommendation::mods).toList());
+    }
+
+    private static double[] fullSim(VariantTable table, Set<String> beatmapIds) {
+        double[] sim = new double[table.beatmapCount];
+        Arrays.fill(sim, Double.NaN);
+        beatmapIds.forEach(id -> {
+            Integer code = table.beatmapCodeById.get(id);
+            if (code != null) sim[code] = 0.8;
+        });
+        return sim;
+    }
+}

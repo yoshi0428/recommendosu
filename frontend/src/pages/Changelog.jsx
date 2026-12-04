@@ -14,7 +14,7 @@ const formatDate = (date) =>
     timeZone: "UTC",
   });
 
-// A public page, like About. Shows beatmap_recommender/changelog.json from GET /api/v1/changelog.
+// A public page, like About. Shows catalog/changelog.json from GET /api/v1/changelog.
 function Changelog() {
   const {
     data: entries,

@@ -18,7 +18,7 @@ export const DEFAULT_EXCLUDED_MODS = ["EZ", "HT", "FL"];
 // The settings that the UI can change, as the body of POST /recommend. All
 // other settings (the result limit, the similarity weights, the score
 // weights...) are not in the body, so the backend uses its own defaults
-// (RecommendationSettings in beatmap_recommender/api/model.py).
+// (RecommendationSettings in shared/.../dto/RecommendationSettings.java).
 export function createDefaultSettings() {
   return {
     player_id: null,

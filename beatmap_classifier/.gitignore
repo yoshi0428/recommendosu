@@ -1,9 +1,0 @@
-../.env
-/classifier_db_setup/speed
-/classifier_db_setup/extracted_osu
-/classifier_db_setup/osz_files
-/beatmaps.db
-/data/expanded/*
-/data/curated/*
-/dot_osu_extract/outputs
-/beatmaps_nm15_hd2_hr2.db*

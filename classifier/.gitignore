@@ -1,0 +1,9 @@
+../.env
+/db_setup/speed
+/db_setup/extracted_osu
+/db_setup/osz_files
+/beatmaps.db
+/data/expanded/*
+/data/curated/*
+/dot_osu_extract/outputs
+/beatmaps_nm15_hd2_hr2.db*

@@ -69,8 +69,8 @@ function RecommendationRow({
     ? `https://assets.ppy.sh/beatmaps/${beatmapset_id}/covers/list.jpg`
     : null;
 
-  // Keep the play/pause overlay visible while the preview loads or plays.
-  const overlayHidden = coverUrl && !isPlaying && !isLoading;
+  // Keep the play/pause overlay visible when there is no cover, or while loading/playing.
+  const overlayVisible = !coverUrl || isPlaying || isLoading;
   const PreviewIcon = isPlaying ? PauseFill : PlayFill;
 
   return (
@@ -113,45 +113,25 @@ function RecommendationRow({
             )}
 
             <div
-              className="recommendation-cover-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-              style={{
-                backgroundColor: "rgba(0, 0, 0, 0.45)",
-                opacity: overlayHidden ? 0 : 1,
-                transition: "opacity 0.15s ease",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.opacity = 1;
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.opacity = overlayHidden ? 0 : 1;
-              }}
+              className={`recommendation-cover-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center${
+                overlayVisible ? " is-visible" : ""
+              }`}
             >
-              <span
-                className="text-white"
-                style={{
-                  fontSize: "1.5rem",
-                  lineHeight: 1,
-                  textShadow: "0 1px 3px rgba(0, 0, 0, 0.5)",
-                }}
-              >
-                {isLoading ? (
-                  <Spinner
-                    animation="border"
-                    size="sm"
-                    variant="light"
-                    role="status"
-                    aria-label="Loading preview"
-                  />
-                ) : (
-                  <PreviewIcon
-                    size={24}
-                    className="text-white"
-                    style={{
-                      filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))",
-                    }}
-                  />
-                )}
-              </span>
+              {isLoading ? (
+                <Spinner
+                  animation="border"
+                  size="sm"
+                  variant="light"
+                  role="status"
+                  aria-label="Loading preview"
+                />
+              ) : (
+                <PreviewIcon
+                  size={24}
+                  className="text-white"
+                  style={{ filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))" }}
+                />
+              )}
             </div>
           </div>
 
@@ -160,14 +140,7 @@ function RecommendationRow({
               href={beatmapUrl}
               target="_blank"
               rel="noreferrer"
-              className="text-body d-block"
-              style={{ textDecoration: "none" }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.textDecoration = "underline";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.textDecoration = "none";
-              }}
+              className="text-body d-block link-underline link-underline-opacity-0 link-underline-opacity-100-hover"
               onClick={(e) => {
                 e.stopPropagation();
                 onFeedback?.("open", recommendation);
