@@ -20,7 +20,7 @@ On this machine, a typical request takes approximately **60 ms**, and the worst-
 These times do not include the requests to the osu! API (refer to [osu! API usage](#osu-api-usage)).
 
 The frontend gets the first 1,000 recommendations immediately. When you scroll, it gets the remaining recommendations.
-For the measurement procedure and architecture details, refer to [PERFORMANCE.md](PERFORMANCE.md).
+For the measurement procedure and architecture details, refer to [docs/PERFORMANCE.md](docs/PERFORMANCE.md). For why the live backend moved from Python + FastAPI to Java + Spring Boot, refer to [docs/RATIONALE.md](docs/RATIONALE.md).
 
 The recommender uses content similarity.
 I did not use user-user or item-item collaborative filtering.
@@ -41,7 +41,7 @@ The predictions are in `catalog/recommender.local.db`. The file `catalog/recomme
 
 ```
 OS - Fedora 44
-IDE - PyCharm / IntelliJ, with OpenJDK 25 + miniconda
+IDE - Visual Studio Code, with OpenJDK 25 + miniconda
 CPU - AMD Ryzen 7 5700X
 GPU - ASUS Prime RTX 5060 Ti 16GB
 RAM - Crucial (2 x 32GB) DDR4-3200MHz CL32
@@ -99,7 +99,7 @@ The multi-module Maven reactor (`pom.xml`) builds three modules:
   - `web/{SystemController,AuthController,RecommendController,BotController,CurrentPlayer,CurrentPlayerArgumentResolver,BotTokenInterceptor,SessionAuthInterceptor,ApiHttpException,GlobalExceptionHandler}.java`
   - `core/{VariantTable,VariantTableLoader,VariantTableCache,BeatmapSearchIndex,ContentSimilarity,VariantRanking,AbilityMath,ClassifierInfluence,ModPreferences,RecommenderService,ScoreCollector,PlayedMapsSyncWorker,FeedbackService}.java`
   - `store/{SqliteStore,ScoreRepository,PlayedBeatmapRepository,SessionRepository,FeedbackRepository,DiscordLinkRepository}.java`, `auth/OsuOAuthService.java`, `osu/{OsuApiClient,OsuApiClientFactory,RateLimiter}.java`, `cache/ResultCache.java`, `changelog/ChangelogService.java`
-  - `BenchmarkRunner.java`: Offline 3.10M-variant benchmark against `recommender.db` + `app.db` (refer to [PERFORMANCE.md](PERFORMANCE.md)).
+  - `BenchmarkRunner.java`: Offline 3.10M-variant benchmark against `recommender.db` + `app.db` (refer to [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 - `bot/`: Stateless **JDA 5** Discord bot (`RecommendOsuBot.java`, `BackendClient.java`, `BotOptions.java`, `BotHelp.java`, `BotChangelog.java`) registering `/rec`, `/link`, `/unlink`, `/classify`, `/changelog`, and `/help`.
 
 ```bash

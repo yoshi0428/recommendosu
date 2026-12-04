@@ -27,11 +27,13 @@ java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx2g \
 
 ### Current Measured Performance (3.10M Variants)
 
-Measured on the development machine (AMD Ryzen 7 5700X, OpenJDK 25.0.4.1, ZGC, Spring Boot 3.5.7, specs in [README](README.md)) against the full 3,103,360-variant catalog (`155,168` beatmaps, `56,515` search tokens) and benchmark player `10961031` (`2,628` stored scores, `364` NM seeds), compared with the Python 3.15 reference (`osu-predict`, `draft` branch):
+Measured on the development machine (AMD Ryzen 7 5700X, OpenJDK 25.0.4.1, ZGC, Spring Boot 3.5.7, specs in [README](../README.md)) against the full 3,103,360-variant catalog (`155,168` beatmaps, `56,515` search tokens) and benchmark player `10961031` (`2,628` stored scores, `364` NM seeds).
+
+The Python 3.15 + FastAPI reference numbers below come from commit [`95cfdb4`](https://github.com/yoshi0428/recommendosu/commit/95cfdb4cce8c9d44b20ea4b41739d1055871e1d5), the last commit where the Python + FastAPI backend was benchmarked — see [`PERFORMANCE.md` at `95cfdb4`](https://github.com/yoshi0428/recommendosu/blob/95cfdb4cce8c9d44b20ea4b41739d1055871e1d5/PERFORMANCE.md) for the full stage-by-stage breakdown and Docker/Python matrix.
 
 #### Startup & Cache
 
-| Metric | Python 3.15 (`osu-predict`) | Java 25 + Spring Boot 3.5 (`recommendosu-hypothetical`) |
+| Metric | Python 3.15 + FastAPI ([`95cfdb4`](https://github.com/yoshi0428/recommendosu/blob/95cfdb4cce8c9d44b20ea4b41739d1055871e1d5/PERFORMANCE.md)) | Java 25 + Spring Boot 3.5 |
 |---|---:|---:|
 | **Cached `VariantTable` + `BeatmapSearchIndex` load** | **0.20s** (`0.11s` search + `0.09s` columns) | **0.25s** cold JVM / **0.084s** warm (`0.01s` CSR search) |
 | **Sidecar cache size on disk** | 459 MB (`<db>.cache/` `.npy` + `.pkl`) | **258 MB** (`<db>.jcache` native-endian binary) |
@@ -40,7 +42,7 @@ Measured on the development machine (AMD Ryzen 7 5700X, OpenJDK 25.0.4.1, ZGC, S
 
 #### Request Latency
 
-| Stage / Benchmark | Python 3.15 (`osu-predict`, `OPENBLAS_NUM_THREADS=1`) | Java 25 + Spring Boot 3.5 (ZGC) |
+| Stage / Benchmark | Python 3.15 + FastAPI ([`95cfdb4`](https://github.com/yoshi0428/recommendosu/blob/95cfdb4cce8c9d44b20ea4b41739d1055871e1d5/PERFORMANCE.md), `OPENBLAS_NUM_THREADS=1`) | Java 25 + Spring Boot 3.5 (ZGC) |
 |---|---:|---:|
 | **Seed content similarity** (`364` seeds × `150,592` maps) | ~262–270 ms | **27.6–32.4 ms** (~9× faster) |
 | **Typical `rankVariants`** (default filters, `95,999` results) | ~76 ms | **6.1–9.2 ms** (~9–12× faster) |

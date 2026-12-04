@@ -260,8 +260,8 @@ node_modules
 bot/data/
 bot/data-dev/
 
-DEPLOYMENT.md
-CONNECT.md
+docs/DEPLOYMENT.local.md
+docs/CONNECT.local.md
 
 # Java / Maven
 target/
@@ -269,3 +269,5 @@ target/
 !.mvn/wrapper/maven-wrapper.jar
 *.jcache
 *.jcache.*
+
+*.osu
