@@ -271,3 +271,5 @@ target/
 *.jcache.*
 
 *.osu
+
+skills/

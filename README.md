@@ -28,7 +28,7 @@ I developed everything on the PC below. The recommender doesn't need a GPU. The 
 
 ```text
 OS  - Fedora 44
-IDE - Visual Studio Code, with OpenJDK 25 + miniconda
+IDE - IntelliJ IDEA / PyCharm, with OpenJDK 25 + miniconda
 CPU - AMD Ryzen 7 5700X
 GPU - ASUS Prime RTX 5060 Ti 16GB
 RAM - Crucial (2 x 32GB) DDR4-3200MHz CL32
