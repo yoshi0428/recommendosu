@@ -124,7 +124,8 @@ final class VariantTableLoader {
     }
 
     private static VariantTable.BeatmapDictionaries loadBeatmapMetadata(
-            Statement stmt, LoadedVariants variants, int beatmapCount) throws SQLException {
+            Statement stmt, LoadedVariants variants, int beatmapCount
+    ) throws SQLException {
         String[] titles = new String[beatmapCount], artists = new String[beatmapCount];
         String[] creators = new String[beatmapCount], versions = new String[beatmapCount];
 
@@ -146,7 +147,8 @@ final class VariantTableLoader {
     }
 
     private static VariantTable.NmPredictionColumns loadNmPredictions(
-            Statement stmt, Map<String, Integer> beatmapCodeById, int beatmapCount) throws SQLException {
+            Statement stmt, Map<String, Integer> beatmapCodeById, int beatmapCount
+    ) throws SQLException {
         double[][] nmPredictions = new double[beatmapCount][NM_CATEGORY_COUNT];
         boolean[] hasPrediction = new boolean[beatmapCount], hasComplete = new boolean[beatmapCount];
 

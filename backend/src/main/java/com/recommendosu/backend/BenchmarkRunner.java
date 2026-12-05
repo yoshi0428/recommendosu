@@ -55,8 +55,7 @@ public final class BenchmarkRunner {
         long playerId;
         try (Connection conn = store.connect(true);
              Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(
-                     "SELECT player_id, COUNT(*) FROM scores GROUP BY player_id ORDER BY 2 DESC LIMIT 1")) {
+             ResultSet rs = stmt.executeQuery("SELECT player_id, COUNT(*) FROM scores GROUP BY player_id ORDER BY 2 DESC LIMIT 1")) {
             if (!rs.next()) {
                 System.out.println("No player scores found in " + appDbPath);
                 return;
@@ -65,8 +64,7 @@ public final class BenchmarkRunner {
             System.out.printf(Locale.US, "Selected player %d (%d stored scores)%n", playerId, rs.getInt(2));
         }
 
-        RecommenderService service = RecommenderService.offline(
-                table, new ScoreRepository(store), new PlayedBeatmapRepository(store));
+        RecommenderService service = RecommenderService.offline(table, new ScoreRepository(store), new PlayedBeatmapRepository(store));
         RecommendationSettings typical = new RecommendationSettings();
         typical.playerId = playerId;
         typical.excludedMods = List.of("EZ", "HT", "FL");
@@ -107,8 +105,11 @@ public final class BenchmarkRunner {
                 searchMs, searchRes.rows().size(), SAMPLE_QUERY, heapMb);
         System.out.println("Top 3 typical recommendations:");
         for (Recommendation rec : typRes.rows().slice(0, 3)) {
-            System.out.printf(Locale.US, "  %s - %s [%s] +%s (%.2f*, score=%.4f)%n",
-                    rec.artist(), rec.title(), rec.version(), rec.mods(), rec.starRating(), rec.finalScore());
+            System.out.printf(
+                    Locale.US,
+                    "  %s - %s [%s] +%s (%.2f*, score=%.4f)%n",
+                    rec.artist(), rec.title(), rec.version(), rec.mods(), rec.starRating(), rec.finalScore()
+            );
         }
     }
 

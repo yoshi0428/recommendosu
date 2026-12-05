@@ -63,8 +63,8 @@ public final class VariantRanking {
     }
 
     public static List<PlayedVariant> getPlayerPlayedVariants(
-            VariantTable table, List<ScoreRepository.PlayerScore> playerScores,
-            boolean excludeRecentPlays, AtomicBoolean cancelled) {
+            VariantTable table, List<ScoreRepository.PlayerScore> playerScores, boolean excludeRecentPlays, AtomicBoolean cancelled
+    ) {
         ContentSimilarity.checkCancelled(cancelled);
         List<ScoreRepository.PlayerScore> nonFail = new ArrayList<>();
         Set<Integer> wantedCodes = new HashSet<>();
@@ -120,7 +120,8 @@ public final class VariantRanking {
     public static Map<String, Double> getPlayerDifficultyProfiles(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores,
             double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight,
-            double abilityPpWeight, boolean excludeRecentPlays, AtomicBoolean cancelled) {
+            double abilityPpWeight, boolean excludeRecentPlays, AtomicBoolean cancelled
+    ) {
         List<PlayedVariant> variants = getPlayerPlayedVariants(table, playerScores, excludeRecentPlays, cancelled);
         if (variants.isEmpty()) {
             return Map.of();
@@ -130,6 +131,7 @@ public final class VariantRanking {
                 .filter(v -> AbilityMath.isTopSource(v.source()) && v.pp() != null && Double.isFinite(v.pp()))
                 .sorted(Comparator.comparingDouble((PlayedVariant v) -> v.pp()).reversed())
                 .toList();
+
         double topPp = topPlays.isEmpty() ? 0.0 : topPlays.getFirst().pp();
 
         Map<String, Double> profile = new LinkedHashMap<>();
@@ -176,7 +178,8 @@ public final class VariantRanking {
     public static VariantTable.VariantRows rankVariants(
             VariantTable table, double[] similarityByBm, Map<String, Double> modPreferences,
             Map<String, Double> difficultyProfile, Map<String, Double> categoryPreferences,
-            RecommendationSettings settings, AtomicBoolean cancelled) {
+            RecommendationSettings settings, AtomicBoolean cancelled
+    ) {
         ContentSimilarity.checkCancelled(cancelled);
         long startNs = System.nanoTime();
 
@@ -190,6 +193,8 @@ public final class VariantRanking {
         for (int i = 0; i < table.modNames.length; i++) {
             modScoreByCode[i] = modPreferences.getOrDefault(table.modNames[i], 0.0);
         }
+
+        // TODO: This condition is way too long and needs to be split for readability
         double[] classScoreByBm = (config.weight("classifier") > 0.0 && categoryPreferences != null && !categoryPreferences.isEmpty())
                 ? ClassifierInfluence.calculateClassifierScores(table, categoryPreferences)
                 : new double[table.beatmapCount];
@@ -199,7 +204,8 @@ public final class VariantRanking {
 
         VariantTable.VariantRows matched = filterAndScoreCandidates(
                 table, similarityByBm, allowedMod, allowedStatus, activeFilters,
-                settings, config, modScoreByCode, classScoreByBm, diff, cancelled);
+                settings, config, modScoreByCode, classScoreByBm, diff, cancelled
+        );
         if (matched.size() == 0) {
             return matched;
         }
@@ -288,7 +294,8 @@ public final class VariantRanking {
     private static VariantTable.VariantRows filterAndScoreCandidates(
             VariantTable table, double[] similarityByBm, boolean[] allowedMod, boolean[] allowedStatus,
             FloatFilter[] activeFilters, RecommendationSettings s, RecommendationConfig cfg,
-            double[] modScoreByCode, double[] classScoreByBm, DifficultyParams diff, AtomicBoolean cancelled) {
+            double[] modScoreByCode, double[] classScoreByBm, DifficultyParams diff, AtomicBoolean cancelled
+    ) {
         boolean hasMinCombo = s.minCombo != null, hasMaxCombo = s.maxCombo != null;
         double minCombo = hasMinCombo ? s.minCombo : 0.0, maxCombo = hasMaxCombo ? s.maxCombo : 0.0;
         boolean hasMinYear = s.minYear != null, hasMaxYear = s.maxYear != null;
@@ -331,7 +338,8 @@ public final class VariantRanking {
     private static boolean matchesFilters(
             VariantTable table, int row, FloatFilter[] filters,
             boolean hasMinCombo, double minCombo, boolean hasMaxCombo, double maxCombo,
-            boolean hasMinYear, int minYear, boolean hasMaxYear, int maxYear) {
+            boolean hasMinYear, int minYear, boolean hasMaxYear, int maxYear
+    ) {
         for (FloatFilter f : filters) {
             float v = f.col[row];
             // Negated comparisons intentionally reject Float.NaN (do not simplify to `<` or `>`).
@@ -411,8 +419,7 @@ public final class VariantRanking {
         return new VariantTable.VariantRows(table, rows, content, mod, diff, classifier, finalScore);
     }
 
-    private static float[][] resolveSortKeyArrays(
-            VariantTable table, VariantTable.VariantRows matched, RecommendationConfig cfg) {
+    private static float[][] resolveSortKeyArrays(VariantTable table, VariantTable.VariantRows matched, RecommendationConfig cfg) {
         List<String> keys = (cfg.sortKeys == null || cfg.sortKeys.isEmpty()) ? ScoringDefaults.SORT_KEYS : cfg.sortKeys;
         float[][] arrays = new float[keys.size()][];
         for (int k = 0; k < keys.size(); k++) {
@@ -441,8 +448,7 @@ public final class VariantRanking {
         return packed;
     }
 
-    private static VariantTable.VariantRows gatherTopRows(
-            VariantTable table, VariantTable.VariantRows matched, long[] packed, int outLen) {
+    private static VariantTable.VariantRows gatherTopRows(VariantTable table, VariantTable.VariantRows matched, long[] packed, int outLen) {
         int[] outRows = new int[outLen], srcRows = matched.rows();
         float[] outC = new float[outLen], outM = new float[outLen], outD = new float[outLen];
         float[] outCl = new float[outLen], outF = new float[outLen];
@@ -591,8 +597,7 @@ public final class VariantRanking {
         return set;
     }
 
-    private static boolean[] buildModMask(
-            String[] modNames, List<String> requestedMods, boolean exactMods, List<String> excludedMods) {
+    private static boolean[] buildModMask(String[] modNames, List<String> requestedMods, boolean exactMods, List<String> excludedMods) {
         Set<String> requested = normalizedModSet(requestedMods), gameplayReq = new HashSet<>(requested);
         gameplayReq.remove("NM");
         Set<String> excluded = normalizedModSet(excludedMods), gameplayExcl = new HashSet<>(excluded);
@@ -642,8 +647,7 @@ public final class VariantRanking {
 
     private static void validateRange(String name, Double min, Double max) {
         if (min != null && max != null && min > max) {
-            throw new IllegalArgumentException(
-                    "min_" + name + " (" + min + ") cannot be greater than max_" + name + " (" + max + ")");
+            throw new IllegalArgumentException("min_" + name + " (" + min + ") cannot be greater than max_" + name + " (" + max + ")");
         }
     }
 }

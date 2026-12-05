@@ -80,7 +80,8 @@ public final class VariantTable {
 
     private VariantTable(
             boolean loadedFromCache, VariantColumns cols, BeatmapDictionaries dicts, NmPredictionColumns preds,
-            int[] nmRowByBeatmapCode, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling) {
+            int[] nmRowByBeatmapCode, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling
+    ) {
         this.rowCount = cols.rowCount();
         this.beatmapCount = dicts.beatmapIds().length;
         this.loadedFromCache = loadedFromCache;
@@ -124,8 +125,7 @@ public final class VariantTable {
         this.referenceScaling = scaling;
     }
 
-    private static int[] buildNmRowIndex(
-            int rowCount, int beatmapCount, String[] modNames, byte[] modCodes, int[] beatmapCodes) {
+    private static int[] buildNmRowIndex(int rowCount, int beatmapCount, String[] modNames, byte[] modCodes, int[] beatmapCodes) {
         int[] nmRows = new int[beatmapCount];
         Arrays.fill(nmRows, -1);
         int nmModCode = Arrays.asList(modNames).indexOf("NM");
@@ -302,8 +302,7 @@ public final class VariantTable {
         };
     }
 
-    public Recommendation materialize(
-            int row, double contentSim, double modPref, double diffScore, double classScore, double finalScore) {
+    public Recommendation materialize(int row, double contentSim, double modPref, double diffScore, double classScore, double finalScore) {
         int bmCode = beatmapCodes[row];
         return new Recommendation(
                 beatmapIds[bmCode], beatmapsetIds[beatmapsetCodes[row]], variantIds[row],

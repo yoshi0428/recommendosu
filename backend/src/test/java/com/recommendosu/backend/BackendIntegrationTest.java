@@ -46,14 +46,10 @@ class BackendIntegrationTest {
     @BeforeAll
     static void setupFixtures() throws Exception {
         try (TestCatalogBuilder db = new TestCatalogBuilder(sharedTempDir)) {
-            db.addBeatmap("100", 6.4, 190.0, 9.2, 8.5, 4.0, "ranked", 2020, List.of("NM"),
-                    new double[]{0.1, 0.6, 0.1, 0.1, 0.1}, "Seed Song", 140.0);
-            db.addBeatmap("101", 5.6, 180.0, 9.0, 8.3, 4.0, "ranked", 2020, List.of("NM"),
-                    null, "Seed Song 2", 135.0);
-            db.addBeatmap("200", 6.1, 222.0, 9.3, 9.0, 4.0, "ranked", 2012, List.of("NM", "HD"),
-                    new double[]{0.05, 0.7, 0.1, 0.1, 0.05}, "Freedom Dive", 160.0);
-            db.addBeatmap("300", 5.9, 185.0, 9.2, 8.5, 4.0, "ranked", 2019, List.of("NM", "EZ"),
-                    new double[]{0.2, 0.5, 0.1, 0.1, 0.1}, "Raise My Sword", 145.0);
+            db.addBeatmap("100", 6.4, 190.0, 9.2, 8.5, 4.0, "ranked", 2020, List.of("NM"), new double[]{0.1, 0.6, 0.1, 0.1, 0.1}, "Seed Song", 140.0);
+            db.addBeatmap("101", 5.6, 180.0, 9.0, 8.3, 4.0, "ranked", 2020, List.of("NM"), null, "Seed Song 2", 135.0);
+            db.addBeatmap("200", 6.1, 222.0, 9.3, 9.0, 4.0, "ranked", 2012, List.of("NM", "HD"), new double[]{0.05, 0.7, 0.1, 0.1, 0.05}, "Freedom Dive", 160.0);
+            db.addBeatmap("300", 5.9, 185.0, 9.2, 8.5, 4.0, "ranked", 2019, List.of("NM", "EZ"), new double[]{0.2, 0.5, 0.1, 0.1, 0.1}, "Raise My Sword", 145.0);
             catalogDbPath = db.catalogPath;
         }
         appDbPath = sharedTempDir.resolve("app.db");
@@ -106,8 +102,7 @@ class BackendIntegrationTest {
 
         // 3. Web /recommend + /page?q=... + /cancel
         assertEquals(400, send("POST", "/api/v1/recommend", "{}", "Cookie", cookie).statusCode());
-        var recResp = send("POST", "/api/v1/recommend", "{\"excluded_mods\":[\"EZ\",\"HT\",\"FL\"]}",
-                "Cookie", cookie, "X-Recommendation-Id", "req-abc");
+        var recResp = send("POST", "/api/v1/recommend", "{\"excluded_mods\":[\"EZ\",\"HT\",\"FL\"]}", "Cookie", cookie, "X-Recommendation-Id", "req-abc");
         assertEquals(200, recResp.statusCode(), recResp.body());
         var parsedRec = readJson(recResp, RecommendationResponse.class);
         assertEquals("req-abc", parsedRec.recommendationId());
@@ -130,21 +125,20 @@ class BackendIntegrationTest {
         long firstVariantId = parsedRec.recommendations().getFirst().variantId();
         String fbJson = String.format(
                 "{\"event_type\":\"open\",\"recommendation_id\":\"req-abc\",\"variant_id\":%d,\"position\":0,\"for_player_id\":777,\"final_score\":0.85}",
-                firstVariantId);
+                firstVariantId
+        );
         assertEquals(204, send("POST", "/api/v1/feedback", fbJson, "Cookie", cookie).statusCode());
 
         // 5. Bot auth, recommend, page, classify & links CRUD
         assertEquals(401, send("GET", "/api/v1/bot/classify/200", null, "X-Bot-Key", "wrong-key").statusCode());
 
-        var botRec = send("POST", "/api/v1/bot/recommend", "{\"player_id\":777,\"excluded_mods\":[\"EZ\"]}",
-                "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "123456789");
+        var botRec = send("POST", "/api/v1/bot/recommend", "{\"player_id\":777,\"excluded_mods\":[\"EZ\"]}", "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "123456789");
         assertEquals(200, botRec.statusCode(), botRec.body());
         var parsedBotRec = readJson(botRec, RecommendationResponse.class);
         assertEquals(777L, parsedBotRec.playerId());
         assertTrue(parsedBotRec.totalCount() >= 2);
 
-        var botPage = send("GET", "/api/v1/bot/recommend/" + parsedBotRec.recommendationId() + "/page?offset=0&limit=10",
-                null, "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "123456789");
+        var botPage = send("GET", "/api/v1/bot/recommend/" + parsedBotRec.recommendationId() + "/page?offset=0&limit=10", null, "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "123456789");
         assertEquals(200, botPage.statusCode(), botPage.body());
         assertEquals(parsedBotRec.totalCount(), readJson(botPage, RecommendationPageResponse.class).totalCount());
 
@@ -153,8 +147,7 @@ class BackendIntegrationTest {
         assertEquals(0.7, readJson(classify, BotClassifyResponse.class).predictions().get("NM2"), 1e-6);
         assertEquals(404, send("GET", "/api/v1/bot/classify/999999", null, "X-Bot-Key", "test-bot-key").statusCode());
 
-        assertEquals(200, send("PUT", "/api/v1/bot/links/999", "{\"player_id\":777,\"username\":\"Tester\"}",
-                "X-Bot-Key", "test-bot-key").statusCode());
+        assertEquals(200, send("PUT", "/api/v1/bot/links/999", "{\"player_id\":777,\"username\":\"Tester\"}", "X-Bot-Key", "test-bot-key").statusCode());
         var getLink = send("GET", "/api/v1/bot/links/999", null, "X-Bot-Key", "test-bot-key");
         assertEquals(200, getLink.statusCode());
         assertEquals("Tester", readJson(getLink, BotPlayerResponse.class).username());
@@ -190,10 +183,8 @@ class BackendIntegrationTest {
         }
 
         // Settings validation, page limits, query limits, and cross-player isolation
-        assertEquals(400, send("POST", "/api/v1/recommend", "{\"beatmap_status\":\"graveyard\"}",
-                "Cookie", c777, "X-Recommendation-Id", "bad-settings").statusCode());
-        assertEquals(200, send("POST", "/api/v1/recommend", "{\"min_stars\":0}",
-                "Cookie", c777, "X-Recommendation-Id", "iso-req").statusCode());
+        assertEquals(400, send("POST", "/api/v1/recommend", "{\"beatmap_status\":\"graveyard\"}", "Cookie", c777, "X-Recommendation-Id", "bad-settings").statusCode());
+        assertEquals(200, send("POST", "/api/v1/recommend", "{\"min_stars\":0}", "Cookie", c777, "X-Recommendation-Id", "iso-req").statusCode());
         assertEquals(422, send("GET", "/api/v1/recommend/iso-req/page?limit=5001", null, "Cookie", c777).statusCode());
         assertEquals(422, send("GET", "/api/v1/recommend/iso-req/page?q=" + "a".repeat(201), null, "Cookie", c777).statusCode());
         assertEquals(404, send("GET", "/api/v1/recommend/iso-req/page", null, "Cookie", c888).statusCode());
@@ -201,25 +192,22 @@ class BackendIntegrationTest {
 
         // Bot validation, page limits, Discord-user isolation, and web-vs-bot isolation
         assertEquals(422, send("POST", "/api/v1/bot/recommend", "{\"player_id\":777}", "X-Bot-Key", "test-bot-key").statusCode());
-        assertEquals(400, send("POST", "/api/v1/bot/recommend", "{}",
-                "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "777").statusCode());
+        assertEquals(400, send("POST", "/api/v1/bot/recommend", "{}", "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "777").statusCode());
 
-        var botRec = send("POST", "/api/v1/bot/recommend", "{\"player_id\":777,\"min_stars\":0}",
-                "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "777");
+        var botRec = send("POST", "/api/v1/bot/recommend", "{\"player_id\":777,\"min_stars\":0}", "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "777");
         assertEquals(200, botRec.statusCode());
         String botRecId = readJson(botRec, RecommendationResponse.class).recommendationId();
 
         assertEquals(200, send("GET", "/api/v1/recommend/iso-req/page", null, "Cookie", c777).statusCode());
-        assertEquals(422, send("GET", "/api/v1/bot/recommend/" + botRecId + "/page?limit=101", null,
-                "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "777").statusCode());
-        assertEquals(404, send("GET", "/api/v1/bot/recommend/" + botRecId + "/page", null,
-                "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "888").statusCode());
+        assertEquals(422, send("GET", "/api/v1/bot/recommend/" + botRecId + "/page?limit=101", null, "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "777").statusCode());
+        assertEquals(404, send("GET", "/api/v1/bot/recommend/" + botRecId + "/page", null, "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "888").statusCode());
     }
 
     private void seedPlayer777(String prefix) {
         scores.upsertScores(List.of(
                 new ScoreRepository.ScoreRecord(prefix + "1", 777L, "100", "ranked", 900_000L, 600, 0.985, 310.0, "S", "", "2026-12-01T00:00:00Z", "top"),
-                new ScoreRepository.ScoreRecord(prefix + "2", 777L, "101", "ranked", 880_000L, 580, 0.980, 290.0, "S", "", "2026-12-02T00:00:00Z", "top")));
+                new ScoreRepository.ScoreRecord(prefix + "2", 777L, "101", "ranked", 880_000L, 580, 0.980, 290.0, "S", "", "2026-12-02T00:00:00Z", "top"))
+        );
     }
 
     private HttpResponse<String> send(String method, String path, String body, String... headers) throws Exception {

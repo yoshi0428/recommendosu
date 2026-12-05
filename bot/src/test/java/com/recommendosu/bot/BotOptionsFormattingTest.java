@@ -103,10 +103,10 @@ class BotOptionsFormattingTest {
 
         Map<String, String> ranges = Map.of(
                 "stars", "5.5-6.5", "bpm", "180+", "pp", "300-500", "year", "2015-2022",
-                "length", "1:00-2:30", "combo", "500-1500", "ar", "<9.8", "od", "8-9.5", "cs", "3.5-4.5");
+                "length", "1:00-2:30", "combo", "500-1500", "ar", "<9.8", "od", "8-9.5", "cs", "3.5-4.5"
+        );
         RecommendationSettings full = BotOptions.buildSettings(42L, "HDDT", true, "played_recent", "ranked", ranges);
-        RecommendationSettings parsed = JsonSupport.MAPPER.treeToValue(
-                JsonSupport.MAPPER.valueToTree(full), RecommendationSettings.class);
+        RecommendationSettings parsed = JsonSupport.MAPPER.treeToValue(JsonSupport.MAPPER.valueToTree(full), RecommendationSettings.class);
         assertDoesNotThrow(parsed::normalizeAndValidate);
         assertEquals(42L, parsed.playerId);
         assertTrue(parsed.exactMods && parsed.excludeAlreadyPlayed && parsed.excludeRecentPlays);
@@ -119,8 +119,13 @@ class BotOptionsFormattingTest {
 
     @Test
     void beatmapIdParsingHandlesAllUrlFormsAndRejectsSetsAndGarbage() {
-        for (String input : List.of("129891", "https://osu.ppy.sh/b/129891", "https://osu.ppy.sh/beatmaps/129891",
-                "https://osu.ppy.sh/beatmapsets/39804#osu/129891", "https://osu.ppy.sh/p/beatmap?b=129891")) {
+        for (String input : List.of(
+                "129891",
+                "https://osu.ppy.sh/b/129891",
+                "https://osu.ppy.sh/beatmaps/129891",
+                "https://osu.ppy.sh/beatmapsets/39804#osu/129891",
+                "https://osu.ppy.sh/p/beatmap?b=129891"
+        )) {
             assertEquals("129891", BotOptions.parseBeatmapId(input));
         }
         BotOptions.OptionException setErr = assertThrows(BotOptions.OptionException.class,
@@ -147,20 +152,23 @@ class BotOptionsFormattingTest {
         assertEquals("2:05", BotOptions.formatLength(125.4));
 
         BotOptions.FormattedPredictions fp = BotOptions.formatPredictions(
-                Map.of("NM1", 0.05, "NM2", 0.80, "NM3", 0.10, "NM4", 0.03, "NM5", 0.02));
+                Map.of("NM1", 0.05, "NM2", 0.80, "NM3", 0.10, "NM4", 0.03, "NM5", 0.02)
+        );
         assertEquals("Streams", fp.bestSkill());
         assertTrue(fp.lines().contains("**`Streams`"));
 
         BotClassifyResponse longMap = new BotClassifyResponse(
                 "100", "10", "T".repeat(200), "A".repeat(100), "Mapper", "V".repeat(50),
-                "ranked", 6.5, Map.of("NM1", 0.6, "NM2", 0.1, "NM3", 0.1, "NM4", 0.1, "NM5", 0.1));
+                "ranked", 6.5, Map.of("NM1", 0.6, "NM2", 0.1, "NM3", 0.1, "NM4", 0.1, "NM5", 0.1)
+        );
         String title = BotOptions.formatBeatmapTitle(longMap);
         assertTrue(title.length() <= BotOptions.EMBED_TITLE_LIMIT && !title.contains("\\"));
 
         Recommendation fullRow = new Recommendation(
                 "129891", "39804", 1L, "Freedom Dive", "xi", "Nakagawa-Kanon", "Four Dimensions",
                 "ranked", "HD", 6.0, 4.0, 9.0, 9.3, 7.25, 2385, 222.0, null, null, 250.0, 1900,
-                600.0, 200.0, 250.0, 150.0, 0.0, 0.9, 1.0, 0.9, 0.8, 0.9);
+                600.0, 200.0, 250.0, 150.0, 0.0, 0.9, 1.0, 0.9, 0.8, 0.9
+        );
         String formatted = BotOptions.formatRecommendation(1, fullRow);
         assertTrue(formatted.contains("[xi - Freedom Dive](https://osu.ppy.sh/b/129891)"));
         assertTrue(formatted.contains("**+HD**") && formatted.contains("600pp") && formatted.contains("222 BPM"));
@@ -168,7 +176,8 @@ class BotOptionsFormattingTest {
         Recommendation sparseRow = new Recommendation(
                 "non-numeric", "1", 2L, "Test", "Art", "Map", "Hard",
                 "loved", "NM", 5.0, 4.0, 8.0, 9.0, 5.0, null, null, null, null, 90.0, 300,
-                null, null, null, null, null, 0.5, 0.5, 0.5, 0.5, 0.5);
+                null, null, null, null, null, 0.5, 0.5, 0.5, 0.5, 0.5
+        );
         String sparseFormatted = BotOptions.formatRecommendation(2, sparseRow);
         assertFalse(sparseFormatted.contains("https://osu.ppy.sh/b/") || sparseFormatted.contains("pp") || sparseFormatted.contains("BPM"));
         assertTrue(sparseFormatted.contains("**NM**"));

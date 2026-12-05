@@ -59,8 +59,7 @@ public final class BackendClient {
 
     public RecommendationPageResponse recommendationPage(String recId, long discordUserId, int offset, int limit) {
         String path = "/api/v1/bot/recommend/" + recId + "/page?offset=" + offset + "&limit=" + limit;
-        return parseJson(send("GET", path, null, Map.of(HEADER_DISCORD_USER_ID, Long.toString(discordUserId)), false),
-                RecommendationPageResponse.class);
+        return parseJson(send("GET", path, null, Map.of(HEADER_DISCORD_USER_ID, Long.toString(discordUserId)), false), RecommendationPageResponse.class);
     }
 
     public BotClassifyResponse classify(String beatmapId) {
@@ -78,8 +77,7 @@ public final class BackendClient {
     }
 
     public boolean deleteLink(long discordUserId) {
-        BotLinkDeleteResponse resp = parseJson(
-                send("DELETE", "/api/v1/bot/links/" + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
+        BotLinkDeleteResponse resp = parseJson(send("DELETE", "/api/v1/bot/links/" + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
         return resp != null && resp.deleted();
     }
 

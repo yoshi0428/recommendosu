@@ -38,20 +38,23 @@ public class FeedbackService {
     @Autowired
     public FeedbackService(
             RecommendOsuProperties props, FeedbackRepository feedbackRepo, VariantTable catalog,
-            ScoreCollector scoreCollector, OsuApiClientFactory apiClientFactory) {
+            ScoreCollector scoreCollector, OsuApiClientFactory apiClientFactory
+    ) {
         this(feedbackRepo, catalog, scoreCollector, apiClientFactory::forBackground,
                 props.isFeedbackCheckEnabled() && props.hasClientCredentials());
     }
 
     public FeedbackService(
             FeedbackRepository feedbackRepo, VariantTable catalog, ScoreCollector scoreCollector,
-            Supplier<OsuApiClient> backgroundApiSupplier) {
+            Supplier<OsuApiClient> backgroundApiSupplier
+    ) {
         this(feedbackRepo, catalog, scoreCollector, backgroundApiSupplier, false);
     }
 
     private FeedbackService(
             FeedbackRepository feedbackRepo, VariantTable catalog, ScoreCollector scoreCollector,
-            Supplier<OsuApiClient> backgroundApiSupplier, boolean scheduledCheckEnabled) {
+            Supplier<OsuApiClient> backgroundApiSupplier, boolean scheduledCheckEnabled
+    ) {
         this.feedbackRepo = feedbackRepo;
         this.catalog = catalog;
         this.scoreCollector = scoreCollector;

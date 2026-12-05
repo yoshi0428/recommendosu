@@ -15,7 +15,8 @@ public final class ClassifierInfluence {
 
     public static Map<String, Double> getPlayerCategoryPreferences(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores,
-            double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight) {
+            double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight
+    ) {
         if (playerScores.isEmpty()) {
             return Map.of();
         }

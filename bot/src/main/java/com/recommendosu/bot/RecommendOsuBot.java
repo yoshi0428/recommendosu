@@ -364,8 +364,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
             int end = Math.min(start + RECOMMENDATIONS_PER_PAGE, totalCount);
             if (!(chunkOffset <= start && end <= chunkOffset + chunkRows.size())) {
                 int newChunkOffset = start - (start % RECOMMENDATION_CHUNK_SIZE);
-                RecommendationPageResponse chunk = backend.recommendationPage(
-                        recommendationId, ownerId, newChunkOffset, RECOMMENDATION_CHUNK_SIZE);
+                RecommendationPageResponse chunk = backend.recommendationPage(recommendationId, ownerId, newChunkOffset, RECOMMENDATION_CHUNK_SIZE);
                 chunkOffset = newChunkOffset;
                 chunkRows = chunk.recommendations() == null ? List.of() : chunk.recommendations();
             }

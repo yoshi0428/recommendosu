@@ -22,10 +22,8 @@ public final class BotHelp {
             new Example(Map.of(), "Your recommendations with the website's default settings"),
             new Example(ordered("user", "peppy"), "Recommendations for another player"),
             new Example(ordered("stars", "6-6.5", "mods", "HDDT"), "6 to 6.5 stars, as HD, DT or HDDT"),
-            new Example(ordered("mods", "HR", "exact_mods", true, "bpm", "200+", "length", "<2:00"),
-                    "Exactly HR, 200 BPM or more, 2 minutes or shorter"),
-            new Example(ordered("pp", "400+", "hide", "Already played and recent plays"),
-                    "Maps worth 400 pp or more, without any you've played"),
+            new Example(ordered("mods", "HR", "exact_mods", true, "bpm", "200+", "length", "<2:00"), "Exactly HR, 200 BPM or more, 2 minutes or shorter"),
+            new Example(ordered("pp", "400+", "hide", "Already played and recent plays"), "Maps worth 400 pp or more, without any you've played"),
             new Example(ordered("status", "Loved", "year", "2015-2020"), "Loved maps from 2015 to 2020"),
             new Example(ordered("mods", "~FL -DT", "ar", "<9.5"), "Allow FL, leave out DT, AR 9.5 or lower")
     );

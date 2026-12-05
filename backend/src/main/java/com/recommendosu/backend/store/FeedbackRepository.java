@@ -71,8 +71,8 @@ public class FeedbackRepository {
     }
 
     private static boolean matchAndRecordPlay(
-            PreparedStatement findPlay, PreparedStatement updateEvent,
-            long eventId, long playerId, String beatmapId, Instant createdAt, Duration playWindow) throws SQLException {
+            PreparedStatement findPlay, PreparedStatement updateEvent, long eventId, long playerId, String beatmapId, Instant createdAt, Duration playWindow
+    ) throws SQLException {
         SqliteStore.bindArgs(findPlay, playerId, beatmapId,
                 SqliteStore.isoUtc(createdAt), SqliteStore.isoUtc(createdAt.plus(playWindow)));
         try (ResultSet playRs = findPlay.executeQuery()) {

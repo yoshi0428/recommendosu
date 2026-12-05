@@ -14,7 +14,8 @@ public final class RateLimiter {
 
     // Steady-state refill rate leaves headroom for REQUEST_BURST within each 60-second window.
     public static final RateLimiter SHARED = new RateLimiter(
-            REQUEST_BURST, 60.0 / (REQUESTS_PER_MINUTE - REQUEST_BURST), 2.0);
+            REQUEST_BURST, 60.0 / (REQUESTS_PER_MINUTE - REQUEST_BURST), 2.0
+    );
 
     private final int burst;
     private final double intervalSeconds, backgroundIdleSeconds;

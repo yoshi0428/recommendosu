@@ -50,7 +50,8 @@ public class PlayedMapsSyncWorker {
 
     @Autowired
     public PlayedMapsSyncWorker(
-            RecommendOsuProperties props, PlayedBeatmapRepository playedBeatmaps, OsuApiClientFactory apiClientFactory) {
+            RecommendOsuProperties props, PlayedBeatmapRepository playedBeatmaps, OsuApiClientFactory apiClientFactory
+    ) {
         this(playedBeatmaps, apiClientFactory::forBackground, props.isPlayedMapsSyncEnabled() && props.hasClientCredentials());
     }
 

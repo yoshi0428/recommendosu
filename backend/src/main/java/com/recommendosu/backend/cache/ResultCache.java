@@ -83,8 +83,7 @@ public class ResultCache {
         }
 
         if (searchHit == null) {
-            BeatmapSearchIndex.FilterResult filtered =
-                    baseRows.table().searchIndex().filterRows(baseRows, normalizedQuery);
+            BeatmapSearchIndex.FilterResult filtered = baseRows.table().searchIndex().filterRows(baseRows, normalizedQuery);
             searchHit = new CachedSearch(normalizedQuery, filtered.rows(), filtered.positions());
             synchronized (this) {
                 if (results.get(recommendationId) == entry) {
@@ -95,7 +94,8 @@ public class ResultCache {
         return new PageResult(
                 searchHit.rows().size(),
                 searchHit.rows().slice(offset, limit),
-                slicePositions(searchHit.positions(), offset, limit));
+                slicePositions(searchHit.positions(), offset, limit)
+        );
     }
 
     private static List<Integer> slicePositions(int[] positions, int offset, int limit) {

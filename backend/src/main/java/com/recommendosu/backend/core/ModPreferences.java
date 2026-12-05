@@ -23,7 +23,8 @@ public final class ModPreferences {
 
     public static Map<String, Double> getPlayerModPreferences(
             long playerId, List<ScoreRepository.PlayerScore> playerScores,
-            double topWeight, double recentWeight, double ppWeight) {
+            double topWeight, double recentWeight, double ppWeight
+    ) {
         Map<String, Double> preferences = new HashMap<>();
         for (ScoreRepository.PlayerScore score : playerScores) {
             if (score.isFail()) {
@@ -64,13 +65,15 @@ public final class ModPreferences {
 
     public static Map<String, Double> getPreferredMods(
             long playerId, List<ScoreRepository.PlayerScore> playerScores,
-            double topWeight, double recentWeight, double ppWeight) {
+            double topWeight, double recentWeight, double ppWeight
+    ) {
         return getPreferredMods(playerId, playerScores, topWeight, recentWeight, ppWeight, 0.0);
     }
 
     public static Map<String, Double> getPreferredMods(
             long playerId, List<ScoreRepository.PlayerScore> playerScores,
-            double topWeight, double recentWeight, double ppWeight, double minPreference) {
+            double topWeight, double recentWeight, double ppWeight, double minPreference
+    ) {
         Map<String, Double> normalized = normalizeModPreferences(
                 getPlayerModPreferences(playerId, playerScores, topWeight, recentWeight, ppWeight));
         if (minPreference <= 0.0) {

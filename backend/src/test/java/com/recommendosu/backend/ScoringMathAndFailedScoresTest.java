@@ -65,16 +65,12 @@ class ScoringMathAndFailedScoresTest {
     @Test
     void classifierScoreRewardsMatchingCategoryAndHandlesMissingData() throws Exception {
         try (TestCatalogBuilder db = new TestCatalogBuilder(tempDir)) {
-            db.addBeatmap("10", 5.0, 180.0, 9.0, 8.0, 4.0, "ranked", 2020,
-                    TestCatalogBuilder.DEFAULT_MODS, new double[]{0.05, 0.80, 0.05, 0.05, 0.05}, null, 120.0);
-            db.addBeatmap("11", 5.0, 180.0, 9.0, 8.0, 4.0, "ranked", 2020,
-                    TestCatalogBuilder.DEFAULT_MODS, new double[]{0.80, 0.05, 0.05, 0.05, 0.05}, null, 120.0);
-            db.addBeatmap("12", 5.0, 180.0, 9.0, 8.0, 4.0, "ranked", 2020,
-                    TestCatalogBuilder.DEFAULT_MODS, null, null, 120.0);
+            db.addBeatmap("10", 5.0, 180.0, 9.0, 8.0, 4.0, "ranked", 2020, TestCatalogBuilder.DEFAULT_MODS, new double[]{0.05, 0.80, 0.05, 0.05, 0.05}, null, 120.0);
+            db.addBeatmap("11", 5.0, 180.0, 9.0, 8.0, 4.0, "ranked", 2020, TestCatalogBuilder.DEFAULT_MODS, new double[]{0.80, 0.05, 0.05, 0.05, 0.05}, null, 120.0);
+            db.addBeatmap("12", 5.0, 180.0, 9.0, 8.0, 4.0, "ranked", 2020, TestCatalogBuilder.DEFAULT_MODS, null, null, 120.0);
             VariantTable table = db.loadTable();
 
-            double[] scores = ClassifierInfluence.calculateClassifierScores(
-                    table, Map.of("NM1", 0.05, "NM2", 0.80, "NM3", 0.05, "NM4", 0.05, "NM5", 0.05));
+            double[] scores = ClassifierInfluence.calculateClassifierScores(table, Map.of("NM1", 0.05, "NM2", 0.80, "NM3", 0.05, "NM4", 0.05, "NM5", 0.05));
             assertTrue(scores[table.beatmapCodeById.get("10")] > scores[table.beatmapCodeById.get("11")]);
             assertEquals(0.0, scores[table.beatmapCodeById.get("12")], 1e-9);
         }
@@ -83,8 +79,7 @@ class ScoringMathAndFailedScoresTest {
     @Test
     void failedPlaysChangeNoProfileButStillCountAsPlayed() throws Exception {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
-            db.addBeatmap("20", 8.5, 250.0, 10.0, 9.5, 4.0, "ranked", 2020,
-                    TestCatalogBuilder.DEFAULT_MODS, new double[]{0.0, 0.0, 0.0, 0.0, 1.0}, null, 120.0);
+            db.addBeatmap("20", 8.5, 250.0, 10.0, 9.5, 4.0, "ranked", 2020, TestCatalogBuilder.DEFAULT_MODS, new double[]{0.0, 0.0, 0.0, 0.0, 1.0}, null, 120.0);
             VariantTable table = db.loadTable();
 
             List<ScoreRepository.PlayerScore> before = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);

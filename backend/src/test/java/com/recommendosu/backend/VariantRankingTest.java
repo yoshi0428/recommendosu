@@ -86,9 +86,7 @@ class VariantRankingTest {
 
             assertEquals(List.of("11"), rankIds(table, sim, Map.of(), nmSettings(s -> s.beatmapStatus = "loved")));
             assertEquals(List.of("12"), rankIds(table, sim, Map.of(), nmSettings(s -> { s.minYear = 2009; s.maxYear = 2012; })));
-            assertEquals(List.of("10"), rankIds(table, sim, Map.of(), nmSettings(s -> {
-                s.minStars = 4.9; s.maxStars = 5.5; s.minBpm = 180.0; s.maxBpm = 188.0;
-            })));
+            assertEquals(List.of("10"), rankIds(table, sim, Map.of(), nmSettings(s -> { s.minStars = 4.9; s.maxStars = 5.5; s.minBpm = 180.0; s.maxBpm = 188.0; })));
         }
     }
 
@@ -151,8 +149,7 @@ class VariantRankingTest {
             assertEquals(3, recs.size());
             for (int i = 0; i < recs.size(); i++) {
                 Recommendation r = recs.get(i);
-                double expected = 0.50 * r.contentSimilarity() + 0.05 * r.modPreference()
-                        + 0.25 * r.difficultyScore() + 0.20 * r.classifierScore();
+                double expected = 0.50 * r.contentSimilarity() + 0.05 * r.modPreference() + 0.25 * r.difficultyScore() + 0.20 * r.classifierScore();
                 assertEquals(expected, r.finalScore(), 1e-6);
                 if (i > 0) {
                     assertTrue(recs.get(i - 1).finalScore() >= r.finalScore());
@@ -162,14 +159,12 @@ class VariantRankingTest {
             RecommendationSettings badRange = new RecommendationSettings();
             badRange.minStars = 7.0;
             badRange.maxStars = 5.0;
-            assertThrows(IllegalArgumentException.class, () ->
-                    VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, badRange, null));
+            assertThrows(IllegalArgumentException.class, () -> VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, badRange, null));
 
             double[] emptySim = new double[table.beatmapCount];
             Arrays.fill(emptySim, Double.NaN);
             assertEquals(0, VariantRanking.rankVariants(table, emptySim, modPrefs, profile, catPrefs, s, null).size());
-            assertThrows(ContentSimilarity.CancellationException.class, () ->
-                    VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, s, new AtomicBoolean(true)));
+            assertThrows(ContentSimilarity.CancellationException.class, () -> VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, s, new AtomicBoolean(true)));
         }
     }
 
@@ -183,9 +178,11 @@ class VariantRankingTest {
             sim[table.beatmapCodeById.get("10")] = 0.5;
             sim[table.beatmapCodeById.get("11")] = 0.9;
 
-            RecommendationSettings s = nmSettings(cfg -> cfg.recommendationConfig = new RecommendationConfig(
-                    Map.of("content", 0.0, "mod_preference", 0.0, "difficulty", 1.0, "classifier", 0.0),
-                    List.of("final_score", "content_similarity")));
+            RecommendationSettings s = nmSettings(cfg ->
+                    cfg.recommendationConfig = new RecommendationConfig(
+                            Map.of("content", 0.0, "mod_preference", 0.0, "difficulty", 1.0, "classifier", 0.0), List.of("final_score", "content_similarity")
+                    )
+            );
             List<Recommendation> recs = VariantRanking.rankVariants(table, sim, Map.of(), Map.of(), Map.of(), s, null).slice(0, 2);
             assertEquals(recs.get(0).finalScore(), recs.get(1).finalScore(), 1e-12);
             assertEquals(List.of("11", "10"), recs.stream().map(Recommendation::beatmapId).toList());

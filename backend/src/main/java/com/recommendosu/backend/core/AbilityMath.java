@@ -45,7 +45,8 @@ public final class AbilityMath {
 
     public static double getAbilityScoreWeight(
             String source, Double pp, String createdAt, double recencyHalfLifeDays,
-            double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight) {
+            double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight
+    ) {
         double weight = getRecencyWeight(createdAt, recencyHalfLifeDays);
         if (isTopSource(source)) {
             weight *= abilityTopWeight;

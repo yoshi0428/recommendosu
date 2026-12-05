@@ -28,16 +28,16 @@ public final class BotOptions {
             "played", new HideFlags(true, false),
             "played_recent", new HideFlags(true, true),
             "recent", new HideFlags(false, true),
-            "none", new HideFlags(false, false));
+            "none", new HideFlags(false, false)
+    );
     public static final Map<String, String> HIDE_CHOICES = orderedMap(
             "Already played", "played",
             "Already played and recent plays", "played_recent",
             "Recent plays only", "recent",
-            "Nothing", "none");
-    public static final Map<String, String> STATUS_CHOICES = orderedMap(
-            "All", "all", "Ranked", "ranked", "Loved", "loved");
-    public static final List<String> RANGE_FILTER_NAMES = List.of(
-            "year", "stars", "bpm", "pp", "cs", "ar", "od", "length", "combo");
+            "Nothing", "none"
+    );
+    public static final Map<String, String> STATUS_CHOICES = orderedMap("All", "all", "Ranked", "ranked", "Loved", "loved");
+    public static final List<String> RANGE_FILTER_NAMES = List.of("year", "stars", "bpm", "pp", "cs", "ar", "od", "length", "combo");
     public static final int EMBED_TITLE_LIMIT = BotChangelog.TITLE_LIMIT;
 
     private static final int PRE_TRUNCATE_SCALE = 9; // Suppresses float artifacts (e.g. 9.299999999999999 -> 9.3) before truncating.
@@ -47,11 +47,15 @@ public final class BotOptions {
             Pattern.compile("osu\\.ppy\\.sh/(?:b|beatmaps)/(\\d+)"),
             Pattern.compile("osu\\.ppy\\.sh/beatmapsets/\\d+/?#\\w+/(\\d+)"),
             Pattern.compile("osu\\.ppy\\.sh/p/beatmap\\?b=(\\d+)"));
+
     private static final Pattern MARKDOWN_SPECIAL = Pattern.compile(
-            "([\\\\*_~`|])|^(>(?:>>)?\\s|#{1,3}|\\s*-)", Pattern.MULTILINE);
+            "([\\\\*_~`|])|^(>(?:>>)?\\s|#{1,3}|\\s*-)", Pattern.MULTILINE
+    );
+
     // Lookalike glyphs substituted inside markdown link labels where backslash escapes break rendering.
     private static final Map<Character, Character> MARKDOWN_LOOKALIKES = Map.of(
-            '*', '\u2217', '_', '\uff3f', '~', '\u223c', '|', '\u01c0', '`', '\u02cb');
+            '*', '\u2217', '_', '\uff3f', '~', '\u223c', '|', '\u01c0', '`', '\u02cb'
+    );
 
     public static final class OptionException extends IllegalArgumentException {
         public OptionException(String message) { super(message); }
@@ -157,7 +161,8 @@ public final class BotOptions {
             }
             bounds = new RangeBounds(
                     lowText.isEmpty() ? null : parseBoundOrThrow(name, text, lowText),
-                    highText.isEmpty() ? null : parseBoundOrThrow(name, text, highText));
+                    highText.isEmpty() ? null : parseBoundOrThrow(name, text, highText)
+            );
         } else if ("year".equals(name)) {
             Number year = parseBoundOrThrow(name, text, compact);
             bounds = new RangeBounds(year, year);
@@ -233,8 +238,7 @@ public final class BotOptions {
         return minutes * 60.0 + seconds;
     }
 
-    public static RecommendationSettings buildSettings(
-            Long playerId, String mods, Boolean exactMods, String hide, String status, Map<String, String> ranges) {
+    public static RecommendationSettings buildSettings(Long playerId, String mods, Boolean exactMods, String hide, String status, Map<String, String> ranges) {
         RecommendationSettings s = new RecommendationSettings();
         s.playerId = playerId;
 
@@ -309,8 +313,7 @@ public final class BotOptions {
     // ── Markdown & stat formatting ─────────────────────────────────────────────
 
     public static String escapeMarkdown(String text) {
-        return (text == null || text.isEmpty()) ? ""
-                : MARKDOWN_SPECIAL.matcher(text).replaceAll(m -> Matcher.quoteReplacement("\\" + m.group(0)));
+        return (text == null || text.isEmpty()) ? "" : MARKDOWN_SPECIAL.matcher(text).replaceAll(m -> Matcher.quoteReplacement("\\" + m.group(0)));
     }
 
     public static String beatmapUrl(String beatmapId) {
@@ -371,8 +374,7 @@ public final class BotOptions {
         stats.add(formatLength(row.lengthSeconds()));
         stats.add("AR" + truncateDecimals(row.ar(), 2) + " OD" + truncateDecimals(row.od(), 2) + " CS" + truncateDecimals(row.circleSize(), 2));
         stats.add("by " + escapeMarkdown(row.creator()));
-        return "**" + rank + ".** " + name + " [" + escapeMarkdown(row.version()) + "] **" + mods + "**\n"
-                + String.join(" \u00b7 ", stats);
+        return "**" + rank + ".** " + name + " [" + escapeMarkdown(row.version()) + "] **" + mods + "**\n" + String.join(" \u00b7 ", stats);
     }
 
     public static String probabilityBar(double probability, int width) {

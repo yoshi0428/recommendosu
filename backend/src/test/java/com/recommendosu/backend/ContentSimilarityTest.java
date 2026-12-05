@@ -76,10 +76,8 @@ class ContentSimilarityTest {
             db.addBeatmap(11, 7.0, 180.0);
             db.addScore(100L, 1, "", "top", 250.0);
 
-            Map<String, Double> starHeavy = simMap(db, Set.of("1"), null,
-                    Map.of("star_rating", 10.0, "bpm", 0.0, "pp_aim", 0.0, "pp_speed", 0.0, "pp_acc", 0.0));
-            Map<String, Double> bpmHeavy = simMap(db, Set.of("1"), null,
-                    Map.of("star_rating", 0.0, "bpm", 10.0, "pp_aim", 0.0, "pp_speed", 0.0, "pp_acc", 0.0));
+            Map<String, Double> starHeavy = simMap(db, Set.of("1"), null, Map.of("star_rating", 10.0, "bpm", 0.0, "pp_aim", 0.0, "pp_speed", 0.0, "pp_acc", 0.0));
+            Map<String, Double> bpmHeavy = simMap(db, Set.of("1"), null, Map.of("star_rating", 0.0, "bpm", 10.0, "pp_aim", 0.0, "pp_speed", 0.0, "pp_acc", 0.0));
             assertTrue(starHeavy.get("10") > starHeavy.get("11"));
             assertTrue(bpmHeavy.get("11") > bpmHeavy.get("10"));
         }
@@ -89,8 +87,7 @@ class ContentSimilarityTest {
     void nonFiniteOrNullBpmDoesNotPoisonSimilarity() throws Exception {
         try (TestCatalogBuilder db = new TestCatalogBuilder(tempDir)) {
             db.addBeatmap(1, 5.0, 180.0);
-            db.addBeatmap("10", 5.1, null, 9.0, 8.0, 4.0, "ranked", 2020,
-                    TestCatalogBuilder.DEFAULT_MODS, new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, null, 120.0);
+            db.addBeatmap("10", 5.1, null, 9.0, 8.0, 4.0, "ranked", 2020, TestCatalogBuilder.DEFAULT_MODS, new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, null, 120.0);
             db.addBeatmap(11, 5.2, 185.0);
             db.addScore(100L, 1, "", "top", 250.0);
 

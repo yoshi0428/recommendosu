@@ -46,7 +46,8 @@ public class BotController {
 
     public BotController(
             VariantTable catalog, DiscordLinkRepository discordLinks, OsuApiClientFactory apiClientFactory,
-            RecommenderService recommenderService, ResultCache resultCache, RecommendOsuProperties properties) {
+            RecommenderService recommenderService, ResultCache resultCache, RecommendOsuProperties properties
+    ) {
         this.catalog = catalog;
         this.discordLinks = discordLinks;
         this.apiClientFactory = apiClientFactory;
@@ -70,7 +71,8 @@ public class BotController {
     public RecommendationResponse recommend(
             @RequestBody(required = false) RecommendationSettings body,
             @RequestHeader(name = "X-Discord-User-Id", required = false) String discordUserIdHeader,
-            @RequestHeader(name = "X-Linked-Player", defaultValue = "false") boolean linkedPlayer) {
+            @RequestHeader(name = "X-Linked-Player", defaultValue = "false") boolean linkedPlayer
+    ) {
         long discordUserId = parseDiscordUserId(discordUserIdHeader);
         RecommendationSettings settings = body != null ? body : new RecommendationSettings();
         if (settings.playerId == null) {
@@ -79,8 +81,7 @@ public class BotController {
         VariantTable.VariantRows rows = recommenderService.recommendForBot(settings, updateScoresOnline, linkedPlayer);
         String recommendationId = UUID.randomUUID().toString().replace("-", "");
         resultCache.store(recommendationId, "discord:" + discordUserId, rows);
-        return new RecommendationResponse(
-                recommendationId, settings.playerId, rows.size(), 0, rows.slice(0, DEFAULT_PAGE_SIZE));
+        return new RecommendationResponse(recommendationId, settings.playerId, rows.size(), 0, rows.slice(0, DEFAULT_PAGE_SIZE));
     }
 
     @GetMapping("/recommend/{recommendationId}/page")
@@ -88,16 +89,15 @@ public class BotController {
             @PathVariable("recommendationId") String recommendationId,
             @RequestHeader(name = "X-Discord-User-Id", required = false) String discordUserIdHeader,
             @RequestParam(name = "offset", defaultValue = "0") int offset,
-            @RequestParam(name = "limit", defaultValue = "50") int limit) {
+            @RequestParam(name = "limit", defaultValue = "50") int limit
+    ) {
         long discordUserId = parseDiscordUserId(discordUserIdHeader);
         RecommendController.validatePageRequest(offset, limit, MAX_PAGE_SIZE);
-        ResultCache.PageResult page = resultCache.getPage(
-                recommendationId, "discord:" + discordUserId, null, offset, limit);
+        ResultCache.PageResult page = resultCache.getPage(recommendationId, "discord:" + discordUserId, null, offset, limit);
         if (page == null) {
             throw new ApiHttpException(HttpStatus.NOT_FOUND, "These recommendations expired. Run /rec again.");
         }
-        return new RecommendationPageResponse(
-                recommendationId, page.totalCount(), offset, page.recommendations(), null);
+        return new RecommendationPageResponse(recommendationId, page.totalCount(), offset, page.recommendations(), null);
     }
 
     @GetMapping("/classify/{beatmapId}")
@@ -121,8 +121,7 @@ public class BotController {
     }
 
     @PutMapping("/links/{discordUserId}")
-    public BotPlayerResponse setLink(
-            @PathVariable("discordUserId") long discordUserId, @RequestBody BotLinkRequest body) {
+    public BotPlayerResponse setLink(@PathVariable("discordUserId") long discordUserId, @RequestBody BotLinkRequest body) {
         return discordLinks.setDiscordLink(discordUserId, body.playerId(), body.username());
     }
 

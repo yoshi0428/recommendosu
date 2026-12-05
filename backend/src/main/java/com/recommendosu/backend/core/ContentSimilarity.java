@@ -101,7 +101,8 @@ public final class ContentSimilarity {
     public static double[] buildSeedSimilarityArray(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, Set<String> playedBeatmapIds,
             Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed,
-            String statusFilter, AtomicBoolean cancelled) {
+            String statusFilter, AtomicBoolean cancelled
+    ) {
         long startNs = System.nanoTime();
         double[] bestByBm = new double[table.beatmapCount];
         Arrays.fill(bestByBm, Double.NaN);
@@ -110,8 +111,7 @@ public final class ContentSimilarity {
         if (seedCodes.length == 0) {
             return bestByBm;
         }
-        int[] candCodes = collectNmBeatmapCodes(
-                table, statusFilter, buildExcludedMask(table, playedBeatmapIds, excludeAlreadyPlayed));
+        int[] candCodes = collectNmBeatmapCodes(table, statusFilter, buildExcludedMask(table, playedBeatmapIds, excludeAlreadyPlayed));
         if (candCodes.length == 0) {
             return bestByBm;
         }
@@ -146,9 +146,9 @@ public final class ContentSimilarity {
 
     public static Map<String, Double> buildSeedSimilarityMap(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, Set<String> playedBeatmapIds,
-            Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed, String statusFilter) {
-        double[] arr = buildSeedSimilarityArray(
-                table, playerScores, playedBeatmapIds, topK, featureWeights, excludeAlreadyPlayed, statusFilter, null);
+            Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed, String statusFilter
+    ) {
+        double[] arr = buildSeedSimilarityArray(table, playerScores, playedBeatmapIds, topK, featureWeights, excludeAlreadyPlayed, statusFilter, null);
         Map<String, Double> out = new HashMap<>();
         for (int bm = 0; bm < arr.length; bm++) {
             if (!Double.isNaN(arr[bm])) {
@@ -226,7 +226,8 @@ public final class ContentSimilarity {
 
     private static void scanTopKPerSeed(
             float[] seedVecs, int seedCount, float[] candVecs, int candCount, int topK,
-            double[] bestCandSim, AtomicBoolean cancelled) {
+            double[] bestCandSim, AtomicBoolean cancelled
+    ) {
         int k = Math.min(topK, candCount);
         TopKMaxHeap[] heaps = new TopKMaxHeap[seedCount];
         IntStream.range(0, seedCount).parallel().forEach(s -> {
@@ -257,7 +258,8 @@ public final class ContentSimilarity {
     private static float squaredDistance10(
             float[] vecs, int base,
             float v0, float v1, float v2, float v3, float v4,
-            float v5, float v6, float v7, float v8, float v9) {
+            float v5, float v6, float v7, float v8, float v9
+    ) {
         float d0 = vecs[base] - v0, d1 = vecs[base + 1] - v1, d2 = vecs[base + 2] - v2;
         float d3 = vecs[base + 3] - v3, d4 = vecs[base + 4] - v4, d5 = vecs[base + 5] - v5;
         float d6 = vecs[base + 6] - v6, d7 = vecs[base + 7] - v7, d8 = vecs[base + 8] - v8;
@@ -344,8 +346,7 @@ public final class ContentSimilarity {
         int count = 0;
         for (int bm = 0; bm < table.beatmapCount; bm++) {
             int nmRow = nmRows[bm];
-            if (nmRow >= 0 && (excludedMask == null || !excludedMask[bm])
-                    && (statusCode < 0 || Byte.toUnsignedInt(statuses[nmRow]) == statusCode)) {
+            if (nmRow >= 0 && (excludedMask == null || !excludedMask[bm]) && (statusCode < 0 || Byte.toUnsignedInt(statuses[nmRow]) == statusCode)) {
                 matched[count++] = bm;
             }
         }

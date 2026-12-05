@@ -83,8 +83,7 @@ public class OsuOAuthService {
 
     public TokenPayload refreshAccessToken(String refreshToken) {
         requireOAuthConfig();
-        return parseTokenPayload(requestToken(Map.of(
-                "refresh_token", refreshToken, "grant_type", "refresh_token")), refreshToken);
+        return parseTokenPayload(requestToken(Map.of("refresh_token", refreshToken, "grant_type", "refresh_token")), refreshToken);
     }
 
     public String getAccessToken(String sessionId) {
@@ -107,8 +106,7 @@ public class OsuOAuthService {
             }
             log.info("osu! rejected the refresh token of a session. Ending the session.");
             sessionTokens.deleteSession(sessionId);
-            throw new OsuAuthorizationRevokedException(
-                    "Your osu! authorization expired or was revoked. Please log in again.", exc);
+            throw new OsuAuthorizationRevokedException("Your osu! authorization expired or was revoked. Please log in again.", exc);
         }
         sessionTokens.updateTokens(sessionId, refreshed.accessToken(), refreshed.refreshToken(), refreshed.expiresIn());
         return refreshed.accessToken();
@@ -120,10 +118,8 @@ public class OsuOAuthService {
             if (!config.hasClientCredentials()) {
                 throw new IllegalStateException("Missing OSU_CLIENT_ID or OSU_CLIENT_SECRET");
             }
-            TokenPayload payload = parseTokenPayload(
-                    requestToken(Map.of("grant_type", "client_credentials", "scope", "public")), "");
-            cachedAppToken = new CachedAppToken(
-                    payload.accessToken(), now.plus(payload.expiresIn()).minus(TOKEN_EXPIRY_BUFFER));
+            TokenPayload payload = parseTokenPayload(requestToken(Map.of("grant_type", "client_credentials", "scope", "public")), "");
+            cachedAppToken = new CachedAppToken(payload.accessToken(), now.plus(payload.expiresIn()).minus(TOKEN_EXPIRY_BUFFER));
             log.info("Authenticated with osu! API (client credentials).");
         }
         return cachedAppToken.token();

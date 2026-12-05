@@ -23,8 +23,7 @@ import java.util.Optional;
 public final class SqliteStore {
     private static final int BUSY_TIMEOUT_MS = 60_000;
     private static final SecureRandom RNG = new SecureRandom();
-    private static final DateTimeFormatter ISO_UTC =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter ISO_UTC = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
 
     private static final List<String> SCHEMA_DDL = List.of(
             "CREATE TABLE IF NOT EXISTS sessions (session_id TEXT PRIMARY KEY, player_id INTEGER NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL)",

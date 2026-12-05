@@ -49,7 +49,8 @@ final class VariantTableCache {
 
     private record CacheHeader(
             int magic, int version, long dbSize, long dbMtimeNs, long dbInode,
-            int rowCount, int beatmapCount, long metadataBytes) {
+            int rowCount, int beatmapCount, long metadataBytes
+    ) {
         static CacheHeader read(MemorySegment seg) {
             SegmentCursor c = new SegmentCursor(seg, 0);
             return new CacheHeader(c.getInt(), c.getInt(), c.getLong(), c.getLong(), c.getLong(),
@@ -82,16 +83,14 @@ final class VariantTableCache {
         try {
             DbFingerprint fp = fingerprintOf(dbPath);
             byte[] metaBytes = serializeMetadata(table);
-            long totalBytes = HEADER_BYTES + table.rowCount * (BATCH1_ROW_BYTES + BATCH2_ROW_BYTES)
-                    + table.beatmapCount * BATCH3_BM_BYTES + metaBytes.length;
+            long totalBytes = HEADER_BYTES + table.rowCount * (BATCH1_ROW_BYTES + BATCH2_ROW_BYTES) + table.beatmapCount * BATCH3_BM_BYTES + metaBytes.length;
 
-            try (FileChannel ch = FileChannel.open(tmp,
-                    StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE,
-                    StandardOpenOption.TRUNCATE_EXISTING);
-                 Arena arena = Arena.ofConfined()) {
+            try (
+                    FileChannel ch = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+                    Arena arena = Arena.ofConfined()
+            ) {
                 MemorySegment seg = ch.map(FileChannel.MapMode.READ_WRITE, 0, totalBytes, arena);
-                new CacheHeader(CACHE_MAGIC, CACHE_VERSION, fp.size(), fp.mtimeNs(), fp.inode(),
-                        table.rowCount, table.beatmapCount, metaBytes.length).write(seg);
+                new CacheHeader(CACHE_MAGIC, CACHE_VERSION, fp.size(), fp.mtimeNs(), fp.inode(), table.rowCount, table.beatmapCount, metaBytes.length).write(seg);
 
                 double[] flatPreds = new double[table.beatmapCount * NM_COUNT];
                 for (int bm = 0; bm < table.beatmapCount; bm++) {
@@ -137,8 +136,10 @@ final class VariantTableCache {
         long startNs = System.nanoTime();
         try {
             DbFingerprint expected = fingerprintOf(dbPath);
-            try (FileChannel ch = FileChannel.open(cachePath, StandardOpenOption.READ);
-                 Arena arena = Arena.ofShared()) {
+            try (
+                    FileChannel ch = FileChannel.open(cachePath, StandardOpenOption.READ);
+                    Arena arena = Arena.ofShared()
+            ) {
                 long fileSize = ch.size();
                 if (fileSize < HEADER_BYTES) {
                     log.info("Catalog cache {} truncated; rebuilding from SQLite.", cachePath.getFileName());
@@ -172,7 +173,8 @@ final class VariantTableCache {
     }
 
     private static VariantTable readMappedTable(
-            MemorySegment seg, int rows, int bms, long batch2Off, long batch3Off, long metaOff, int metaLen) throws IOException {
+            MemorySegment seg, int rows, int bms, long batch2Off, long batch3Off, long metaOff, int metaLen
+    ) throws IOException {
         long[] variantIds = new long[rows];
         int[] beatmapCodes = new int[rows], beatmapsetCodes = new int[rows], maxCombo = new int[rows], objectCount = new int[rows];
         byte[] modCodes = new byte[rows], statusCodes = new byte[rows];
@@ -187,9 +189,11 @@ final class VariantTableCache {
         var batch1 = CompletableFuture.runAsync(() -> new SegmentCursor(seg, HEADER_BYTES)
                 .get(variantIds).get(beatmapCodes).get(beatmapsetCodes).get(modCodes)
                 .get(statusCodes).get(year).get(hpDrain).get(circleSize).get(od).get(ar));
+
         var batch2 = CompletableFuture.runAsync(() -> new SegmentCursor(seg, batch2Off)
                 .get(starRating).get(maxCombo).get(bpm).get(lengthSeconds).get(objectCount)
                 .get(pp).get(ppAim).get(ppSpeed).get(ppAcc).get(ppFlashlight));
+
         var batch3 = CompletableFuture.runAsync(() -> {
             double[] flatPreds = new double[bms * NM_COUNT];
             new SegmentCursor(seg, batch3Off).get(flatPreds).get(hasPred).get(hasComplete).get(nmRows);
@@ -277,8 +281,8 @@ final class VariantTableCache {
                 bmIdx.put(beatmapIds[i], i);
             }
             var dicts = new VariantTable.BeatmapDictionaries(
-                    beatmapIds, beatmapsetIds, modNames, statusNames, Map.copyOf(bmIdx),
-                    titles, artists, creators, versions);
+                    beatmapIds, beatmapsetIds, modNames, statusNames, Map.copyOf(bmIdx), titles, artists, creators, versions
+            );
             return new MetaPayload(dicts, new ContentSimilarity.ReferenceScaling(means, stds), searchIndex);
         }
     }

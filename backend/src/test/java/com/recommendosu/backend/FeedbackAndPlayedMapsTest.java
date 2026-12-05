@@ -100,8 +100,7 @@ class FeedbackAndPlayedMapsTest {
             calls.incrementAndGet();
             if (Integer.parseInt(params.getOrDefault("offset", "0")) == 0) {
                 String items = IntStream.range(0, 100)
-                        .mapToObj(i -> "{\"beatmap_id\":" + (1000 + i) + ",\"count\":" + (i + 1)
-                                + ",\"beatmap\":{\"mode\":\"" + (i == 99 ? "taiko" : "osu") + "\"}}")
+                        .mapToObj(i -> "{\"beatmap_id\":" + (1000 + i) + ",\"count\":" + (i + 1) + ",\"beatmap\":{\"mode\":\"" + (i == 99 ? "taiko" : "osu") + "\"}}")
                         .collect(Collectors.joining(",", "[", "]"));
                 return json(items);
             }
@@ -114,8 +113,7 @@ class FeedbackAndPlayedMapsTest {
         assertEquals(new PlayedMapsSyncWorker.SyncOutcome.Skipped(), worker.syncPlayer(api, 42L));
         assertEquals(2, calls.get());
 
-        Set<String> played = playedRepo.loadPlayedBeatmapIds(42L, List.of(
-                new ScoreRepository.PlayerScore("9999", "", "top", 200.0, "2026-10-01T00:00:00Z", "S")));
+        Set<String> played = playedRepo.loadPlayedBeatmapIds(42L, List.of(new ScoreRepository.PlayerScore("9999", "", "top", 200.0, "2026-10-01T00:00:00Z", "S")));
         assertTrue(played.contains("1000") && played.contains("2000") && played.contains("9999"));
         assertFalse(played.contains("1099"));
 

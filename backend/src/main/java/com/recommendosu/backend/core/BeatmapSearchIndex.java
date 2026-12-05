@@ -96,7 +96,8 @@ public final class BeatmapSearchIndex {
 
     private BeatmapSearchIndex(
             int numBeatmaps, String[] texts, String[] words, long[] wordMasks,
-            int[] postingOffsets, int[] allPostings, int maxWordLen) {
+            int[] postingOffsets, int[] allPostings, int maxWordLen
+    ) {
         this.numBeatmaps = numBeatmaps;
         this.texts = texts;
         this.words = words;

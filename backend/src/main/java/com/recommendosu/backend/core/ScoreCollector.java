@@ -90,8 +90,12 @@ public class ScoreCollector {
             throw new IllegalArgumentException("Score is missing id");
         }
         JsonNode beatmap = score.get("beatmap");
-        Long playerId = score.hasNonNull("user_id") ? Long.valueOf(score.get("user_id").asLong())
+
+        // TODO: This condition is way too long and needs to be split for readability
+        Long playerId = score.hasNonNull("user_id")
+                ? Long.valueOf(score.get("user_id").asLong())
                 : (score.hasNonNull("user") && score.get("user").hasNonNull("id") ? Long.valueOf(score.get("user").get("id").asLong()) : null);
+
         if (playerId == null) {
             throw new IllegalArgumentException("Score " + score.get("id") + " is missing player_id");
         }

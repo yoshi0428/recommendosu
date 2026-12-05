@@ -44,7 +44,8 @@ public final class TestCatalogBuilder implements AutoCloseable {
             "HDHR", new ModEffect(1.15, 1.0, "hr"),
             "EZ", new ModEffect(0.75, 1.0, "ez"),
             "HT", new ModEffect(0.80, 0.75, "ht"),
-            "FL", new ModEffect(1.20, 1.0, ""));
+            "FL", new ModEffect(1.20, 1.0, "")
+    );
 
     public final Path catalogPath;
     public final SqliteStore store;
@@ -80,7 +81,8 @@ public final class TestCatalogBuilder implements AutoCloseable {
 
     public String addBeatmap(
             String beatmapId, double stars, Double bpm, double ar, double od, double cs,
-            String status, int year, List<String> mods, double[] predictions, String title, double lengthSeconds) throws SQLException {
+            String status, int year, List<String> mods, double[] predictions, String title, double lengthSeconds
+    ) throws SQLException {
         String setId = "set" + beatmapId, mapTitle = title != null ? title : "Song " + beatmapId;
         try (PreparedStatement ps = conn.prepareStatement("INSERT INTO beatmaps VALUES (?, ?, ?, ?, ?, ?)")) {
             bind(ps, beatmapId, setId, mapTitle, "Artist", "Mapper", "Insane");
@@ -158,12 +160,9 @@ public final class TestCatalogBuilder implements AutoCloseable {
         db.addScore(PLAYER_ID, 3, "HD", "top,recent", 280.0);
         db.addScore(PLAYER_ID, 4, "", "recent", 30.0);
 
-        db.addBeatmap("10", 5.1, 185.0, 9.0, 8.0, 4.0, "ranked", 2020, DEFAULT_MODS,
-                new double[]{0.1, 0.1, 0.6, 0.1, 0.1}, "Candidate Ten", 120.0);
-        db.addBeatmap("11", 5.3, 190.0, 9.0, 8.0, 4.0, "loved", 2020, DEFAULT_MODS,
-                new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, "Loved Map", 120.0);
-        db.addBeatmap("12", 4.8, 175.0, 9.0, 8.0, 4.0, "ranked", 2010, DEFAULT_MODS,
-                new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, "Classic 2010", 120.0);
+        db.addBeatmap("10", 5.1, 185.0, 9.0, 8.0, 4.0, "ranked", 2020, DEFAULT_MODS, new double[]{0.1, 0.1, 0.6, 0.1, 0.1}, "Candidate Ten", 120.0);
+        db.addBeatmap("11", 5.3, 190.0, 9.0, 8.0, 4.0, "loved", 2020, DEFAULT_MODS, new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, "Loved Map", 120.0);
+        db.addBeatmap("12", 4.8, 175.0, 9.0, 8.0, 4.0, "ranked", 2010, DEFAULT_MODS, new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, "Classic 2010", 120.0);
         db.addBeatmap(13, 9.0, 300.0);
         db.addBeatmap(14, 1.5, 100.0);
         return db;

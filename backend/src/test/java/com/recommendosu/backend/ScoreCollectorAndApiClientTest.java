@@ -31,9 +31,13 @@ class ScoreCollectorAndApiClientTest {
 
     @Test
     void normalizeScoreMapsFieldsNoModsNestedUserNullPpAndRejectsIncomplete() {
-        ScoreRepository.ScoreRecord rec = ScoreCollector.normalizeScore(json("""
-                {"id":500,"user_id":42,"beatmap":{"id":1001,"status":"ranked"},"score":950000,
-                 "max_combo":600,"accuracy":0.991,"pp":350.5,"rank":"S","mods":["HD","DT"],"created_at":"2026-11-01T00:00:00Z"}"""), "top");
+        ScoreRepository.ScoreRecord rec = ScoreCollector.normalizeScore(
+                json("""
+                 {"id":500,"user_id":42,"beatmap":{"id":1001,"status":"ranked"},"score":950000,
+                 "max_combo":600,"accuracy":0.991,"pp":350.5,"rank":"S","mods":["HD","DT"],"created_at":"2026-11-01T00:00:00Z"}
+                 """),
+                "top"
+        );
         assertEquals("500", rec.scoreId());
         assertEquals(42L, rec.playerId());
         assertEquals("1001", rec.beatmapId());
@@ -41,8 +45,10 @@ class ScoreCollectorAndApiClientTest {
         assertEquals(350.5, rec.pp(), 1e-9);
         assertEquals("top", rec.source());
 
-        ScoreRepository.ScoreRecord rec2 = ScoreCollector.normalizeScore(json(
-                "{\"id\":501,\"user\":{\"id\":99},\"beatmap\":{\"id\":1002},\"mods\":[],\"pp\":null}"), "recent");
+        ScoreRepository.ScoreRecord rec2 = ScoreCollector.normalizeScore(
+                json("{\"id\":501,\"user\":{\"id\":99},\"beatmap\":{\"id\":1002},\"mods\":[],\"pp\":null}"),
+                "recent"
+        );
         assertEquals(99L, rec2.playerId());
         assertEquals("", rec2.mods());
         assertNull(rec2.pp());
@@ -131,7 +137,10 @@ class ScoreCollectorAndApiClientTest {
         List<Double> sleeps = new ArrayList<>();
         RateLimiter limiter = new RateLimiter(
                 RateLimiter.REQUEST_BURST, 60.0 / (RateLimiter.REQUESTS_PER_MINUTE - RateLimiter.REQUEST_BURST),
-                2.0, () -> now[0], s -> { sleeps.add(s); now[0] += s; });
+                2.0,
+                () -> now[0],
+                s -> { sleeps.add(s); now[0] += s; }
+        );
 
         for (int i = 0; i < 4; i++) {
             limiter.acquire();

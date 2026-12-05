@@ -34,7 +34,8 @@ public class AuthController {
             RecommendOsuProperties config,
             SessionTokenRepository sessionTokens,
             OsuOAuthService oauthService,
-            OsuApiClientFactory apiClientFactory) {
+            OsuApiClientFactory apiClientFactory
+    ) {
         this.config = config;
         this.sessionTokens = sessionTokens;
         this.oauthService = oauthService;
@@ -53,7 +54,8 @@ public class AuthController {
     public ResponseEntity<Void> osuCallback(
             @RequestParam(name = "code", required = false) String code,
             @RequestParam(name = "state", required = false) String state,
-            @RequestParam(name = "error", required = false) String error) {
+            @RequestParam(name = "error", required = false) String error
+    ) {
         if (error != null && !error.isBlank()) {
             throw new ApiHttpException(HttpStatus.BAD_REQUEST, "osu! authorization failed: " + error);
         }
@@ -88,7 +90,8 @@ public class AuthController {
 
     @PostMapping("/logout")
     public ResponseEntity<LogoutResponse> logout(
-            @CookieValue(name = WebMvcConfig.SESSION_COOKIE_NAME, required = false) String sessionId) {
+            @CookieValue(name = WebMvcConfig.SESSION_COOKIE_NAME, required = false) String sessionId
+    ) {
         if (sessionId != null && !sessionId.isBlank()) {
             sessionTokens.deleteSession(sessionId);
         }

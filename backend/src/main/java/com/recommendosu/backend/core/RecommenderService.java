@@ -42,7 +42,8 @@ public class RecommenderService {
     public RecommenderService(
             VariantTable catalog, ScoreRepository scores, PlayedBeatmapRepository playedBeatmaps,
             ScoreCollector scoreCollector, OsuOAuthService oauthService,
-            OsuApiClientFactory apiClientFactory, PlayedMapsSyncWorker playedMapsSyncWorker) {
+            OsuApiClientFactory apiClientFactory, PlayedMapsSyncWorker playedMapsSyncWorker
+    ) {
         this.catalog = catalog;
         this.scores = scores;
         this.playedBeatmaps = playedBeatmaps;
@@ -52,10 +53,8 @@ public class RecommenderService {
         this.playedMapsSyncWorker = playedMapsSyncWorker;
     }
 
-    public static RecommenderService offline(
-            VariantTable catalog, ScoreRepository scores, PlayedBeatmapRepository playedBeatmaps) {
-        return new RecommenderService(
-                catalog, scores, playedBeatmaps, new ScoreCollector(scores, catalog), null, null, null);
+    public static RecommenderService offline(VariantTable catalog, ScoreRepository scores, PlayedBeatmapRepository playedBeatmaps) {
+        return new RecommenderService(catalog, scores, playedBeatmaps, new ScoreCollector(scores, catalog), null, null, null);
     }
 
     public AtomicBoolean registerCancellation(String recommendationId) {
@@ -77,14 +76,14 @@ public class RecommenderService {
         activeCancellations.remove(recommendationId);
     }
 
-    public VariantTable.VariantRows recommendForBot(
-            RecommendationSettings settings, boolean updateScores, boolean syncPlayHistory) {
+    public VariantTable.VariantRows recommendForBot(RecommendationSettings settings, boolean updateScores, boolean syncPlayHistory) {
         return recommendPlayer(settings, null, null, updateScores, null, syncPlayHistory);
     }
 
     public VariantTable.VariantRows recommendPlayer(
             RecommendationSettings settings, String sessionId, Long sessionPlayerId,
-            boolean updateScores, AtomicBoolean cancelToken, boolean syncPlayHistory) {
+            boolean updateScores, AtomicBoolean cancelToken, boolean syncPlayHistory
+    ) {
         validateRequest(settings);
         if (syncPlayHistory && playedMapsSyncWorker != null) {
             playedMapsSyncWorker.requestSync(settings.playerId);
@@ -118,8 +117,7 @@ public class RecommenderService {
     }
 
     /** Pure local recommendation pipeline using already-stored scores in {@code app.db}. */
-    public VariantTable.VariantRows recommendPlayerFromStoredScores(
-            RecommendationSettings settings, AtomicBoolean cancelToken) {
+    public VariantTable.VariantRows recommendPlayerFromStoredScores(RecommendationSettings settings, AtomicBoolean cancelToken) {
         validateRequest(settings);
         return runLocalPipeline(settings, cancelToken);
     }
@@ -134,28 +132,27 @@ public class RecommenderService {
 
         double[] similarity = ContentSimilarity.buildSeedSimilarityArray(
                 catalog, playerScores, playedIds, s.neighborsK, s.similarityFeatureWeights,
-                s.excludeAlreadyPlayed, "all".equals(s.beatmapStatus) ? null : s.beatmapStatus, cancelToken);
+                s.excludeAlreadyPlayed, "all".equals(s.beatmapStatus) ? null : s.beatmapStatus, cancelToken
+        );
         if (!hasAnyMatch(similarity)) {
             return VariantTable.VariantRows.empty(catalog);
         }
         ContentSimilarity.checkCancelled(cancelToken);
 
-        Map<String, Double> modPrefs = ModPreferences.getPreferredMods(
-                playerId, playerScores, s.topWeight, s.recentWeight, s.ppWeight);
+        Map<String, Double> modPrefs = ModPreferences.getPreferredMods(playerId, playerScores, s.topWeight, s.recentWeight, s.ppWeight);
         ContentSimilarity.checkCancelled(cancelToken);
 
         Map<String, Double> diffProfile = VariantRanking.getPlayerDifficultyProfiles(
-                catalog, playerScores, s.recencyHalfLifeDays, s.abilityTopWeight,
-                s.abilityRecentWeight, s.abilityPpWeight, s.excludeRecentPlays, cancelToken);
+                catalog, playerScores, s.recencyHalfLifeDays, s.abilityTopWeight, s.abilityRecentWeight, s.abilityPpWeight, s.excludeRecentPlays, cancelToken
+        );
         ContentSimilarity.checkCancelled(cancelToken);
 
         Map<String, Double> categoryPrefs = ClassifierInfluence.getPlayerCategoryPreferences(
-                catalog, playerScores, s.recencyHalfLifeDays, s.abilityTopWeight,
-                s.abilityRecentWeight, s.abilityPpWeight);
+                catalog, playerScores, s.recencyHalfLifeDays, s.abilityTopWeight, s.abilityRecentWeight, s.abilityPpWeight
+        );
         ContentSimilarity.checkCancelled(cancelToken);
 
-        VariantTable.VariantRows ranked = VariantRanking.rankVariants(
-                catalog, similarity, modPrefs, diffProfile, categoryPrefs, s, cancelToken);
+        VariantTable.VariantRows ranked = VariantRanking.rankVariants(catalog, similarity, modPrefs, diffProfile, categoryPrefs, s, cancelToken);
         log.info("Player {}: {} recommendations", playerId, ranked.size());
         return ranked;
     }
