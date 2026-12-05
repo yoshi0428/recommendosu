@@ -28,11 +28,29 @@ I developed everything on the PC below. The recommender doesn't need a GPU. The 
 
 ```text
 OS  - Fedora 44
-IDE - IntelliJ IDEA / PyCharm, with OpenJDK 25 + miniconda
+IDE - IntelliJ IDEA, with OpenJDK 25 + miniconda
 CPU - AMD Ryzen 7 5700X
 GPU - ASUS Prime RTX 5060 Ti 16GB
 RAM - Crucial (2 x 32GB) DDR4-3200MHz CL32
 ```
+
+Downloaded IntelliJ IDEA plugins used:
+
+- CSV Editor
+- Developer Tools
+- EnvFile
+- GitToolBox
+- Json Helper
+- Jupyter
+- Jupyter Notebook Colab
+- Notebook Files
+- Pylint
+- Python Community Edition
+- Python DAP Debugger
+- Rainbow Brackets
+- SonarQube for IDE
+- StringManipulation
+- Visual Studio Code Dark Plus Theme
 
 # Data
 

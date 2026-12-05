@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module version="4">
+  <component name="AdditionalModuleElements">
+    <content url="file://$MODULE_DIR$" dumb="true">
+      <excludeFolder url="file://$MODULE_DIR$/catalog/data/Loved" />
+      <excludeFolder url="file://$MODULE_DIR$/catalog/data/Ranked" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/DT1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/DT2_and_DT3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/DT4" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/HD1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/HD2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/HD3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/HR1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/HR2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/HR3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/NM1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/NM2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/NM3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/NM4" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/NM5" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/NM6" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/curated/TB" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/DT1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/DT2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/DT3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/DT4" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/DT5" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/FM1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/FM2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/FM3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/FM4" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HD1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HD2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HD3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HD4" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HR1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HR2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HR3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/HR4" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM1" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM2" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM3" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM4" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM5" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM6" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM7" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/NM8" />
+      <excludeFolder url="file://$MODULE_DIR$/classifier/data/expanded/TB" />
+      <excludeFolder url="file://$MODULE_DIR$/frontend/.idea" />
+      <excludeFolder url="file://$MODULE_DIR$/logs" />
+    </content>
+  </component>
+</module>

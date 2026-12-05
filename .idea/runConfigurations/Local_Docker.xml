@@ -1,0 +1,20 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Local Docker" type="docker-deploy" factoryName="docker-compose.yml" server-name="Docker">
+    <deployment type="docker-compose.yml">
+      <settings>
+        <option name="profiles">
+          <list>
+            <option value="bot" />
+          </list>
+        </option>
+        <option name="secondarySourceFiles">
+          <list>
+            <option value="compose.local.yml" />
+          </list>
+        </option>
+        <option name="sourceFilePath" value="compose.yml" />
+      </settings>
+    </deployment>
+    <method v="2" />
+  </configuration>
+</component>
