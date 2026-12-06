@@ -36,3 +36,11 @@ recommendosu:
   feedback-check: ${FEEDBACK_CHECK:true}
   variant-table-cache: ${VARIANT_TABLE_CACHE:true}
   update-scores-online: ${RECOMMENDOSU_UPDATE_SCORES_ONLINE:true}
+
+springdoc:
+  api-docs:
+    path: /openapi.json
+  swagger-ui:
+    path: /docs
+    tags-sorter: alpha
+    operations-sorter: method

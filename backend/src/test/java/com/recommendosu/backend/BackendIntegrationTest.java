@@ -203,6 +203,53 @@ class BackendIntegrationTest {
         assertEquals(404, send("GET", "/api/v1/bot/recommend/" + botRecId + "/page", null, "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "888").statusCode());
     }
 
+    @Test
+    void swaggerUiAndOpenApiSpecExposeAllRoutesWithoutCurrentPlayerLeakage() throws Exception {
+        var specResp = send("GET", "/openapi.json", null);
+        assertEquals(200, specResp.statusCode(), specResp.body());
+
+        var spec = JsonSupport.MAPPER.readTree(specResp.body());
+        assertEquals("recommendosu API", spec.path("info").path("title").asText());
+        assertTrue(spec.path("components").path("securitySchemes").has("sessionCookie"));
+        assertTrue(spec.path("components").path("securitySchemes").has("botApiKey"));
+
+        var paths = spec.path("paths");
+        for (String expectedPath : List.of(
+                "/health",
+                "/api/v1/changelog",
+                "/api/v1/auth/osu",
+                "/api/v1/auth/osu/callback",
+                "/api/v1/auth/me",
+                "/api/v1/auth/logout",
+                "/api/v1/recommend",
+                "/api/v1/recommend/{recommendationId}/page",
+                "/api/v1/recommend/{recommendationId}/cancel",
+                "/api/v1/feedback",
+                "/api/v1/bot/players/{username}",
+                "/api/v1/bot/recommend",
+                "/api/v1/bot/recommend/{recommendationId}/page",
+                "/api/v1/bot/classify/{beatmapId}",
+                "/api/v1/bot/links/{discordUserId}"
+        )) {
+            assertTrue(paths.has(expectedPath), "Missing OpenAPI path: " + expectedPath);
+        }
+
+        // @CurrentPlayer parameters must be hidden from OpenAPI parameter lists.
+        assertFalse(paths.path("/api/v1/auth/me").path("get").has("parameters"));
+        for (var param : paths.path("/api/v1/recommend").path("post").path("parameters")) {
+            assertNotEquals("player", param.path("name").asText());
+        }
+
+        var docsRedirect = send("GET", "/docs", null);
+        assertEquals(302, docsRedirect.statusCode());
+        String location = docsRedirect.headers().firstValue("Location").orElse("");
+        assertTrue(location.endsWith("/swagger-ui/index.html"), "Unexpected /docs redirect: " + location);
+
+        var swaggerUi = send("GET", "/swagger-ui/index.html", null);
+        assertEquals(200, swaggerUi.statusCode());
+        assertTrue(swaggerUi.body().contains("swagger-ui"));
+    }
+
     private void seedPlayer777(String prefix) {
         scores.upsertScores(List.of(
                 new ScoreRepository.ScoreRecord(prefix + "1", 777L, "100", "ranked", 900_000L, 600, 0.985, 310.0, "S", "", "2026-12-01T00:00:00Z", "top"),
