@@ -85,45 +85,34 @@ def download_file(session, beatmap_id, file_path):
         try:
             response = session.get(url, timeout=TIMEOUT)
         except httpx.HTTPError as e:
-            if retry_number >= MAX_RETRIES:
-                print(f"{beatmap_id}: request failed after {MAX_RETRIES} retries: {e}")
-                return False
-
+            retry_reason = f"network error: {e}"
+            exhausted_reason = f"request failed after {MAX_RETRIES} retries: {e}"
             delay = backoff_delay(retry_number)
-            print(f"{beatmap_id}: network error: {e}")
-            print(f"Retrying in {delay:.1f} seconds...")
-            time.sleep(delay)
-            continue
+        else:
+            if response.status_code == 200:
+                with open(file_path, "wb") as outfile:
+                    outfile.write(response.content)
+                return True
 
-        if response.status_code == 200:
-            with open(file_path, "wb") as outfile:
-                outfile.write(response.content)
-            return True
-
-        if response.status_code == 429:
-            if retry_number >= MAX_RETRIES:
-                print(f"{beatmap_id}: still rate limited after {MAX_RETRIES} retries.")
+            if response.status_code == 429:
+                retry_reason = "HTTP 429 - rate limited."
+                exhausted_reason = f"still rate limited after {MAX_RETRIES} retries."
+                delay = get_retry_delay(response, retry_number)
+            elif response.status_code in (500, 502, 503, 504):
+                retry_reason = f"HTTP {response.status_code}."
+                exhausted_reason = f"server error {response.status_code} after retries."
+                delay = backoff_delay(retry_number)
+            else:
+                print(f"Error downloading {beatmap_id}.osu: Status code {response.status_code}")
                 return False
 
-            delay = get_retry_delay(response, retry_number)
-            print(f"{beatmap_id}: HTTP 429 - rate limited.")
-            print(f"Waiting {delay:.1f} seconds before retry...")
-            time.sleep(delay)
-            continue
+        if retry_number >= MAX_RETRIES:
+            print(f"{beatmap_id}: {exhausted_reason}")
+            return False
 
-        if response.status_code in (500, 502, 503, 504):
-            if retry_number >= MAX_RETRIES:
-                print(f"{beatmap_id}: server error {response.status_code} after retries.")
-                return False
-
-            delay = backoff_delay(retry_number)
-            print(f"{beatmap_id}: HTTP {response.status_code}.")
-            print(f"Retrying in {delay:.1f} seconds...")
-            time.sleep(delay)
-            continue
-
-        print(f"Error downloading {beatmap_id}.osu: Status code {response.status_code}")
-        return False
+        print(f"{beatmap_id}: {retry_reason}")
+        print(f"Retrying in {delay:.1f} seconds...")
+        time.sleep(delay)
 
     return False
 

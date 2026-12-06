@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS feedback_events (
     checked_at REAL
 );
 
+CREATE INDEX IF NOT EXISTS idx_feedback_checked_created
+    ON feedback_events(checked_at, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_played_created
+    ON feedback_events(played_at, created_at);
+
 CREATE TABLE IF NOT EXISTS scores (
     score_id TEXT PRIMARY KEY,
     player_id INTEGER NOT NULL,
@@ -67,9 +73,6 @@ CREATE TABLE IF NOT EXISTS scores (
     created_at TEXT,
     source TEXT
 );
-
-CREATE INDEX IF NOT EXISTS idx_scores_player
-    ON scores(player_id);
 
 CREATE INDEX IF NOT EXISTS idx_scores_beatmap
     ON scores(beatmap_id);
@@ -222,10 +225,6 @@ def create_catalog_tables(conn):
     """)
 
     conn.commit()
-
-
-# Backwards-compatible alias for catalog table creation.
-create_tables = create_catalog_tables
 
 
 def create_app_tables(conn):

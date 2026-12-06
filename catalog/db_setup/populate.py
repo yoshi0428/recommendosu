@@ -78,7 +78,7 @@ NUM_WORKERS = 8
 BATCH_SIZE = 2500
 
 # The variants to store for each map: variant name -> mods.
-# tests/test_shared_constants.py reads this literal, so keep it a plain dict.
+# Keep in sync with Mods.MOD_COMBINATIONS in shared/.../Mods.java.
 MOD_VARIANTS = {
     "NM": [],
     "HD": ["HD"],
