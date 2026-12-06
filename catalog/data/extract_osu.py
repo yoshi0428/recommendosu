@@ -1,3 +1,5 @@
+"""Extract `.osu` beatmap files from nested `.osz` archives into a flat output directory."""
+
 import os
 import zipfile
 from pathlib import Path
@@ -10,9 +12,21 @@ OUTPUT_DIR = PROJECT_ROOT / ("check/loved")
 
 
 def extract_osu_files(root_dir, output_dir):
-    """
-    Recursively find .osz archives and extract only .osu files.
-    All .osu files are placed directly into output_dir.
+    """Recursively scan `root_dir` for `.osz` archives and extract all `.osu` files.
+
+    All extracted `.osu` files are placed directly into `output_dir`. When two
+    archives contain identically named `.osu` files, an incremental `_N` suffix
+    is appended to preserve both files.
+
+    Args:
+        root_dir (str | Path): Root directory searched recursively for `.osz` files.
+        output_dir (str | Path): Flat destination directory (created if missing).
+
+    Returns:
+        None
+
+    Raises:
+        OSError: If `output_dir` cannot be created.
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -40,6 +54,7 @@ def extract_osu_files(root_dir, output_dir):
 
                     output_path = os.path.join(output_dir, filename)
 
+                    # Append _N on filename collisions so identically named diffs from separate .osz packs do not overwrite each other.
                     if os.path.exists(output_path):
                         base, extension = os.path.splitext(filename)
 

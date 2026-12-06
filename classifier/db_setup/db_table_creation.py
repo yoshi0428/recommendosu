@@ -1,12 +1,25 @@
+"""Schema creation for classifier SQLite databases (`beatmaps`, `beatmap_variants`, `tournament_predictions`)."""
+
 from classifier.core.training_data import TOURNAMENT_MODS
 
 
 def create_tables(conn):
-    """
-    Create the tables of a classifier database:
-      - beatmaps: one row per osu! difficulty (base stats)
-      - beatmap_variants: effective stats per beatmap + mod combination
-      - tournament_predictions: 1 in each tournament slot column the map was pooled in
+    """Create the classifier database schema if tables do not already exist.
+
+    Tables created:
+      - `beatmaps`: one row per osu! difficulty (base NM stats).
+      - `beatmap_variants`: effective stats per `(beatmap_id, mods)`.
+      - `tournament_predictions`: indicator (`1`) for each tournament slot column
+        defined in `TOURNAMENT_MODS`.
+
+    Args:
+        conn (sqlite3.Connection): Open SQLite connection to initialize.
+
+    Returns:
+        None
+
+    Raises:
+        sqlite3.Error: If DDL execution or commit fails.
     """
     conn.execute("""
         CREATE TABLE IF NOT EXISTS beatmaps (

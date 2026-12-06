@@ -1,15 +1,16 @@
+"""
+Download the `.osu` file of each beatmap ID in a list from osu.direct.
+Waits between requests and backs off on rate limits, server errors, and
+transient network failures.
+
+    python downloader_backoff.py [input.txt | folder]
+"""
+
 import os
 import random
 import sys
 import time
 from pathlib import Path
-
-"""
-Download the .osu file of each beatmap ID in a list, from osu.direct. The
-script waits between requests, and backs off on rate limits and server errors.
-
-    python downloader_backoff.py [input.txt | folder]
-"""
 
 import httpx
 
@@ -21,6 +22,7 @@ INITIAL_BACKOFF = 5
 MAX_BACKOFF = 300
 TIMEOUT = 30
 
+# Spoof a browser User-Agent so osu.direct's WAF/CDN does not block default httpx requests.
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -31,13 +33,31 @@ HEADERS = {
 
 
 def backoff_delay(retry_number):
-    """Exponential backoff with 0-25% random jitter, MAX_BACKOFF at most."""
+    """Compute an exponential backoff wait with 0-25% jitter, capped at `MAX_BACKOFF`.
+
+    Args:
+        retry_number (int): Zero-based retry attempt index.
+
+    Returns:
+        float: Delay duration in seconds.
+    """
     delay = min(INITIAL_BACKOFF * (2**retry_number), MAX_BACKOFF)
     return min(delay * random.uniform(1.0, 1.25), MAX_BACKOFF)
 
 
 def get_retry_delay(response, retry_number):
-    """Return the wait after a 429: the Retry-After header if it is a number. If not, use backoff_delay()."""
+    """Determine wait time after an HTTP 429 response.
+
+    Honors a numeric `Retry-After` header (capped at `MAX_BACKOFF`) and falls
+    back to `backoff_delay()` otherwise.
+
+    Args:
+        response (httpx.Response): HTTP 429 response object.
+        retry_number (int): Zero-based retry attempt index.
+
+    Returns:
+        float: Delay duration in seconds.
+    """
     try:
         return min(float(response.headers["Retry-After"]), MAX_BACKOFF)
     except (KeyError, ValueError):
@@ -45,20 +65,25 @@ def get_retry_delay(response, retry_number):
 
 
 def download_file(session, beatmap_id, file_path):
-    """
-    Download one beatmap. On a rate limit, a server error or a network error,
-    wait and try again, up to MAX_RETRIES times.
+    """Download one `.osu` file with retries on 429, 5xx, and network errors.
+
+    Args:
+        session (httpx.Client): Reusable HTTP client configured with `HEADERS`.
+        beatmap_id (int | str): Numeric osu! beatmap ID to fetch.
+        file_path (str | Path): Destination file path for the `.osu` bytes.
 
     Returns:
-        True  -> the download succeeded
-        False -> the download failed after all the retries
+        bool: `True` if HTTP 200 was written to `file_path`, `False` otherwise.
+
+    Raises:
+        OSError: If writing the downloaded bytes to `file_path` fails.
     """
 
     url = f"{BASE_URL}/{beatmap_id}"
 
     for retry_number in range(MAX_RETRIES + 1):
         try:
-            response = session.get(url, timeout=TIMEOUT)  # The client sends HEADERS.
+            response = session.get(url, timeout=TIMEOUT)
         except httpx.HTTPError as e:
             if retry_number >= MAX_RETRIES:
                 print(f"{beatmap_id}: request failed after {MAX_RETRIES} retries: {e}")
@@ -70,13 +95,11 @@ def download_file(session, beatmap_id, file_path):
             time.sleep(delay)
             continue
 
-        # Success
         if response.status_code == 200:
             with open(file_path, "wb") as outfile:
                 outfile.write(response.content)
             return True
 
-        # Rate limited
         if response.status_code == 429:
             if retry_number >= MAX_RETRIES:
                 print(f"{beatmap_id}: still rate limited after {MAX_RETRIES} retries.")
@@ -88,7 +111,6 @@ def download_file(session, beatmap_id, file_path):
             time.sleep(delay)
             continue
 
-        # Server errors
         if response.status_code in (500, 502, 503, 504):
             if retry_number >= MAX_RETRIES:
                 print(f"{beatmap_id}: server error {response.status_code} after retries.")
@@ -100,7 +122,6 @@ def download_file(session, beatmap_id, file_path):
             time.sleep(delay)
             continue
 
-        # Other HTTP errors
         print(f"Error downloading {beatmap_id}.osu: Status code {response.status_code}")
         return False
 
@@ -108,7 +129,18 @@ def download_file(session, beatmap_id, file_path):
 
 
 def download_beatmaps(input_file, output_folder):
-    """Download each beatmap ID in input_file (one ID per line) that is not in output_folder yet."""
+    """Download every beatmap ID listed in `input_file` missing from `output_folder`.
+
+    Args:
+        input_file (str | Path): Text file containing one beatmap ID per line.
+        output_folder (str | Path): Directory where `<beatmap_id>.osu` files are saved.
+
+    Returns:
+        None
+
+    Raises:
+        OSError: If `input_file` cannot be read or `output_folder` cannot be created/written.
+    """
     os.makedirs(output_folder, exist_ok=True)
 
     with open(input_file, "r", encoding="utf-8") as infile:
@@ -127,17 +159,22 @@ def download_beatmaps(input_file, output_folder):
             if download_file(session, beatmap_id, file_path):
                 print(f"Downloaded {beatmap_id}.osu")
 
-            # Wait before the next request.
             if index < total:
+                # Jitter inter-request pacing to avoid burst rate-limiting on osu.direct.
                 time.sleep(REQUEST_DELAY * random.uniform(0.8, 1.2))
 
 
 def output_folder(txt_file):
-    """
-    Return outputs/<list folder>/<LABEL>/. For example, tournament/NM1.txt ->
-    outputs/tournament/NM1/, and expanded_collection/NM1.txt ->
-    outputs/expanded_collection/NM1/. Thus lists from different folders never
-    share an output folder.
+    """Map an ID list path to its namespaced output folder `outputs/<parent>/<stem>/`.
+
+    Preserving the parent folder name keeps lists from different collections
+    (e.g. `tournament/NM1.txt` vs `expanded_collection/NM1.txt`) isolated.
+
+    Args:
+        txt_file (str | Path): Path to a slot `.txt` file.
+
+    Returns:
+        Path: Destination directory path under `OUTPUTS`.
     """
     path = Path(txt_file).resolve()
     return OUTPUTS / path.parent.name / path.stem

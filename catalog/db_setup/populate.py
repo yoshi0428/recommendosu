@@ -106,18 +106,29 @@ _worker_calculator = None
 
 
 def init_worker():
-    """
-    Make one OsuCalculator for each worker process, so that the worker does
-    not make a new calculator for each beatmap.
+    """Initialize one process-local `VersionAwareOsuCalculator` per pool worker.
+
+    Avoids re-initializing the .NET runtime and decoder per beatmap.
+
+    Returns:
+        None
     """
     global _worker_calculator
     _worker_calculator = VersionAwareOsuCalculator()
 
 
 def process_difficulty(file_path):
-    """
-    Calculate the difficulty of all the MOD_VARIANTS of one .osu file. This
-    function runs in the worker processes. It does NOT use the database.
+    """Calculate difficulty and pp across all `MOD_VARIANTS` for one `.osu` file.
+
+    Runs inside worker processes without accessing SQLite.
+
+    Args:
+        file_path (str | Path): Local path to the `.osu` file.
+
+    Returns:
+        dict[str, object]: Dict with `"success"` (`bool`) and `"file_path"`.
+            On success, includes `"variant_results"` mapping variant name to
+            `(mods, CalculationResult)`. On failure, includes `"failed_variant"`.
     """
     variant_results = {}
     for variant_name, mods in MOD_VARIANTS.items():
@@ -140,7 +151,15 @@ def process_difficulty(file_path):
 
 
 def make_api_client():
-    """Return an authenticated osu! API client of the app."""
+    """Create and authenticate an `AppOsuAPIClient` for checksum lookups.
+
+    Returns:
+        AppOsuAPIClient: Authenticated osu! API v2 client.
+
+    Raises:
+        ValueError: If `OSU_CLIENT_ID` or `OSU_CLIENT_SECRET` is missing.
+        httpx.HTTPError: If OAuth authentication fails.
+    """
     # Import it only here, because AppOsuAPIClient needs the credentials in .env.
     from catalog.db_setup.osu_api import AppOsuAPIClient as OsuAPIClient
 
@@ -150,7 +169,18 @@ def make_api_client():
 
 
 def insert_file(conn, file_path, result, resolution):
-    """Insert one file and its variants inside a SAVEPOINT. Return the outcome string."""
+    """Parse and insert one beatmap and all its mod variants inside a `SAVEPOINT`.
+
+    Args:
+        conn (sqlite3.Connection): Open catalog SQLite connection.
+        file_path (str | Path): Path to the `.osu` file under `<Status>/<Year>/`.
+        result (Mapping[str, object]): Worker output from `process_difficulty()`.
+        resolution (Mapping[str, object]): Resolved IDs/AR/MD5 dict from
+            `resolve_beatmap_ids()` (with `"md5"` attached).
+
+    Returns:
+        str: Outcome message: `"inserted"`, `"skipped: ..."`, or `"failed: ..."`.
+    """
     if not result["success"]:
         return f"failed: difficulty calculation ({result['failed_variant']})"
 
@@ -171,6 +201,7 @@ def insert_file(conn, file_path, result, resolution):
         # File formats from before AR: osu! uses OD as AR.
         beatmap_data["ar"] = resolution["ar"] if resolution["ar"] is not None else beatmap_data["od"]
 
+    # Directory convention is <data_dir>/<Status>/<Year ...>/<file>.osu; year and status are not in .osu headers.
     path = Path(file_path)
     year = int(path.parent.name.split()[0])
     status = path.parent.parent.name.lower()
@@ -178,6 +209,7 @@ def insert_file(conn, file_path, result, resolution):
     if not conn.in_transaction:
         conn.execute("BEGIN")
 
+    # Per-file SAVEPOINT rolls back only this map on constraint/DB errors, preserving the surrounding batch.
     conn.execute("SAVEPOINT beatmap")
 
     try:
@@ -195,7 +227,17 @@ def insert_file(conn, file_path, result, resolution):
 
 
 def initialize_app_database(app_db_path):
-    """Create the mutable app database (WAL mode + foreign keys) with all runtime tables."""
+    """Create or ensure all runtime tables in the mutable app database (`WAL` + foreign keys).
+
+    Args:
+        app_db_path (str | Path): Destination SQLite path for `app.db`.
+
+    Returns:
+        None
+
+    Raises:
+        sqlite3.Error: If opening or initializing the database fails.
+    """
     app_db_path = Path(app_db_path)
     app_db_path.parent.mkdir(parents=True, exist_ok=True)
     app_conn = sqlite3.connect(app_db_path)
@@ -218,7 +260,30 @@ def populate_databases(
     workers=NUM_WORKERS,
     log_dir=LOG_DIR,
 ):
-    """Run the full scan -> ID resolution -> catalog population -> app DB initialization pipeline."""
+    """Run the scan -> ID resolution -> catalog population -> app DB setup pipeline.
+
+    Args:
+        db_path (str | Path): Output path for the immutable catalog SQLite DB.
+        app_db_path (str | Path | None): Output path for the mutable app DB, or
+            `None` to skip creating/updating it.
+        data_dir (str | Path): Root directory containing `<Status>/<Year>/` `.osu` files.
+        seed_db (str | Path | None): Optional existing catalog DB opened read-only
+            to reuse MD5 -> ID mappings.
+        overrides_path (str | Path | None): Manual overrides CSV path.
+        api_cache_path (str | Path): JSON cache file for osu! API checksum lookups.
+        resolve_only (bool): If `True`, only scan, resolve IDs, and write the CSV log.
+        workers (int): Worker process count for difficulty calculations (`1` = in-process).
+        log_dir (str | Path): Directory where timestamped CSV logs are written.
+
+    Returns:
+        dict[str, int]: Summary counts with keys `"standard"`, `"rejected"`,
+            `"inserted"`, and `"failed"`.
+
+    Raises:
+        ValueError: If `app_db_path` resolves to the same file as `db_path`.
+        FileNotFoundError: If `overrides_path` is provided but does not exist.
+        sqlite3.Error: If SQLite database operations fail.
+    """
     db_path = Path(db_path)
     app_db_path = Path(app_db_path) if app_db_path is not None else None
     if app_db_path is not None and app_db_path.resolve() == db_path.resolve():
@@ -275,6 +340,7 @@ def populate_databases(
     # 3. Calculate + insert into the immutable catalog DB
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
+    # Tune SQLite for offline bulk ingestion; negative cache_size (-200000) sets ~200 MiB in KiB.
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA temp_store = MEMORY")
@@ -294,6 +360,7 @@ def populate_databases(
             else:
                 print(f"Starting {workers} difficulty workers...")
                 executor = ProcessPoolExecutor(max_workers=workers, initializer=init_worker)
+                # chunksize=1 keeps heavy marathon maps from stalling a worker behind a large static chunk.
                 results_iter = executor.map(process_difficulty, [h["path"] for h in tasks], chunksize=1)
 
             try:
@@ -347,6 +414,15 @@ def populate_databases(
 
 
 def main():
+    """Parse CLI arguments and run `populate_databases()`.
+
+    Returns:
+        None
+
+    Raises:
+        ValueError: If `--db` and `--app-db` point to the same file.
+        FileNotFoundError: If `--overrides` does not exist.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=DATABASE_PATH, help="immutable catalog database to populate")
     parser.add_argument(

@@ -8,6 +8,7 @@ Table creation for the two split recommender databases:
     played_beatmaps, played_beatmaps_sync, discord_links.
 """
 
+# played_beatmaps uses WITHOUT ROWID to cluster rows directly by (player_id, beatmap_id), saving space and avoiding a secondary index lookup.
 APP_DB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
@@ -102,7 +103,20 @@ CREATE TABLE IF NOT EXISTS discord_links (
 
 
 def create_catalog_tables(conn):
-    """Create the immutable catalog tables: beatmaps, beatmap_variants, variant_predictions, and classifier_prediction_status."""
+    """Create the immutable catalog tables in the catalog SQLite database.
+
+    Creates `beatmaps`, `beatmap_variants`, `variant_predictions`, and
+    `classifier_prediction_status` if they do not already exist.
+
+    Args:
+        conn (sqlite3.Connection): Open catalog SQLite connection.
+
+    Returns:
+        None
+
+    Raises:
+        sqlite3.Error: If DDL execution or commit fails.
+    """
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -215,6 +229,16 @@ create_tables = create_catalog_tables
 
 
 def create_app_tables(conn):
-    """Create all mutable application/player tables in app.db using database.APP_DB_SCHEMA."""
+    """Create all mutable application/player tables in `app.db` using module-local `APP_DB_SCHEMA`.
+
+    Args:
+        conn (sqlite3.Connection): Open app SQLite connection.
+
+    Returns:
+        None
+
+    Raises:
+        sqlite3.Error: If schema execution or commit fails.
+    """
     conn.executescript(APP_DB_SCHEMA)
     conn.commit()

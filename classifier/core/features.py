@@ -31,17 +31,41 @@ _SLIDER_PT_RE = re.compile(r"(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)")
 
 
 def read_osu_text(path):
-    """Return the decoded text of a .osu file (UTF-16, UTF-8, or latin-1)."""
+    """Read and decode a `.osu` beatmap file into text.
+
+    Args:
+        path (str | Path): Filesystem path to the `.osu` file.
+
+    Returns:
+        str: Decoded file contents (UTF-16, UTF-8 with optional BOM, or latin-1).
+
+    Raises:
+        OSError: If the file cannot be opened or read.
+    """
     return decode_osu_bytes(Path(path).read_bytes())
 
 
 def beatmapset_id(path):
-    """Return the BeatmapSetID of a .osu file so difficulties of one mapset stay in one fold."""
+    """Extract a grouping key for the beatmapset of a `.osu` file.
+
+    Used to keep all difficulties of the same beatmapset in one CV fold.
+
+    Args:
+        path (str | Path): Filesystem path to the `.osu` file.
+
+    Returns:
+        str: Positive `BeatmapSetID` string when present, otherwise
+            `"map-<stem>"` as a per-file fallback.
+
+    Raises:
+        OSError: If the file cannot be read.
+    """
     match = re.search(r"^BeatmapSetID\s*:\s*(-?\d+)", read_osu_text(path), re.M)
     return match.group(1) if match and int(match.group(1)) > 0 else f"map-{Path(path).stem}"
 
 
 def _to_f32(values):
+    # Replace NaN/Inf and clip extreme values so malformed maps cannot destabilize MLP scaling or tree splits.
     arr = np.nan_to_num(np.fromiter(values, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     return np.clip(arr, -1e5, 1e5).astype(np.float32)
 
@@ -156,6 +180,7 @@ def _parse_osu_text(text):
                 timing.append((t, bl, None))
                 n_uninherited += 1
             elif bl < 0:
+                # Inherited green lines encode SV as -100 / beatLength, clamped to osu!'s [0.1, 10.0] bounds.
                 timing.append((t, None, min(10.0, max(0.1, -100.0 / bl))))
                 n_inherited += 1
         elif section == "HitObjects":
@@ -166,6 +191,7 @@ def _parse_osu_text(text):
                 x, y, t, kind = float(parts[0]), float(parts[1]), float(parts[2]), int(parts[3])
             except ValueError:
                 continue
+            # osu! HitObject type bitmask: bit 1 (& 2) = slider, bit 2 (& 4) = new combo, bit 3 (& 8) = spinner.
             o = {
                 "x": x, "y": y, "t": t, "nc": 1.0 if (kind & 4) else 0.0,
                 "kind": 0, "ex": x, "ey": y, "slides": 0, "length": 0.0,
@@ -181,6 +207,7 @@ def _parse_osu_text(text):
                     slides, length = 1, 0.0
                 dx, dy = last_x - x, last_y - y
                 straight = math.hypot(dx, dy)
+                # Control points can extend past the declared slider pixel length; scale tail back to length.
                 if straight > 0 and length > 0 and straight > length:
                     dx, dy = dx * length / straight, dy * length / straight
                 o.update(
@@ -188,6 +215,7 @@ def _parse_osu_text(text):
                     curve_type=curve_str[0] if curve_str else "L",
                     ctrl_pts=len(points), straight=straight,
                 )
+                # Odd slide counts finish at the slider tail; even repeat counts return to the head.
                 o["ex"], o["ey"] = (x + dx, y + dy) if slides % 2 == 1 else (x, y)
             elif kind & 8:
                 o["kind"] = 2
@@ -208,6 +236,7 @@ def _parse_osu_text(text):
     beat_length = next(bl for _, bl, _ in timing if bl)
     velocity, k = 1.0, 0
     for o in objects:
+        # +1 ms tolerance absorbs integer rounding discrepancies between timing points and hit objects.
         while k < len(timing) and timing[k][0] <= o["t"] + 1:
             if timing[k][1]:
                 beat_length, velocity = timing[k][1], 1.0
@@ -267,6 +296,7 @@ def _osu_feature_dict(parsed):
                 -1.0, 1.0,
             )
 
+    # Exclude gaps >= 2s (breaks/intros) so timing and velocity distributions reflect active gameplay.
     active = dt < 2000.0
     sel = active if active.any() else slice(None)
     dt_act, gap_act, dist_act, beats_act = dt[sel], gap[sel], dist[sel], beats[sel]
@@ -290,9 +320,11 @@ def _osu_feature_dict(parsed):
     is_1_4 = np.abs(beats - 0.25) < 0.045
     is_1_2 = np.abs(beats - 0.50) < 0.045
     is_1_3 = (np.abs(beats - 1.0 / 3.0) < 0.04) | (np.abs(beats - 1.0 / 6.0) < 0.03)
+    # 1/4 stream speed cutoffs: 110ms (~136 BPM), 85ms (~176 BPM), 72ms (~208 BPM), 62ms (~242 BPM).
     is_fast_110, is_fast_85 = (dt > 1.0) & (dt <= 110.0), (dt > 1.0) & (dt <= 85.0)
     is_fast_72, is_fast_62 = (dt > 1.0) & (dt <= 72.0), (dt > 1.0) & (dt <= 62.0)
 
+    # Effective 1/4-stream BPM: 4 notes per beat -> 60000 / (4 * dt) = 15000 / dt.
     eff_bpm_all = np.zeros_like(dt)
     np.divide(15000.0, dt, out=eff_bpm_all, where=dt > 10.0)
     eff_bpm_fast, eff_bpm_q = eff_bpm_all[is_fast_110], bpm_arr[is_1_4]
@@ -356,6 +388,7 @@ def _osu_feature_dict(parsed):
         out[f"snap_{name}"] = val
     out.update({
         "off_snap": off_snap,
+        # Indices 2, 4, 6 in _SNAP_TARGETS correspond to 1/3, 1/6, and 3/4 subdivisions.
         "complex_rhythm": snap_fracs[2] + snap_fracs[4] + snap_fracs[6] + off_snap,
         "snap_entropy": snap_entropy,
         "rhythm_switch": float((snap_id[1:] != snap_id[:-1]).mean()) if len(snap_id) > 1 else 0.0,
@@ -387,6 +420,7 @@ def _osu_feature_dict(parsed):
         sl_ctrl = np.array([o["ctrl_pts"] for o in sliders], dtype=np.float64)
         sl_sv = np.array([o["sv"] for o in sliders], dtype=np.float64)
         curv = np.ones_like(sl_len)
+        # Guard against near-zero straight-line span on closed/looped sliders to prevent blow-up.
         np.divide(sl_len, sl_str, out=curv, where=sl_str > 5.0)
         curv = np.clip(curv, 1.0, 10.0)
         out.update({
@@ -474,6 +508,7 @@ def _variant_feature_dict(stats_by_mod):
         "nm_aim_pp_ratio": nm_aim / nm_pp, "nm_spd_pp_ratio": nm_spd / nm_pp, "nm_acc_pp_ratio": nm_acc / nm_pp,
         "nm_aim_spd_ratio": nm_aim / max(nm_spd, 1.0),
         "nm_log_aim_minus_spd": math.log1p(max(nm_aim, 0.0)) - math.log1p(max(nm_spd, 0.0)),
+        # osu! pp scales roughly cubically with star rating; dividing by SR^3 makes skill-share comparisons SR-invariant.
         "nm_aim_per_sr3": nm_aim / (nm_sr**3), "nm_spd_per_sr3": nm_spd / (nm_sr**3), "nm_acc_per_sr3": nm_acc / (nm_sr**3),
         "nm_combo_per_obj": g(nm, "max_combo") / nm_obj, "nm_obj_per_s": g(nm, "object_count") / nm_len,
         "hd_sr": hd_sr, "hd_sr_diff": hd_sr - nm_sr_raw, "hd_sr_ratio": hd_sr / nm_sr, "hd_pp_ratio": g(hd, "pp") / nm_pp,
@@ -488,10 +523,18 @@ def _variant_feature_dict(stats_by_mod):
 
 
 def extract_osu_features(path):
-    """
-    Parse an osu!standard .osu file in one pass and return its OSU_FEATURES
-    float32 vector. Return None for non-standard modes, maps with fewer than 4
-    objects, or maps with no uninherited timing point.
+    """Parse an osu!standard `.osu` file and return its `OSU_FEATURES` vector.
+
+    Args:
+        path (str | Path): Filesystem path to the `.osu` file.
+
+    Returns:
+        np.ndarray | None: 1-D `float32` array aligned with `OSU_FEATURES`, or
+            `None` for non-standard modes, maps with fewer than 4 objects, or
+            maps lacking an uninherited timing point.
+
+    Raises:
+        OSError: If the `.osu` file cannot be read.
     """
     parsed = _parse_osu_text(read_osu_text(path))
     if parsed is None:
@@ -500,12 +543,36 @@ def extract_osu_features(path):
 
 
 def extract_variant_features(stats_by_mod):
-    """Build the VARIANT_FEATURES float32 vector from {mod: {stat: value}} for STAT_MODS."""
+    """Build the `VARIANT_FEATURES` vector from per-mod difficulty/pp stats.
+
+    Args:
+        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
+            Mapping keyed by mod name in `STAT_MODS` (`"NM"`, `"HD"`, `"HR"`,
+            `"DT"`) whose values provide the columns listed in `VARIANT_STATS`.
+            Missing mods or `None` stat values default to `0.0`.
+
+    Returns:
+        np.ndarray: 1-D `float32` array aligned with `VARIANT_FEATURES`.
+    """
     return _to_f32(_variant_feature_dict(stats_by_mod).values())
 
 
 def extract_features(path, stats_by_mod):
-    """Return the combined FEATURE_NAMES float32 vector for one beatmap, or None if unparseable."""
+    """Extract the full classifier feature vector for one beatmap.
+
+    Args:
+        path (str | Path): Filesystem path to the `.osu` file.
+        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
+            Per-mod variant statistics for `STAT_MODS`.
+
+    Returns:
+        np.ndarray | None: 1-D `float32` array aligned with `FEATURE_NAMES`
+            (`VARIANT_FEATURES + OSU_FEATURES`), or `None` if the `.osu` file
+            is not a classifiable osu!standard beatmap.
+
+    Raises:
+        OSError: If the `.osu` file cannot be read.
+    """
     osu_feats = extract_osu_features(path)
     if osu_feats is None:
         return None
@@ -513,9 +580,19 @@ def extract_features(path, stats_by_mod):
 
 
 def extract_osu_features_safe(path):
-    """
-    Multiprocessing-safe wrapper around extract_osu_features(path).
-    Return ("ok", vector), ("skipped", reason), or ("failed", error_message).
+    """Multiprocessing-safe wrapper around `extract_osu_features`.
+
+    Catches all exceptions so worker pools can report per-file failures without
+    aborting a batch.
+
+    Args:
+        path (str | Path): Filesystem path to the `.osu` file.
+
+    Returns:
+        tuple[str, np.ndarray | str]: One of:
+            - `("ok", vector)` with a `float32` `OSU_FEATURES` array,
+            - `("skipped", reason)` when the map is non-standard or too short,
+            - `("failed", error_message)` when reading or parsing raises.
     """
     try:
         vec = extract_osu_features(path)
