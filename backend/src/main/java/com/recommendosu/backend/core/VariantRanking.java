@@ -24,6 +24,9 @@ import java.util.stream.IntStream;
 /**
  * Difficulty profiling, parallel candidate filtering + composite scoring, and zero-boxing
  * primitive {@code long[]} multi-key tie-break ranking.
+ *
+ * <p>See {@code docs/SCORING_MATH.md} for the ability-profile, Gaussian difficulty match,
+ * star-window, and composite ranking equations.
  */
 public final class VariantRanking {
     private static final Logger log = LoggerFactory.getLogger(VariantRanking.class);
@@ -46,10 +49,25 @@ public final class VariantRanking {
     private record FloatFilter(float[] col, boolean hasMin, double min, boolean hasMax, double max) {}
     private record DifficultyParams(boolean hasAny, float[] means, float[] invStds, float[] weights, boolean[] active, float[][] cols) {}
 
+    /**
+     * Catalog-matched mod variant joined with a player's non-failed score for ability profiling.
+     *
+     * @param variantId catalog variant ID
+     * @param beatmapId numeric osu! beatmap ID
+     * @param mods canonical mod combination
+     * @param starRating mod-adjusted star rating
+     * @param ar mod-adjusted approach rate
+     * @param od mod-adjusted overall difficulty
+     * @param bpm mod-adjusted BPM
+     * @param source score source tag ({@code top}, {@code recent}, or {@code top,recent})
+     * @param pp awarded pp (nullable)
+     * @param createdAt UTC ISO-8601 play timestamp
+     */
     public record PlayedVariant(
             long variantId, String beatmapId, String mods,
             double starRating, double ar, double od, double bpm,
-            String source, Double pp, String createdAt) {
+            String source, Double pp, String createdAt
+    ) {
         double featureValue(String feature) {
             return switch (feature) {
                 case "star_rating" -> starRating;
@@ -62,6 +80,17 @@ public final class VariantRanking {
         }
     }
 
+    /**
+     * Matches a player's non-failed scores against their exact mod variants in {@code table} so ability
+     * profiling uses mod-adjusted star rating, AR, OD, and BPM.
+     *
+     * @param table loaded beatmap variant catalog
+     * @param playerScores player's stored scores
+     * @param excludeRecentPlays when {@code true}, drops recent-only scores from the returned list
+     * @param cancelled optional cooperative cancellation flag
+     * @return list of catalog-matched {@link PlayedVariant} entries
+     * @throws ContentSimilarity.CancellationException if {@code cancelled} becomes {@code true}
+     */
     public static List<PlayedVariant> getPlayerPlayedVariants(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, boolean excludeRecentPlays, AtomicBoolean cancelled
     ) {
@@ -117,6 +146,21 @@ public final class VariantRanking {
         return out;
     }
 
+    /**
+     * Estimates weighted mean and standard deviation for {@code star_rating}, {@code ar}, {@code od},
+     * {@code bpm}, and {@code pp} from the player's matched plays.
+     *
+     * @param table loaded beatmap variant catalog
+     * @param playerScores player's stored scores
+     * @param recencyHalfLifeDays exponential recency half-life in days
+     * @param abilityTopWeight multiplier for top plays
+     * @param abilityRecentWeight multiplier for recent-only plays
+     * @param abilityPpWeight pp scaling weight
+     * @param excludeRecentPlays when {@code true}, ignores recent-only plays
+     * @param cancelled optional cooperative cancellation flag
+     * @return map containing {@code <feature>_mean} and {@code <feature>_std} keys for each computable feature
+     * @throws ContentSimilarity.CancellationException if {@code cancelled} becomes {@code true}
+     */
     public static Map<String, Double> getPlayerDifficultyProfiles(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores,
             double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight,
@@ -157,6 +201,7 @@ public final class VariantRanking {
                     weight = AbilityMath.getAbilityScoreWeight(v.source(), v.pp(), v.createdAt(),
                             recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight);
                     if ("star_rating".equals(feature)) {
+                        // Scale star-rating contributions by sqrt(pp / topPp) so low-pp passes do not drag down ability SR.
                         if (v.pp() == null || !Double.isFinite(v.pp()) || topPp <= 0.0) {
                             continue;
                         }
@@ -175,6 +220,21 @@ public final class VariantRanking {
         return profile;
     }
 
+    /**
+     * Filters all catalog variants against user constraints and automatic star bounds, computes composite
+     * scores in parallel, and sorts matches descending by the configured sort keys.
+     *
+     * @param table immutable beatmap variant catalog
+     * @param similarityByBm per-beatmap content similarity array ({@link Double#NaN} marks excluded beatmaps)
+     * @param modPreferences normalized mod affinities keyed by canonical mod string
+     * @param difficultyProfile player difficulty profile map from {@link #getPlayerDifficultyProfiles}
+     * @param categoryPreferences player NM1-NM5 skill shares (nullable/empty disables classifier boost)
+     * @param settings normalized recommendation filter and scoring settings
+     * @param cancelled optional cooperative cancellation flag
+     * @return ranked compact {@link VariantTable.VariantRows} truncated to {@code settings.limit}
+     * @throws IllegalArgumentException if any {@code min_*} bound exceeds its matching {@code max_*} bound
+     * @throws ContentSimilarity.CancellationException if {@code cancelled} becomes {@code true}
+     */
     public static VariantTable.VariantRows rankVariants(
             VariantTable table, double[] similarityByBm, Map<String, Double> modPreferences,
             Map<String, Double> difficultyProfile, Map<String, Double> categoryPreferences,
@@ -194,8 +254,10 @@ public final class VariantRanking {
             modScoreByCode[i] = modPreferences.getOrDefault(table.modNames[i], 0.0);
         }
 
-        // TODO: This condition is way too long and needs to be split for readability
-        double[] classScoreByBm = (config.weight("classifier") > 0.0 && categoryPreferences != null && !categoryPreferences.isEmpty())
+        boolean useClassifier = config.weight("classifier") > 0.0
+                && categoryPreferences != null
+                && !categoryPreferences.isEmpty();
+        double[] classScoreByBm = useClassifier
                 ? ClassifierInfluence.calculateClassifierScores(table, categoryPreferences)
                 : new double[table.beatmapCount];
 
@@ -256,7 +318,8 @@ public final class VariantRanking {
     }
 
     private static DifficultyParams extractDifficultyParams(
-            VariantTable table, Map<String, Double> profile, RecommendationSettings s) {
+            VariantTable table, Map<String, Double> profile, RecommendationSettings s
+    ) {
         int n = DIFF_KEYS.length;
         float[] means = new float[n], invStds = new float[n], weights = new float[n];
         boolean[] active = new boolean[n];
@@ -279,7 +342,8 @@ public final class VariantRanking {
     }
 
     private static FloatFilter[] buildActiveFloatFilters(
-            VariantTable table, RecommendationSettings s, StarWindow starWindow) {
+            VariantTable table, RecommendationSettings s, StarWindow starWindow
+    ) {
         List<FloatFilter> filters = new ArrayList<>(7);
         addFloatFilter(filters, table.starRating, starWindow.minStars(), starWindow.maxStars());
         addFloatFilter(filters, table.bpm, s.minBpm, s.maxBpm);
@@ -440,6 +504,7 @@ public final class VariantRanking {
         long[] packed = new long[count];
         forEachChunk(count, chunkCountFor(count), (chunkIdx, start, end) -> {
             for (int i = start; i < end; i++) {
+                // Pack order-preserving key bits into upper 32 bits and stable index into lower 32 bits for primitive parallelSort.
                 packed[i] = (((long) descendingFloatBits(primaryKey[i])) << 32) | (i & 0xFFFFFFFFL);
             }
         });
@@ -611,9 +676,14 @@ public final class VariantRanking {
             }
             boolean isNm = "NM".equals(mods);
             Set<String> variantMods = isNm ? Set.of() : new HashSet<>(Mods.parseModString(mods));
-            boolean allowed = requested.isEmpty()
-                    || (exactMods ? variantMods.equals(gameplayReq)
-                    : (isNm ? requested.contains("NM") : gameplayReq.containsAll(variantMods)));
+            boolean allowed;
+            if (requested.isEmpty()) {
+                allowed = true;
+            } else if (exactMods) {
+                allowed = variantMods.equals(gameplayReq);
+            } else {
+                allowed = isNm ? requested.contains("NM") : gameplayReq.containsAll(variantMods);
+            }
             if (allowed && isNm && excluded.contains("NM")) {
                 allowed = false;
             }

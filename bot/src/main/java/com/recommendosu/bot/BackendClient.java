@@ -40,16 +40,39 @@ public final class BackendClient {
     private final String baseUrl, apiKey;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
+    /**
+     * Creates a client targeting the backend service.
+     *
+     * @param baseUrl backend base URL (e.g. {@code http://backend:8000}); trailing slash is stripped
+     * @param apiKey shared secret sent in the {@code X-Bot-Key} header
+     */
     public BackendClient(String baseUrl, String apiKey) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.apiKey = apiKey;
     }
 
+    /**
+     * Resolves an osu! username via {@code GET /api/v1/bot/players/{username}}.
+     *
+     * @param username osu! username to resolve
+     * @return resolved player ID and canonical username
+     * @throws BackendException if the player is not found or the backend request fails
+     */
     public BotPlayerResponse getPlayer(String username) {
+        // Path segments require %20 rather than application/x-www-form-urlencoded '+' for spaces in osu! usernames.
         String encoded = URLEncoder.encode(username, StandardCharsets.UTF_8).replace("+", "%20");
         return parseJson(send("GET", "/api/v1/bot/players/" + encoded, null, Map.of(), false), BotPlayerResponse.class);
     }
 
+    /**
+     * Requests recommendations via {@code POST /api/v1/bot/recommend}.
+     *
+     * @param settings recommendation filters and target {@code playerId}
+     * @param discordUserId invoking Discord user ID (used for cache isolation)
+     * @param linked {@code true} when recommending for the user's own linked account (enables background play-history sync)
+     * @return initial 50-row recommendation response and cache ID
+     * @throws BackendException if validation fails, the player is not found, or the backend errors
+     */
     public RecommendationResponse recommend(RecommendationSettings settings, long discordUserId, boolean linked) {
         Map<String, String> headers = linked
                 ? Map.of(HEADER_DISCORD_USER_ID, Long.toString(discordUserId), HEADER_LINKED_PLAYER, "true")
@@ -57,30 +80,76 @@ public final class BackendClient {
         return parseJson(send("POST", "/api/v1/bot/recommend", settings, headers, false), RecommendationResponse.class);
     }
 
+    /**
+     * Fetches a cached page of recommendations via {@code GET /api/v1/bot/recommend/{recId}/page}.
+     *
+     * @param recId cached recommendation run ID
+     * @param discordUserId invoking Discord user ID
+     * @param offset 0-based starting index
+     * @param limit number of rows to fetch ({@code 1..100})
+     * @return page slice response
+     * @throws BackendException if the cache entry expired or the backend errors
+     */
     public RecommendationPageResponse recommendationPage(String recId, long discordUserId, int offset, int limit) {
         String path = "/api/v1/bot/recommend/" + recId + "/page?offset=" + offset + "&limit=" + limit;
         return parseJson(send("GET", path, null, Map.of(HEADER_DISCORD_USER_ID, Long.toString(discordUserId)), false), RecommendationPageResponse.class);
     }
 
+    /**
+     * Fetches precomputed NM1-NM5 classifier probabilities via {@code GET /api/v1/bot/classify/{beatmapId}}.
+     *
+     * @param beatmapId numeric osu! beatmap ID
+     * @return beatmap metadata and NM1-NM5 probability distribution
+     * @throws BackendException if the beatmap is missing/unclassified or the backend errors
+     */
     public BotClassifyResponse classify(String beatmapId) {
         return parseJson(send("GET", "/api/v1/bot/classify/" + beatmapId, null, Map.of(), false), BotClassifyResponse.class);
     }
 
+    /**
+     * Looks up a Discord user's linked osu! account via {@code GET /api/v1/bot/links/{discordUserId}}.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @return linked player, or {@link Optional#empty()} on HTTP 404
+     * @throws BackendException if the backend is unreachable or returns a non-404 error
+     */
     public Optional<BotPlayerResponse> getLink(long discordUserId) {
         String body = send("GET", "/api/v1/bot/links/" + discordUserId, null, Map.of(), true);
         return body == null ? Optional.empty() : Optional.of(parseJson(body, BotPlayerResponse.class));
     }
 
+    /**
+     * Creates or replaces a Discord-to-osu! link via {@code PUT /api/v1/bot/links/{discordUserId}}.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @param playerId osu! numeric user ID
+     * @param username canonical osu! username
+     * @return stored player link
+     * @throws BackendException if the backend request fails
+     */
     public BotPlayerResponse setLink(long discordUserId, long playerId, String username) {
         return parseJson(send("PUT", "/api/v1/bot/links/" + discordUserId,
                 new BotLinkRequest(playerId, username), Map.of(), false), BotPlayerResponse.class);
     }
 
+    /**
+     * Deletes a Discord user's stored osu! link via {@code DELETE /api/v1/bot/links/{discordUserId}}.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @return {@code true} if a link existed and was removed
+     * @throws BackendException if the backend request fails
+     */
     public boolean deleteLink(long discordUserId) {
         BotLinkDeleteResponse resp = parseJson(send("DELETE", "/api/v1/bot/links/" + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
         return resp != null && resp.deleted();
     }
 
+    /**
+     * Fetches release notes sorted newest-first via {@code GET /api/v1/changelog}.
+     *
+     * @return list of changelog entries
+     * @throws BackendException if the backend request or JSON parsing fails
+     */
     public List<ChangelogEntry> changelog() {
         String body = send("GET", "/api/v1/changelog", null, Map.of(), false);
         try {
@@ -112,6 +181,7 @@ public final class BackendClient {
             if (allow404 && status == 404) {
                 return null;
             }
+            // Surface backend detail text directly for expected user errors (400/404), but mask 5xx/auth details.
             if (status == 400 || status == 404) {
                 throw new BackendException(extractDetail(response.body()));
             }
@@ -146,8 +216,21 @@ public final class BackendClient {
         return body == null || body.isBlank() ? "Request failed." : body;
     }
 
+    /** User-facing error raised when a backend API call fails or returns an error status. */
     public static final class BackendException extends RuntimeException {
+        /**
+         * Creates a backend exception with a Discord-safe message.
+         *
+         * @param message user-facing error message
+         */
         public BackendException(String message) { super(message); }
+
+        /**
+         * Creates a backend exception wrapping an underlying cause.
+         *
+         * @param message user-facing error message
+         * @param cause underlying transport or parsing failure
+         */
         public BackendException(String message, Throwable cause) { super(message, cause); }
     }
 }

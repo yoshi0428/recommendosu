@@ -16,22 +16,40 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Reads {@code catalog/changelog.json} dynamically on each request and returns entries
- * sorted newest-first by ISO date.
+ * Reads {@code catalog/changelog.json} dynamically on each request so edits to the mounted
+ * volume appear immediately without restarting the backend.
  */
 @Service
 public class ChangelogService {
     private final Path changelogPath;
 
+    /**
+     * Creates the service using the path configured in {@code recommendosu.changelog-path}.
+     *
+     * @param props application configuration properties
+     */
     @Autowired
     public ChangelogService(RecommendOsuProperties props) {
         this(props.changelogFile());
     }
 
+    /**
+     * Creates the service pointing at a specific JSON file path.
+     *
+     * @param changelogPath path to {@code changelog.json}
+     */
     public ChangelogService(Path changelogPath) {
         this.changelogPath = changelogPath;
     }
 
+    /**
+     * Reads, validates, and sorts all changelog entries newest-first by ISO-8601 date.
+     *
+     * @return sorted list of entries, or an empty list if the changelog file does not exist
+     * @throws IOException if the file cannot be read or contains invalid JSON
+     * @throws IllegalArgumentException if any entry is missing required fields or contains a null change item
+     * @throws java.time.format.DateTimeParseException if any entry's {@code date} is not valid {@code YYYY-MM-DD}
+     */
     public List<ChangelogEntry> readChangelog() throws IOException {
         if (!Files.isRegularFile(changelogPath)) {
             return List.of();

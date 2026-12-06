@@ -20,18 +20,34 @@ import java.util.Set;
 public class PlayedBeatmapRepository {
     private final SqliteStore store;
 
+    /**
+     * Creates the played-beatmap repository.
+     *
+     * @param store backing {@code app.db} SQLite store
+     */
     public PlayedBeatmapRepository(SqliteStore store) {
         this.store = store;
     }
 
-    /** Load all played beatmap IDs for {@code playerId} by querying both {@code scores} and {@code played_beatmaps}. */
+    /**
+     * Loads all played beatmap IDs for {@code playerId} by querying both {@code scores} and {@code played_beatmaps}.
+     *
+     * @param playerId osu! numeric user ID
+     * @return union of beatmap IDs from stored scores and synced play history
+     * @throws SqliteStore.StoreException on SQL failure reading {@code scores}
+     */
     public Set<String> loadPlayedBeatmapIds(long playerId) {
         return loadPlayedBeatmapIdsInternal(playerId, null);
     }
 
     /**
-     * Load all played beatmap IDs for {@code playerId}, reusing already-loaded {@code playerScores}
+     * Loads all played beatmap IDs for {@code playerId}, reusing already-loaded {@code playerScores}
      * instead of re-querying the {@code scores} table.
+     *
+     * @param playerId osu! numeric user ID
+     * @param playerScores preloaded scores for {@code playerId} (or {@code null} to query {@code scores})
+     * @return union of beatmap IDs from {@code playerScores} and {@code played_beatmaps}
+     * @throws SqliteStore.StoreException on SQL failure
      */
     public Set<String> loadPlayedBeatmapIds(long playerId, List<ScoreRepository.PlayerScore> playerScores) {
         return loadPlayedBeatmapIdsInternal(playerId, playerScores);
@@ -59,6 +75,12 @@ public class PlayedBeatmapRepository {
         });
     }
 
+    /**
+     * Returns the timestamp of the player's last full play-history sync, if any.
+     *
+     * @param playerId osu! numeric user ID
+     * @return last sync timestamp, or {@link Optional#empty()} if never synced
+     */
     public Optional<Instant> getPlayedBeatmapsSyncedAt(long playerId) {
         try {
             return store.queryOneReadOnly(
@@ -71,6 +93,14 @@ public class PlayedBeatmapRepository {
         }
     }
 
+    /**
+     * Atomically replaces all stored {@code played_beatmaps} rows for {@code playerId} and records {@code syncedAt}.
+     *
+     * @param playerId osu! numeric user ID
+     * @param played map of osu! beatmap ID to play count
+     * @param syncedAt completion timestamp stored in {@code played_beatmaps_sync}
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public void replacePlayedBeatmaps(long playerId, Map<String, Integer> played, Instant syncedAt) {
         store.inTransaction(conn -> {
             SqliteStore.execute(conn, "DELETE FROM played_beatmaps WHERE player_id = ?", playerId);

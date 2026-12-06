@@ -29,6 +29,7 @@ public class OsuOAuthService {
     public static final String OSU_AUTHORIZE_URL = "https://osu.ppy.sh/oauth/authorize";
     public static final String OSU_TOKEN_URL = "https://osu.ppy.sh/oauth/token";
     public static final String OSU_SCOPES = "public identify";
+    /** Safety margin subtracted from token expiry so tokens refresh before osu! rejects them mid-request. */
     public static final Duration TOKEN_EXPIRY_BUFFER = Duration.ofSeconds(60);
 
     private static final int STATE_TOKEN_BYTES = 32;
@@ -42,6 +43,13 @@ public class OsuOAuthService {
         }
     }
 
+    /**
+     * Parsed OAuth2 token response returned by osu!'s {@code /oauth/token} endpoint.
+     *
+     * @param accessToken bearer access token
+     * @param refreshToken refresh token (or empty string for client-credentials grants)
+     * @param expiresIn token lifetime reported by osu!
+     */
     public record TokenPayload(String accessToken, String refreshToken, Duration expiresIn) {}
 
     private final RecommendOsuProperties config;
@@ -49,21 +57,46 @@ public class OsuOAuthService {
     private final String tokenUrl;
     private CachedAppToken cachedAppToken;
 
+    /**
+     * Creates the OAuth service targeting the production osu! token endpoint.
+     *
+     * @param config application properties containing osu! OAuth credentials
+     * @param sessionTokens repository persisting per-session user tokens
+     */
     @Autowired
     public OsuOAuthService(RecommendOsuProperties config, SessionTokenRepository sessionTokens) {
         this(config, sessionTokens, OSU_TOKEN_URL);
     }
 
+    /**
+     * Creates the OAuth service with a custom token endpoint URL (used by tests).
+     *
+     * @param config application properties containing osu! OAuth credentials
+     * @param sessionTokens repository persisting per-session user tokens
+     * @param tokenUrl OAuth2 token endpoint URL
+     */
     public OsuOAuthService(RecommendOsuProperties config, SessionTokenRepository sessionTokens, String tokenUrl) {
         this.config = config;
         this.sessionTokens = sessionTokens;
         this.tokenUrl = tokenUrl;
     }
 
+    /**
+     * Generates a cryptographically random URL-safe OAuth CSRF state token.
+     *
+     * @return random base64url state string
+     */
     public String generateState() {
         return SqliteStore.randomUrlSafeToken(STATE_TOKEN_BYTES);
     }
 
+    /**
+     * Constructs the osu! OAuth2 authorization redirect URL for the given CSRF state.
+     *
+     * @param state CSRF state previously persisted via {@link SessionTokenRepository#storeState(String)}
+     * @return fully encoded osu! authorization URL
+     * @throws IllegalStateException if OAuth client credentials or redirect URI are missing
+     */
     public String buildAuthorizationUrl(String state) {
         requireOAuthConfig();
         Map<String, String> params = new LinkedHashMap<>();
@@ -75,17 +108,43 @@ public class OsuOAuthService {
         return OSU_AUTHORIZE_URL + "?" + OsuApiClient.encodeParams(params);
     }
 
+    /**
+     * Exchanges an authorization code from the OAuth callback for user access and refresh tokens.
+     *
+     * @param code authorization code returned by osu!
+     * @return parsed token payload
+     * @throws IllegalStateException if OAuth configuration is incomplete
+     * @throws OsuApiClient.OsuApiException if the token exchange request fails
+     */
     public TokenPayload exchangeCodeForToken(String code) {
         requireOAuthConfig();
         return parseTokenPayload(requestToken(Map.of(
                 "code", code, "grant_type", "authorization_code", "redirect_uri", config.osuRedirectUri())), "");
     }
 
+    /**
+     * Refreshes an expired user access token using its stored refresh token.
+     *
+     * @param refreshToken osu! OAuth refresh token
+     * @return refreshed token payload (retaining {@code refreshToken} if osu! omits a rotated token)
+     * @throws IllegalStateException if OAuth configuration is incomplete
+     * @throws OsuApiClient.OsuApiException if osu! rejects or fails the refresh request
+     */
     public TokenPayload refreshAccessToken(String refreshToken) {
         requireOAuthConfig();
         return parseTokenPayload(requestToken(Map.of("refresh_token", refreshToken, "grant_type", "refresh_token")), refreshToken);
     }
 
+    /**
+     * Returns a valid osu! access token for {@code sessionId}, transparently refreshing and persisting
+     * rotated tokens when within {@link #TOKEN_EXPIRY_BUFFER} of expiry.
+     *
+     * @param sessionId active browser session token
+     * @return valid osu! bearer access token
+     * @throws IllegalArgumentException if no tokens exist for {@code sessionId}
+     * @throws OsuAuthorizationRevokedException if osu! rejects the refresh token (after ending the session)
+     * @throws OsuApiClient.OsuApiException if refreshing fails due to a transient upstream error
+     */
     public String getAccessToken(String sessionId) {
         SessionTokenRepository.OAuthTokens tokens = sessionTokens.getTokens(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("No OAuth tokens found for this session."));
@@ -112,6 +171,13 @@ public class OsuOAuthService {
         return refreshed.accessToken();
     }
 
+    /**
+     * Returns a cached osu! client-credentials token ({@code scope=public}), fetching a new one when absent or expired.
+     *
+     * @return valid application bearer access token
+     * @throws IllegalStateException if {@code OSU_CLIENT_ID} or {@code OSU_CLIENT_SECRET} is missing
+     * @throws OsuApiClient.OsuApiException if osu! rejects the client-credentials request
+     */
     public synchronized String getApplicationAccessToken() {
         Instant now = Instant.now();
         if (cachedAppToken == null || !cachedAppToken.isValidAt(now)) {
@@ -125,6 +191,7 @@ public class OsuOAuthService {
         return cachedAppToken.token();
     }
 
+    /** Clears the cached client-credentials token so the next request fetches a fresh one (e.g. after HTTP 401). */
     public synchronized void invalidateApplicationAccessToken() {
         cachedAppToken = null;
     }
@@ -171,7 +238,14 @@ public class OsuOAuthService {
         }
     }
 
+    /** Raised when osu! rejects a session's refresh token (revoked or expired authorization). */
     public static final class OsuAuthorizationRevokedException extends RuntimeException {
+        /**
+         * Creates a revoked-authorization exception.
+         *
+         * @param message user-facing explanation prompting re-login
+         * @param cause underlying upstream token failure
+         */
         public OsuAuthorizationRevokedException(String message, Throwable cause) {
             super(message, cause);
         }

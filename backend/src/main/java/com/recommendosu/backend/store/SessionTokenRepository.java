@@ -11,18 +11,42 @@ import java.util.Optional;
  */
 @Repository
 public class SessionTokenRepository {
+    /** Lifetime of one-time OAuth CSRF state tokens (10 minutes). */
     public static final Duration STATE_EXPIRATION = Duration.ofMinutes(10);
+    /** Lifetime of browser session cookies and database session rows (30 days). */
     public static final Duration SESSION_EXPIRATION = Duration.ofDays(30);
     private static final int SESSION_TOKEN_BYTES = 32;
 
     private final SqliteStore store;
 
+    /**
+     * Creates the session and token repository.
+     *
+     * @param store backing {@code app.db} SQLite store
+     */
     public SessionTokenRepository(SqliteStore store) {
         this.store = store;
     }
 
+    /**
+     * Stored browser session row.
+     *
+     * @param sessionId opaque random session token
+     * @param playerId authenticated osu! numeric user ID
+     * @param createdAt session creation timestamp
+     * @param expiresAt session expiration timestamp
+     */
     public record Session(String sessionId, long playerId, Instant createdAt, Instant expiresAt) {}
 
+    /**
+     * Stored osu! OAuth2 token pair bound to a browser session.
+     *
+     * @param sessionId owning browser session token
+     * @param playerId osu! numeric user ID
+     * @param accessToken current osu! bearer access token
+     * @param refreshToken osu! refresh token
+     * @param expiresAt timestamp when {@code accessToken} expires
+     */
     public record OAuthTokens(
             String sessionId,
             long playerId,
@@ -31,6 +55,12 @@ public class SessionTokenRepository {
             Instant expiresAt
     ) {}
 
+    /**
+     * Persists a newly generated OAuth CSRF state token while opportunistically pruning expired states.
+     *
+     * @param state random CSRF state string
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public void storeState(String state) {
         Instant now = Instant.now();
         store.inTransaction(conn -> {
@@ -41,11 +71,25 @@ public class SessionTokenRepository {
         });
     }
 
+    /**
+     * Atomically consumes a one-time OAuth CSRF state token if it exists and has not expired.
+     *
+     * @param state CSRF state received in the OAuth callback
+     * @return {@code true} if the state was valid and consumed; {@code false} if unknown, expired, or already used
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public boolean consumeState(String state) {
         return store.execute("DELETE FROM oauth_states WHERE state = ? AND created_at >= ?",
                 state, SqliteStore.toEpochSeconds(Instant.now().minus(STATE_EXPIRATION))) == 1;
     }
 
+    /**
+     * Creates a new 30-day session for {@code playerId}.
+     *
+     * @param playerId osu! numeric user ID
+     * @return newly generated opaque session ID
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public String createSession(long playerId) {
         String sessionId = SqliteStore.randomUrlSafeToken(SESSION_TOKEN_BYTES);
         Instant now = Instant.now();
@@ -54,6 +98,13 @@ public class SessionTokenRepository {
         return sessionId;
     }
 
+    /**
+     * Looks up a session by ID, deleting and rejecting it if expired.
+     *
+     * @param sessionId opaque session cookie value
+     * @return active {@link Session}, or {@link Optional#empty()} if absent or expired
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public Optional<Session> getSession(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             return Optional.empty();
@@ -71,16 +122,38 @@ public class SessionTokenRepository {
         return found;
     }
 
+    /**
+     * Deletes a session (cascading to {@code oauth_tokens} via SQLite foreign-key {@code ON DELETE CASCADE}).
+     *
+     * @param sessionId session ID to delete (blank or {@code null} is a no-op)
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public void deleteSession(String sessionId) {
         if (sessionId != null && !sessionId.isBlank()) {
             store.execute("DELETE FROM sessions WHERE session_id = ?", sessionId);
         }
     }
 
+    /**
+     * Convenience lookup returning only the osu! player ID for an active session.
+     *
+     * @param sessionId opaque session cookie value
+     * @return authenticated player ID, or {@link Optional#empty()} if invalid or expired
+     */
     public Optional<Long> getSessionPlayerId(String sessionId) {
         return getSession(sessionId).map(Session::playerId);
     }
 
+    /**
+     * Inserts or replaces the OAuth access and refresh tokens for a session.
+     *
+     * @param sessionId owning session ID
+     * @param playerId osu! numeric user ID
+     * @param accessToken osu! bearer access token
+     * @param refreshToken osu! refresh token
+     * @param expiresIn duration until {@code accessToken} expires
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public void storeTokens(String sessionId, long playerId, String accessToken, String refreshToken, Duration expiresIn) {
         Instant now = Instant.now();
         double nowSec = SqliteStore.toEpochSeconds(now);
@@ -96,6 +169,13 @@ public class SessionTokenRepository {
                 SqliteStore.toEpochSeconds(now.plus(expiresIn)), nowSec, nowSec);
     }
 
+    /**
+     * Fetches the stored OAuth tokens for {@code sessionId}.
+     *
+     * @param sessionId owning session ID
+     * @return stored {@link OAuthTokens}, or {@link Optional#empty()} if not found
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public Optional<OAuthTokens> getTokens(String sessionId) {
         return store.queryOne(
                 "SELECT session_id, player_id, access_token, refresh_token, expires_at FROM oauth_tokens WHERE session_id = ?",
@@ -104,6 +184,15 @@ public class SessionTokenRepository {
                 sessionId);
     }
 
+    /**
+     * Updates rotated OAuth tokens after a successful refresh grant.
+     *
+     * @param sessionId owning session ID
+     * @param accessToken refreshed access token
+     * @param refreshToken rotated (or preserved) refresh token
+     * @param expiresIn duration until the refreshed access token expires
+     * @throws SqliteStore.StoreException on SQL failure
+     */
     public void updateTokens(String sessionId, String accessToken, String refreshToken, Duration expiresIn) {
         Instant now = Instant.now();
         store.execute("UPDATE oauth_tokens SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = ? WHERE session_id = ?",

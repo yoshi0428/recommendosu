@@ -22,6 +22,12 @@ import java.util.regex.Pattern;
 public final class BotOptions {
     private BotOptions() {}
 
+    /**
+     * Maps a {@code /rec hide} choice value onto backend exclusion flags.
+     *
+     * @param excludeAlreadyPlayed exclude maps present in stored scores or synced play history
+     * @param excludeRecentPlays ignore recent-only plays when computing the difficulty profile
+     */
     public record HideFlags(boolean excludeAlreadyPlayed, boolean excludeRecentPlays) {}
 
     public static final Map<String, HideFlags> HIDE_OPTIONS = Map.of(
@@ -30,13 +36,16 @@ public final class BotOptions {
             "recent", new HideFlags(false, true),
             "none", new HideFlags(false, false)
     );
+    /** Ordered Discord slash-command choice labels -> option values for {@code /rec hide}. */
     public static final Map<String, String> HIDE_CHOICES = orderedMap(
             "Already played", "played",
             "Already played and recent plays", "played_recent",
             "Recent plays only", "recent",
             "Nothing", "none"
     );
+    /** Ordered Discord slash-command choice labels -> option values for {@code /rec status}. */
     public static final Map<String, String> STATUS_CHOICES = orderedMap("All", "all", "Ranked", "ranked", "Loved", "loved");
+    /** Slash-command range filter option names supported by {@code /rec}. */
     public static final List<String> RANGE_FILTER_NAMES = List.of("year", "stars", "bpm", "pp", "cs", "ar", "od", "length", "combo");
     public static final int EMBED_TITLE_LIMIT = BotChangelog.TITLE_LIMIT;
 
@@ -57,13 +66,49 @@ public final class BotOptions {
             '*', '\u2217', '_', '\uff3f', '~', '\u223c', '|', '\u01c0', '`', '\u02cb'
     );
 
+    /** User-facing validation error raised when a Discord command option cannot be parsed. */
     public static final class OptionException extends IllegalArgumentException {
+        /**
+         * Creates an option validation error.
+         *
+         * @param message Discord-friendly error message
+         */
         public OptionException(String message) { super(message); }
     }
 
+    /**
+     * Intermediate result of parsing a {@code /rec mods} expression before applying default exclusions.
+     *
+     * @param required plain or {@code =}-prefixed mods
+     * @param excluded {@code -}-prefixed excluded mods
+     * @param allowed {@code ~}-prefixed overrides re-enabling default-excluded mods
+     * @param exact {@code true} when any token used the {@code =} exact-match prefix
+     */
     public record ParsedMods(List<String> required, List<String> excluded, List<String> allowed, boolean exact) {}
+
+    /**
+     * Final mod filter fields ready to copy into {@link RecommendationSettings}.
+     *
+     * @param mods allowed individual mod acronyms
+     * @param excludedMods excluded individual mod acronyms
+     * @param exactMods whether only the exact combination in {@code mods} is allowed
+     */
     public record ModFilter(List<String> mods, List<String> excludedMods, boolean exactMods) {}
+
+    /**
+     * Inclusive lower/upper numeric bounds parsed from a range string (either endpoint may be {@code null}).
+     *
+     * @param low inclusive minimum bound, or {@code null}
+     * @param high inclusive maximum bound, or {@code null}
+     */
     public record RangeBounds(Number low, Number high) {}
+
+    /**
+     * Formatted NM1-NM5 probability bars for {@code /classify}.
+     *
+     * @param bestSkill human-readable skill name of the highest-probability slot
+     * @param lines newline-delimited monospace bar lines with the top slot bolded
+     */
     public record FormattedPredictions(String bestSkill, String lines) {}
 
     private enum RangeOperator { LOWER_BOUND, UPPER_BOUND }
@@ -71,6 +116,14 @@ public final class BotOptions {
 
     // ── Option parsing ─────────────────────────────────────────────────────────
 
+    /**
+     * Parses a {@code /rec mods} expression supporting plain mods ({@code HDDT}), exclusions ({@code -DT}),
+     * allow-overrides ({@code ~FL}), and exact-match prefix ({@code =HDDT}).
+     *
+     * @param text raw mods option value (may be {@code null} or blank)
+     * @return categorized mod lists and exact flag
+     * @throws OptionException on malformed tokens, unknown mods, or conflicting prefixes for the same mod
+     */
     public static ParsedMods parseMods(String text) {
         List<String> required = new ArrayList<>(), excluded = new ArrayList<>(), allowed = new ArrayList<>();
         boolean exact = false;
@@ -116,6 +169,15 @@ public final class BotOptions {
         return exactPrefix;
     }
 
+    /**
+     * Resolves {@code /rec mods} and {@code exact_mods} against {@link Mods#DEFAULT_EXCLUDED_MODS}
+     * and validates exact combinations against {@link Mods#MOD_COMBINATIONS}.
+     *
+     * @param text raw mods expression (may be {@code null})
+     * @param exactOpt optional boolean {@code exact_mods} option
+     * @return resolved {@link ModFilter}
+     * @throws OptionException if exact mode is combined with {@code -}/{@code ~}, lacks mods, or names an unsupported combo
+     */
     public static ModFilter modSettings(String text, Boolean exactOpt) {
         ParsedMods parsed = parseMods(text);
         if (Boolean.TRUE.equals(exactOpt) || parsed.exact()) {
@@ -146,6 +208,15 @@ public final class BotOptions {
         return new ModFilter(List.copyOf(parsed.required()), List.copyOf(excludedMods), false);
     }
 
+    /**
+     * Parses a user-entered range expression (e.g. {@code 5.5-6.5}, {@code 200+}, {@code <9.5}, {@code 1:30-3:00},
+     * or single-year {@code 2015}).
+     *
+     * @param name filter name from {@link #RANGE_FILTER_NAMES}
+     * @param text raw range string
+     * @return inclusive lower/upper bounds
+     * @throws OptionException if syntax is invalid, values are negative/out of range, or {@code low > high}
+     */
     public static RangeBounds parseRange(String name, String text) {
         String compact = text.replaceAll("\\s+", "");
         ParsedOperator op = extractOperator(compact);
@@ -238,6 +309,18 @@ public final class BotOptions {
         return minutes * 60.0 + seconds;
     }
 
+    /**
+     * Converts parsed Discord {@code /rec} options into a backend {@link RecommendationSettings} payload.
+     *
+     * @param playerId optional target osu! player ID (may be populated later after username lookup)
+     * @param mods optional {@code mods} option string
+     * @param exactMods optional {@code exact_mods} flag
+     * @param hide optional {@code hide} choice key from {@link #HIDE_OPTIONS}
+     * @param status optional beatmap status filter ({@code all}, {@code ranked}, or {@code loved})
+     * @param ranges optional map of range filter names to raw range expressions
+     * @return populated {@link RecommendationSettings}
+     * @throws OptionException if any option value is invalid
+     */
     public static RecommendationSettings buildSettings(Long playerId, String mods, Boolean exactMods, String hide, String status, Map<String, String> ranges) {
         RecommendationSettings s = new RecommendationSettings();
         s.playerId = playerId;
@@ -292,6 +375,14 @@ public final class BotOptions {
         }
     }
 
+    /**
+     * Extracts a numeric osu! beatmap ID from either a bare digit string or any osu.ppy.sh difficulty URL,
+     * rejecting beatmapset-only links with a helpful hint.
+     *
+     * @param raw user-provided beatmap ID or URL
+     * @return numeric beatmap ID string
+     * @throws OptionException if the input is a beatmapset URL or cannot be recognized
+     */
     public static String parseBeatmapId(String raw) {
         String text = raw == null ? "" : raw.trim();
         if (isAllDigits(text)) {
@@ -312,28 +403,61 @@ public final class BotOptions {
 
     // ── Markdown & stat formatting ─────────────────────────────────────────────
 
+    /**
+     * Escapes Discord markdown metacharacters in arbitrary beatmap metadata strings.
+     *
+     * @param text raw text (may be {@code null})
+     * @return escaped markdown string, or {@code ""} if {@code text} is null/empty
+     */
     public static String escapeMarkdown(String text) {
         return (text == null || text.isEmpty()) ? "" : MARKDOWN_SPECIAL.matcher(text).replaceAll(m -> Matcher.quoteReplacement("\\" + m.group(0)));
     }
 
+    /**
+     * Builds an osu! beatmap URL when {@code beatmapId} is strictly numeric.
+     *
+     * @param beatmapId beatmap ID string
+     * @return {@code https://osu.ppy.sh/b/<id>}, or {@code null} if non-numeric
+     */
     public static String beatmapUrl(String beatmapId) {
         return isAllDigits(beatmapId) ? "https://osu.ppy.sh/b/" + beatmapId : null;
     }
 
+    /**
+     * Formats a duration in seconds as {@code m:ss} (rounded to the nearest second).
+     *
+     * @param seconds beatmap length in seconds
+     * @return formatted {@code m:ss} string
+     */
     public static String formatLength(double seconds) {
         long total = Math.round(seconds);
         return String.format(Locale.US, "%d:%02d", total / 60, total % 60);
     }
 
+    /**
+     * Truncates a floating-point stat toward zero to at most {@code places} decimal digits without trailing zeros.
+     *
+     * @param value numeric beatmap stat (e.g. AR/OD/CS)
+     * @param places maximum decimal places to keep
+     * @return clean decimal string
+     */
     public static String truncateDecimals(double value, int places) {
         return BigDecimal.valueOf(value).setScale(PRE_TRUNCATE_SCALE, RoundingMode.HALF_UP)
                 .setScale(places, RoundingMode.DOWN).stripTrailingZeros().toPlainString();
     }
 
+    /**
+     * Sanitizes a label for use inside Discord {@code [label](url)} links using Unicode lookalikes
+     * where backslash escapes break markdown link parsing.
+     *
+     * @param text raw link label text
+     * @return sanitized label safe inside {@code [...](...)}
+     */
     public static String linkText(String text) {
         String out = text;
         for (Map.Entry<Character, Character> e : MARKDOWN_LOOKALIKES.entrySet()) {
             char ch = e.getKey();
+            // A single emphasis character never opens formatting; substitute only when paired.
             if (out.chars().filter(c -> c == ch).count() >= 2) {
                 out = out.replace(ch, e.getValue());
             }
@@ -353,11 +477,24 @@ public final class BotOptions {
         return depth == 0;
     }
 
+    /**
+     * Formats a {@code /classify} embed title ({@code Artist - Title [Version]}), clamping to {@link #EMBED_TITLE_LIMIT}.
+     *
+     * @param r classifier response payload
+     * @return sanitized title fitting within Discord's 256-character embed title limit
+     */
     public static String formatBeatmapTitle(BotClassifyResponse r) {
         String full = r.artist() + " - " + r.title() + " [" + r.version() + "]";
         return linkText(full.length() > EMBED_TITLE_LIMIT ? full.substring(0, EMBED_TITLE_LIMIT) : full);
     }
 
+    /**
+     * Renders one numbered recommendation entry for a {@code /rec} embed page.
+     *
+     * @param rank 1-based display rank
+     * @param row recommendation row to format
+     * @return two-line Discord markdown entry
+     */
     public static String formatRecommendation(int rank, Recommendation row) {
         String mods = "NM".equals(row.mods()) ? "NM" : "+" + row.mods();
         String rawName = row.artist() + " - " + row.title(), url = beatmapUrl(row.beatmapId());
@@ -377,11 +514,24 @@ public final class BotOptions {
         return "**" + rank + ".** " + name + " [" + escapeMarkdown(row.version()) + "] **" + mods + "**\n" + String.join(" \u00b7 ", stats);
     }
 
+    /**
+     * Renders a fixed-width Unicode block progress bar for a probability in {@code [0, 1]}.
+     *
+     * @param probability value in {@code [0, 1]} (clamped if outside range)
+     * @param width total bar character width
+     * @return string of filled ({@code █}) and light-shade ({@code ░}) characters
+     */
     public static String probabilityBar(double probability, int width) {
         int filled = Math.clamp((int) Math.round(probability * width), 0, width);
         return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
     }
 
+    /**
+     * Formats NM1-NM5 classifier probabilities into aligned progress-bar lines and identifies the dominant skill.
+     *
+     * @param predictions map of {@code NM1}..{@code NM5} to probability values
+     * @return dominant skill label and formatted markdown bar lines
+     */
     public static FormattedPredictions formatPredictions(Map<String, Double> predictions) {
         String bestLabel = Mods.NM_LABELS.stream()
                 .max((a, b) -> Double.compare(predictions.getOrDefault(a, 0.0), predictions.getOrDefault(b, 0.0)))

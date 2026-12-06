@@ -23,8 +23,11 @@ import java.util.function.Supplier;
 public class FeedbackService {
     private static final Logger log = LoggerFactory.getLogger(FeedbackService.class);
 
+    /** Window after a feedback interaction during which a play counts as follow-through (7 days). */
     public static final Duration PLAY_WINDOW = Duration.ofDays(7);
+    /** Minimum wait before running the one-time background recent-scores fetch (20 hours). */
     public static final Duration CHECK_DELAY = Duration.ofHours(20);
+    /** Lookback horizon matching osu!'s 24-hour `/scores/recent` retention window. */
     public static final Duration RECENT_SCORES_WINDOW = Duration.ofHours(24);
     public static final int RECENT_SCORES_LIMIT = 1000;
     public static final long CHECK_INTERVAL_MS = 3_600_000L; // 1 hour (compile-time constant for @Scheduled)
@@ -35,6 +38,15 @@ public class FeedbackService {
     private final Supplier<OsuApiClient> backgroundApiSupplier;
     private final boolean scheduledCheckEnabled;
 
+    /**
+     * Spring constructor wiring scheduled checks when both {@code FEEDBACK_CHECK} and osu! client credentials are enabled.
+     *
+     * @param props application configuration
+     * @param feedbackRepo feedback persistence repository
+     * @param catalog read-only variant catalog used to resolve {@code variant_id}
+     * @param scoreCollector collector persisting fetched recent scores
+     * @param apiClientFactory factory supplying the low-priority background osu! API client
+     */
     @Autowired
     public FeedbackService(
             RecommendOsuProperties props, FeedbackRepository feedbackRepo, VariantTable catalog,
@@ -44,6 +56,14 @@ public class FeedbackService {
                 props.isFeedbackCheckEnabled() && props.hasClientCredentials());
     }
 
+    /**
+     * Test constructor with scheduled background polling disabled.
+     *
+     * @param feedbackRepo feedback persistence repository
+     * @param catalog read-only variant catalog
+     * @param scoreCollector collector persisting fetched recent scores
+     * @param backgroundApiSupplier supplier for the osu! API client used by {@link #checkPlays(Instant)}
+     */
     public FeedbackService(
             FeedbackRepository feedbackRepo, VariantTable catalog, ScoreCollector scoreCollector,
             Supplier<OsuApiClient> backgroundApiSupplier
@@ -62,6 +82,14 @@ public class FeedbackService {
         this.scheduledCheckEnabled = scheduledCheckEnabled;
     }
 
+    /**
+     * Validates and persists an implicit user feedback interaction against a catalog variant.
+     *
+     * @param playerId authenticated osu! user ID performing the interaction
+     * @param event feedback payload from the frontend
+     * @throws IllegalArgumentException if {@code event} fails validation
+     * @throws NoSuchElementException if {@code event.variantId()} does not exist in {@link VariantTable}
+     */
     public void logEvent(long playerId, FeedbackEvent event) {
         event.validate();
         VariantTable.VariantIdentity identity = catalog.findVariant(event.variantId());
@@ -71,7 +99,14 @@ public class FeedbackService {
         feedbackRepo.logFeedbackEvent(playerId, identity.beatmapId(), identity.mods(), event, Instant.now());
     }
 
+    /**
+     * Fetches 24-hour recent scores for players whose feedback events reached the 20-hour check window,
+     * marks those events checked, and matches any pending events against stored plays within {@link #PLAY_WINDOW}.
+     *
+     * @param now current reference timestamp
+     */
     public void checkPlays(Instant now) {
+        // Polling between 20h and 24h captures plays before osu!'s 24h /scores/recent endpoint expires them.
         Instant windowStart = now.minus(RECENT_SCORES_WINDOW), windowEnd = now.minus(CHECK_DELAY);
         List<Long> duePlayers = feedbackRepo.findDueFeedbackPlayers(windowStart, windowEnd);
         if (!duePlayers.isEmpty()) {
