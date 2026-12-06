@@ -11,7 +11,7 @@ import {
 // Matches DEFAULT_PAGE_SIZE in backend/.../web/RecommendController.java.
 const RECOMMENDATION_PAGE_SIZE = 1000;
 const SEARCH_DEBOUNCE_MS = 200;
-// Matches RESULT_TTL_SECONDS on the backend (30 minutes).
+// Matches ResultCache.RESULT_TTL_NANOS on the backend (30 minutes).
 const RESULT_STALE_TIME_MS = 30 * 60_000;
 
 const EMPTY_RESULT = {

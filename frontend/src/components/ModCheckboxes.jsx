@@ -1,7 +1,7 @@
 import { Form } from "react-bootstrap";
 
-// The checkboxes, in the order that they show. bot/options.py has copies of
-// these lists.
+// The checkboxes, in the order that they show. Keep in sync with
+// shared/.../Mods.java (verified by SharedConstantsAndFrontendContractTest).
 const INDIVIDUAL_MODS = ["NM", "HD", "HR", "DT", "EZ", "HT", "FL"];
 
 // The mod combinations that have variants in the recommender database.
