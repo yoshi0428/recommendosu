@@ -290,8 +290,9 @@ public final class BotOptions {
 
     private static int parseYear(String text) {
         int year = parseInteger(text);
-        if (year < Mods.MIN_BEATMAP_YEAR || year > Mods.MAX_BEATMAP_YEAR) {
-            throw new OptionException("Years go from " + Mods.MIN_BEATMAP_YEAR + " to " + Mods.MAX_BEATMAP_YEAR + ".");
+        int maxYear = Mods.maxBeatmapYear();
+        if (year < Mods.MIN_BEATMAP_YEAR || year > maxYear) {
+            throw new OptionException("Years go from " + Mods.MIN_BEATMAP_YEAR + " to " + maxYear + ".");
         }
         return year;
     }

@@ -1,5 +1,7 @@
 package com.recommendosu.shared;
 
+import java.time.Year;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -19,8 +21,17 @@ public final class Mods {
 
     /** Earliest ranked/loved beatmap year supported by the catalog and filter UI. */
     public static final int MIN_BEATMAP_YEAR = 2007;
-    /** Latest ranked/loved beatmap year supported by the catalog and filter UI. */
-    public static final int MAX_BEATMAP_YEAR = 2026;
+    private static final int MIN_MAX_BEATMAP_YEAR = 2026;
+
+    /**
+     * Returns the upper bound for beatmap year filters: the current UTC year (floored at 2026
+     * so existing catalog maps remain valid even if a host clock is skewed).
+     *
+     * @return inclusive maximum valid beatmap year
+     */
+    public static int maxBeatmapYear() {
+        return Math.max(MIN_MAX_BEATMAP_YEAR, Year.now(ZoneOffset.UTC).getValue());
+    }
 
     /** Individual mods selectable on the website and in Discord {@code /rec}. */
     public static final List<String> INDIVIDUAL_MODS = List.of("NM", "HD", "HR", "DT", "EZ", "HT", "FL");

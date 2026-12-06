@@ -1,10 +1,10 @@
 import { Card, Col, Form, Row } from "react-bootstrap";
 import { useState } from "react";
 
-// The years that have ranked maps (MIN_BEATMAP_YEAR / MAX_BEATMAP_YEAR in
+// The years that have ranked maps (MIN_BEATMAP_YEAR / maxBeatmapYear() in
 // shared/.../Mods.java).
 const MIN_YEAR = 2007;
-const MAX_YEAR = 2026;
+const MAX_YEAR = Math.max(2026, new Date().getUTCFullYear());
 
 const SELECT_FIELDS = [
   {
@@ -12,6 +12,7 @@ const SELECT_FIELDS = [
     label: "Already Played",
     key: "exclude_already_played",
     boolean: true,
+    fallback: true,
     options: [["true", "Exclude"], ["false", "Include"]],
   },
   {
@@ -19,6 +20,7 @@ const SELECT_FIELDS = [
     label: "Recent Plays",
     key: "exclude_recent_plays",
     boolean: true,
+    fallback: false,
     options: [["false", "Include"], ["true", "Exclude"]],
   },
   {
@@ -117,7 +119,7 @@ function BasicOptions({ settings, updateSetting }) {
               <Form.Group controlId={id}>
                 <Form.Label>{label}</Form.Label>
                 <Form.Select
-                  value={boolean ? String(settings[key]) : (settings[key] ?? fallback)}
+                  value={String(settings[key] ?? fallback)}
                   onChange={(e) =>
                     updateSetting(key, boolean ? e.target.value === "true" : e.target.value)
                   }

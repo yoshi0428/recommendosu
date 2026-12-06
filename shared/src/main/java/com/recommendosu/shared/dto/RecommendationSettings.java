@@ -34,11 +34,11 @@ public final class RecommendationSettings {
     @JsonProperty("player_id")
     public Long playerId = null;
 
-    @Schema(description = "Minimum ranked/loved beatmap year (inclusive, 2007-2026)", nullable = true, minimum = "2007", maximum = "2026")
+    @Schema(description = "Minimum ranked/loved beatmap year (inclusive, 2007 to current UTC year)", nullable = true, minimum = "2007")
     @JsonProperty("min_year")
     public Integer minYear = null;
 
-    @Schema(description = "Maximum ranked/loved beatmap year (inclusive, 2007-2026)", nullable = true, minimum = "2007", maximum = "2026")
+    @Schema(description = "Maximum ranked/loved beatmap year (inclusive, 2007 to current UTC year)", nullable = true, minimum = "2007")
     @JsonProperty("max_year")
     public Integer maxYear = null;
 
@@ -231,9 +231,10 @@ public final class RecommendationSettings {
     }
 
     private static void validateYear(String fieldName, Integer year) {
-        if (year != null && (year < Mods.MIN_BEATMAP_YEAR || year > Mods.MAX_BEATMAP_YEAR)) {
+        int maxYear = Mods.maxBeatmapYear();
+        if (year != null && (year < Mods.MIN_BEATMAP_YEAR || year > maxYear)) {
             throw new IllegalArgumentException(
-                    fieldName + " must be between " + Mods.MIN_BEATMAP_YEAR + " and " + Mods.MAX_BEATMAP_YEAR);
+                    fieldName + " must be between " + Mods.MIN_BEATMAP_YEAR + " and " + maxYear);
         }
     }
 
