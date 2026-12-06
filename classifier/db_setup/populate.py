@@ -57,6 +57,17 @@ _worker_calculator = None
 
 @dataclass(frozen=True)
 class CollectionTarget:
+    """Configuration for one classifier SQLite database target.
+
+    Attributes:
+        name (str): Human-readable target label (e.g. `"curated"`, `"expanded"`).
+        db_path (Path): Destination SQLite database file path.
+        data_dir (Path): Root folder containing slot-named subdirectories of `.osu` files.
+        keep_multicategory (bool): Whether to retain beatmaps appearing in multiple
+            slots (`True` for multi-label expanded training; `False` for curated
+            single-slot evaluation).
+    """
+
     name: str
     db_path: Path
     data_dir: Path
@@ -64,16 +75,28 @@ class CollectionTarget:
 
 
 def init_worker():
-    """Create one OsuCalculator per worker process."""
+    """Initialize a process-local `VersionAwareOsuCalculator` in each pool worker.
+
+    Returns:
+        None
+    """
     global _worker_calculator
     _worker_calculator = VersionAwareOsuCalculator()
 
 
 def process_beatmap(file_path):
-    """
-    Parse one .osu file and calculate difficulty for all MOD_VARIANTS.
-    Runs in worker processes (no DB access) and returns only the compact fields
-    needed for DB insertion.
+    """Parse one `.osu` file and compute difficulty across all `MOD_VARIANTS`.
+
+    Intended to execute inside worker processes without touching SQLite.
+
+    Args:
+        file_path (str | Path): Path to the `.osu` file.
+
+    Returns:
+        dict: Result payload with `"success"` (`bool`) and `"file_path"` (`str | Path`).
+            On success, includes `"base_data"` (`dict`) and `"variant_results"`
+            (`dict[str, tuple[list[str], CalculationResult]]`). On failure,
+            includes `"reason"` (`str`).
     """
     try:
         beatmap_data = parse_osu_file(file_path)
@@ -108,6 +131,7 @@ def _open_target_db(db_path):
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
+    # Tune SQLite for offline bulk ingestion; negative cache_size (-200000) sets ~200 MiB in KiB.
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA temp_store = MEMORY")
@@ -155,7 +179,24 @@ def _scan_targets(targets):
 
 
 def populate_targets(targets, num_workers=NUM_WORKERS):
-    """Populate all CollectionTarget databases in one deduplicated pass."""
+    """Populate all `CollectionTarget` databases in one MD5-deduplicated pass.
+
+    Identical `.osu` files across slot folders and across targets are parsed
+    and difficulty-calculated once, then inserted into every referencing DB.
+
+    Args:
+        targets (Sequence[CollectionTarget]): Target databases and input folders.
+        num_workers (int): Worker process count (`1` runs in-process).
+
+    Returns:
+        list[dict[str, int]]: Per-target summary counters with keys `"files"`,
+            `"inserted"`, `"skipped"`, `"failed_variants"`, and `"multicategory"`.
+
+    Raises:
+        OSError: If required SQL scripts (`view_multicategory_maps.sql`,
+            `clean_multicategory_maps.sql`) cannot be read.
+        sqlite3.Error: If database initialization or final commit/cleanup fails.
+    """
     stats = [
         {"files": 0, "inserted": 0, "skipped": 0, "failed_variants": 0, "multicategory": 0}
         for _ in targets
@@ -177,6 +218,7 @@ def populate_targets(targets, num_workers=NUM_WORKERS):
             else:
                 print(f"Starting {num_workers} difficulty workers...")
                 executor = stack.enter_context(ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker))
+                # chunksize=1 avoids load imbalance when marathon beatmaps cluster in one chunk.
                 results_iter = executor.map(process_beatmap, unique_paths, chunksize=1)
 
             for processed, result in enumerate(
@@ -204,6 +246,7 @@ def populate_targets(targets, num_workers=NUM_WORKERS):
                     conn = conns[t_idx]
                     if not conn.in_transaction:
                         conn.execute("BEGIN")
+                    # Isolate each map in a SAVEPOINT so one insertion error never rolls back the whole batch.
                     conn.execute("SAVEPOINT beatmap")
                     try:
                         row_data = {**base_data, "beatmap_id": beatmap_id}
@@ -234,6 +277,7 @@ def populate_targets(targets, num_workers=NUM_WORKERS):
         for target, conn, s in zip(targets, conns, stats):
             conn.commit()
             s["multicategory"] = conn.execute(f"SELECT COUNT(*) FROM ({view_sql})").fetchone()[0]
+            # Curated DB strips multi-slot maps for clean single-slot baselines; expanded DB keeps multi-label rows.
             if not target.keep_multicategory:
                 conn.executescript(clean_sql)
             map_count = conn.execute("SELECT COUNT(*) FROM beatmaps").fetchone()[0]
@@ -260,6 +304,23 @@ def main(
     keep_expanded_multicategory=True,
     num_workers=NUM_WORKERS,
 ):
+    """Build either a custom single classifier DB or both curated and expanded DBs.
+
+    Args:
+        database_path (str | Path | None): Single-target DB override.
+        root_dir (str | Path | None): Single-target `.osu` directory override.
+        keep_multicategory (bool): Multi-slot retention policy for single-target mode.
+        curated_db (str | Path): Curated SQLite DB path in dual-target mode.
+        curated_dir (str | Path): Curated `.osu` directory in dual-target mode.
+        expanded_db (str | Path): Expanded SQLite DB path in dual-target mode.
+        expanded_dir (str | Path): Expanded `.osu` directory in dual-target mode.
+        keep_curated_multicategory (bool): Keep multi-slot maps in `curated_db`.
+        keep_expanded_multicategory (bool): Keep multi-slot maps in `expanded_db`.
+        num_workers (int): Worker process count for difficulty calculation.
+
+    Returns:
+        list[dict[str, int]]: Per-target stats returned by `populate_targets()`.
+    """
     if database_path is not None or root_dir is not None:
         targets = [
             CollectionTarget(

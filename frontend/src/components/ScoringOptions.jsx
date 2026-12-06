@@ -24,6 +24,14 @@ const SECTIONS = [
   ],
 ];
 
+/**
+ * Settings card for configuring mod interaction weights and ability profile parameters.
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings state.
+ * @param {(key: string, value: number) => void} props.updateSetting - Updates a numeric scoring weight.
+ * @returns {import("react").JSX.Element} Scoring and ability options card.
+ */
 function ScoringOptions({ settings, updateSetting }) {
   return (
     <Card className="mb-4">

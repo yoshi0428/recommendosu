@@ -15,6 +15,14 @@ const RANGE_FILTERS = [
   ["combo", "Combo"],
 ];
 
+/**
+ * Settings card rendering min/max numeric filter pairs for candidate beatmap attributes.
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings state.
+ * @param {(key: string, value: number | null) => void} props.updateSetting - Updates a bound setting.
+ * @returns {import("react").JSX.Element} Candidate filters card.
+ */
 function CandidateFilters({ settings, updateSetting }) {
   return (
     <Card className="mb-4">

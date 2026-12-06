@@ -15,6 +15,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  *
  * <p>Endpoints directly inspectable in a browser:
  * <ul>
+ *   <li>{@code http://localhost:8000/docs} — interactive Swagger UI.</li>
+ *   <li>{@code http://localhost:8000/openapi.json} — generated OpenAPI 3 specification.</li>
  *   <li>{@code http://localhost:8000/health} — health check ({@code {"status":"ok"}}).</li>
  *   <li>{@code http://localhost:8000/api/v1/changelog} — changelog JSON from {@code catalog/changelog.json}.</li>
  *   <li>{@code http://localhost:8000/api/v1/auth/osu} — starts osu! OAuth login (requires
@@ -30,6 +32,11 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @EnableConfigurationProperties(RecommendOsuProperties.class)
 public class RecommendOsuApplication {
+    /**
+     * Launches the Spring Boot application.
+     *
+     * @param args command-line arguments forwarded to Spring Boot
+     */
     public static void main(String[] args) {
         SpringApplication.run(RecommendOsuApplication.class, args);
     }

@@ -16,6 +16,7 @@ The live backend (`backend/`) is a **Java 25 + Spring Boot 3.5** service with Vi
 At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~258 MB) using Java 25 `FileChannel.map` and `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.08–0.25s (and rebuilding automatically whenever `recommender.db`'s size, mtime, or inode changes). On my PC, a typical request takes around **60 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes around **195 ms**. Those times exclude osu! API calls (see [osu! API usage](#osu-api-usage)). The frontend loads the first 1,000 recommendations right away and fetches the rest as you scroll.
 
 For more details, see:
+- [docs/SCORING_MATH.md](docs/SCORING_MATH.md) for the exact symbolic scoring, similarity, difficulty-profile, and classifier equations.
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for benchmarks and performance architecture.
 - [docs/RATIONALE.md](docs/RATIONALE.md) for why the backend moved from Python + FastAPI to Java + Spring Boot and why the frontend uses React, Bootstrap, and TanStack.
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/CONNECT.md](docs/CONNECT.md) for VPS setup and SSH notes.
@@ -94,8 +95,8 @@ Run all commands below from the repository root. Each subsection notes which fol
 The Maven multi-module build (`pom.xml`) has three modules:
 
 - `shared/`: Shared REST DTOs (`dto/*.java`), scoring defaults (`ScoringDefaults.java`), Jackson config (`JsonSupport.java`), and osu! mod constants/canonicalizer (`Mods.java`), compiled into both `backend` and `bot`.
-- `backend/`: **Spring Boot 3.5** backend (`RecommendOsuApplication.java`) serving `/health`, `/api/v1/changelog`, `/api/v1/auth/*`, `/api/v1/recommend*`, `/api/v1/feedback`, and `/api/v1/bot/*`:
-  - `config/{RecommendOsuProperties,BackendBeansConfig,WebMvcConfig}.java` and `src/main/resources/application.yml`.
+- `backend/`: **Spring Boot 3.5** backend (`RecommendOsuApplication.java`) serving `/docs` (Swagger UI), `/openapi.json` (OpenAPI 3 spec), `/health`, `/api/v1/changelog`, `/api/v1/auth/*`, `/api/v1/recommend*`, `/api/v1/feedback`, and `/api/v1/bot/*`:
+  - `config/{RecommendOsuProperties,BackendBeansConfig,WebMvcConfig,OpenApiConfig}.java` and `src/main/resources/application.yml`.
   - `web/{SystemController,AuthController,RecommendController,BotController,AuthenticatedPlayer,CurrentPlayer,ApiHttpException,GlobalExceptionHandler}.java`.
   - `core/{VariantTable,VariantTableLoader,VariantTableCache,BeatmapSearchIndex,ContentSimilarity,VariantRanking,AbilityMath,ClassifierInfluence,ModPreferences,RecommenderService,ScoreCollector,PlayedMapsSyncWorker,FeedbackService}.java`.
   - `store/{SqliteStore,ScoreRepository,PlayedBeatmapRepository,SessionTokenRepository,FeedbackRepository,DiscordLinkRepository}.java`, `auth/OsuOAuthService.java`, `osu/{OsuApiClient,OsuApiClientFactory,RateLimiter}.java`, `cache/ResultCache.java`, `changelog/ChangelogService.java`.

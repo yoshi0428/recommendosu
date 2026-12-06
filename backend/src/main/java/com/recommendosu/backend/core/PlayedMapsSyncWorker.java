@@ -31,12 +31,21 @@ import java.util.function.Supplier;
 public class PlayedMapsSyncWorker {
     private static final Logger log = LoggerFactory.getLogger(PlayedMapsSyncWorker.class);
     public static final int PAGE_SIZE = 100;
+    /** Minimum interval between full play-history syncs for the same player (24 hours). */
     public static final Duration RESYNC_INTERVAL = Duration.ofDays(1);
 
     private enum WorkerState { STOPPED, RUNNING }
 
+    /** Result of attempting to synchronize one player's played beatmap history. */
     public sealed interface SyncOutcome permits SyncOutcome.Skipped, SyncOutcome.Synced {
+        /** Returned when the player was already synced within {@link #RESYNC_INTERVAL}. */
         record Skipped() implements SyncOutcome {}
+
+        /**
+         * Returned after fetching and replacing the player's stored play history.
+         *
+         * @param beatmapCount number of osu!standard beatmaps stored
+         */
         record Synced(int beatmapCount) implements SyncOutcome {}
     }
 
@@ -48,6 +57,13 @@ public class PlayedMapsSyncWorker {
     private volatile WorkerState state = WorkerState.STOPPED;
     private Thread workerThread;
 
+    /**
+     * Spring constructor that auto-starts the daemon thread when {@code PLAYED_MAPS_SYNC} and osu! credentials are enabled.
+     *
+     * @param props application configuration
+     * @param playedBeatmaps repository storing synced play histories
+     * @param apiClientFactory factory supplying the low-priority background osu! API client
+     */
     @Autowired
     public PlayedMapsSyncWorker(
             RecommendOsuProperties props, PlayedBeatmapRepository playedBeatmaps, OsuApiClientFactory apiClientFactory
@@ -55,6 +71,12 @@ public class PlayedMapsSyncWorker {
         this(playedBeatmaps, apiClientFactory::forBackground, props.isPlayedMapsSyncEnabled() && props.hasClientCredentials());
     }
 
+    /**
+     * Test constructor with auto-start disabled.
+     *
+     * @param playedBeatmaps repository storing synced play histories
+     * @param apiSupplier supplier for the osu! API client
+     */
     public PlayedMapsSyncWorker(PlayedBeatmapRepository playedBeatmaps, Supplier<OsuApiClient> apiSupplier) {
         this(playedBeatmaps, apiSupplier, false);
     }
@@ -72,6 +94,7 @@ public class PlayedMapsSyncWorker {
         }
     }
 
+    /** Starts the background daemon thread if it is not already running. */
     public synchronized void start() {
         if (state == WorkerState.RUNNING) {
             return;
@@ -82,6 +105,7 @@ public class PlayedMapsSyncWorker {
         workerThread.start();
     }
 
+    /** Stops the background daemon thread by interrupting its queue wait. */
     @PreDestroy
     public synchronized void stop() {
         if (state == WorkerState.STOPPED) {
@@ -94,12 +118,25 @@ public class PlayedMapsSyncWorker {
         }
     }
 
+    /**
+     * Enqueues a deduplicated background play-history sync for {@code playerId} when the worker is running.
+     *
+     * @param playerId osu! numeric user ID
+     */
     public void requestSync(long playerId) {
         if (state == WorkerState.RUNNING && queued.add(playerId)) {
             queue.offer(playerId);
         }
     }
 
+    /**
+     * Synchronizes {@code playerId}'s osu!standard play history unless a sync completed within {@link #RESYNC_INTERVAL}.
+     *
+     * @param api osu! API client used to paginate {@code /beatmapsets/most_played}
+     * @param playerId osu! numeric user ID
+     * @return {@link SyncOutcome.Skipped} if still fresh, or {@link SyncOutcome.Synced} with the stored beatmap count
+     * @throws OsuApiClient.OsuApiException if the osu! API request fails
+     */
     public SyncOutcome syncPlayer(OsuApiClient api, long playerId) {
         Instant now = Instant.now();
         Optional<Instant> last = playedBeatmaps.getPlayedBeatmapsSyncedAt(playerId);
@@ -112,6 +149,14 @@ public class PlayedMapsSyncWorker {
         return new SyncOutcome.Synced(played.size());
     }
 
+    /**
+     * Paginates {@code /users/{playerId}/beatmapsets/most_played} and collects osu!standard beatmap play counts.
+     *
+     * @param api osu! API client
+     * @param playerId osu! numeric user ID
+     * @return map of beatmap ID to play count (filtered to {@code mode == "osu"})
+     * @throws OsuApiClient.OsuApiException if an API page fetch fails
+     */
     public static Map<String, Integer> fetchPlayedBeatmaps(OsuApiClient api, long playerId) {
         Map<String, Integer> played = new HashMap<>();
         int offset = 0;

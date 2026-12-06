@@ -1,21 +1,30 @@
+"""Format-version-aware wrapper around `osu_tools.OsuCalculator` for accurate legacy beatmap difficulty calculation."""
+
 from osu_tools import OsuCalculator
 
 
 class VersionAwareOsuCalculator(OsuCalculator):
-    """
-    An OsuCalculator that obeys the "osu file format vN" header.
+    """An `OsuCalculator` that obeys the `"osu file format vN"` header.
 
-    osu-tools-py makes LegacyBeatmapDecoder() directly, which always decodes
-    as the latest format version (v14). Then old maps (v3-v5 especially) get
-    the modern stacking, not the legacy stacking that osu! uses for them. This
-    makes their aim and star rating too high (for example, beatmap 1147: 6.56*,
-    not 5.06*).
+    `osu-tools-py` instantiates `LegacyBeatmapDecoder()` directly, which always
+    decodes as the latest format version (v14). Old maps (especially v3-v5)
+    then receive modern stacking instead of legacy stacking, inflating aim and
+    star rating (for example, beatmap 1147 computes as 6.56* instead of 5.06*).
 
-    Decoder.GetDecoder reads the header and selects the decoder with the
-    correct format version, as osu-web does.
+    `Decoder.GetDecoder` inspects the header and picks the version-matched
+    decoder, matching osu-web behavior.
     """
 
     def __init__(self, *args, **kwargs):
+        """Initialize the underlying `OsuCalculator` runtime and bind `Decoder.GetDecoder`.
+
+        Args:
+            *args: Positional arguments forwarded to `OsuCalculator.__init__`.
+            **kwargs: Keyword arguments forwarded to `OsuCalculator.__init__`.
+
+        Raises:
+            ImportError: If `osu.Game` .NET assemblies fail to load after runtime startup.
+        """
         super().__init__(*args, **kwargs)
 
         # These .NET modules are available only after OsuCalculator starts the runtime.

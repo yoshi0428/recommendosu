@@ -1,15 +1,19 @@
+"""Mod parsing, canonicalization, effective stat scaling, and osu-tools-py difficulty calculation."""
+
+
 def calculate_difficulty(file_path, mods, star_calculator):
-    """
-    Calculate the difficulty attributes of a beatmap + mod combination.
+    """Calculate osu!standard difficulty and pp attributes for a beatmap + mod combination.
 
-    The osu-tools-py calculator accepts mods as lists of strings, such as:
-        []
-        ["HD"]
-        ["HR"]
-        ["DT"]
-        ["HD", "DT"]
+    Args:
+        file_path (str | Path): Local path to the `.osu` beatmap file.
+        mods (Sequence[str]): Mod abbreviations passed to `osu-tools-py`
+            (e.g. `[]`, `["HD"]`, `["HD", "DT"]`).
+        star_calculator (VersionAwareOsuCalculator): Initialized osu! difficulty
+            calculator.
 
-    Return the CalculationResult object, or None if the calculation fails.
+    Returns:
+        CalculationResult | None: Calculation result when `result.is_success`
+            is `True`, otherwise `None`.
     """
 
     result = star_calculator.calculate(
@@ -39,12 +43,20 @@ def _clock_rate(mods):
 
 
 def apply_mod_to_stat(value, mods, stat):
-    """
-    Return a difficulty stat (cs, hp, ar or od) with these mods applied.
+    """Compute effective osu!standard difficulty stat (`cs`, `hp`, `ar`, or `od`) under `mods`.
 
-    The CalculationResult of osu-tools-py does not have these stats, so this
-    function calculates them. HR multiplies CS by 1.3 and the others by 1.4
-    (10 at most). EZ halves them. DT/HT change AR and OD through the clock rate.
+    `osu-tools-py` does not expose mod-adjusted CS/HP/AR/OD on its result
+    object, so this implements osu!'s stat formulas directly: HR multiplies CS
+    by 1.3 and HP/AR/OD by 1.4 (capped at 10), EZ halves all four, and DT/HT
+    scale AR preempt and OD 300-hit windows by clock rate.
+
+    Args:
+        value (float | None): Base (NM) difficulty stat value.
+        mods (Iterable[str]): Active mod abbreviations.
+        stat (str): Lowercase stat key (`"cs"`, `"hp"`, `"ar"`, or `"od"`).
+
+    Returns:
+        float | None: Effective stat value, or `None` if `value` is `None`.
     """
 
     if value is None:
@@ -75,9 +87,9 @@ def apply_mod_to_stat(value, mods, stat):
         if clock_rate == 1.0:
             return result
 
-        # DT/HT change the time windows, not the values. Change AR or OD into
-        # milliseconds, scale the time, and change it back.
+        # DT/HT scale real-time windows rather than the nominal stat: convert to ms, divide by clock_rate, invert.
         if stat == "ar":
+            # osu! AR preempt window is piecewise-linear with a slope change at AR 5 (1200 ms).
             if result <= 5.0:
                 milliseconds = 1800.0 - 120.0 * result
             else:
@@ -91,10 +103,12 @@ def apply_mod_to_stat(value, mods, stat):
                 result = 5.0 + (1200.0 - milliseconds) / 150.0
 
         else:
+            # osu! 300-judgement half-window: 79.5 - 6 * OD ms.
             milliseconds = 79.5 - 6.0 * result
             milliseconds /= clock_rate
             result = (79.5 - milliseconds) / 6.0
 
+        # osu! caps effective AR/OD at 11.0 under DT (AR/OD 10 at 1.5x speed), and 10.0 otherwise.
         max_value = 11.0 if "DT" in mods else 10.0
         return max(0.0, min(max_value, result))
 
@@ -102,9 +116,17 @@ def apply_mod_to_stat(value, mods, stat):
 
 
 def apply_bpm_mod(bpm, min_bpm, max_bpm, mods):
-    """
-    Return the effective (bpm, min_bpm, max_bpm) of a modded variant: 1.5x for
-    DT, 0.75x for HT, and 1.0x for the other mods.
+    """Scale base BPM triple by the mod clock rate (`1.5x` DT, `0.75x` HT, `1.0x` otherwise).
+
+    Args:
+        bpm (float | None): Base primary BPM.
+        min_bpm (float | None): Base minimum BPM.
+        max_bpm (float | None): Base maximum BPM.
+        mods (Iterable[str]): Active mod abbreviations.
+
+    Returns:
+        tuple[float | None, float | None, float | None]: Effective
+            `(bpm, min_bpm, max_bpm)`, preserving `None` inputs.
     """
     multiplier = _clock_rate(mods)
 
@@ -116,9 +138,15 @@ def apply_bpm_mod(bpm, min_bpm, max_bpm, mods):
 
 
 def apply_length_mod(length_seconds, mods):
-    """
-    Return the effective play length of a modded variant: the length / 1.5
-    for DT, / 0.75 for HT, and no change for the other mods.
+    """Scale beatmap play length by the inverse mod clock rate.
+
+    Args:
+        length_seconds (float | None): Base (NM) play duration in seconds.
+        mods (Iterable[str]): Active mod abbreviations.
+
+    Returns:
+        float | None: Effective duration in seconds (`length / 1.5` for DT,
+            `length / 0.75` for HT), or `None` if `length_seconds` is `None`.
     """
     if length_seconds is None:
         return None
@@ -128,10 +156,18 @@ def apply_length_mod(length_seconds, mods):
 
 
 def get_modded_stats(base_data, result, mods):
-    """
-    Return the final statistics of a beatmap + mod combination: HP/CS/OD/AR
-    from the base beatmap with apply_mod_to_stat(), and the star rating, the
-    max combo and the pp from the CalculationResult of osu-tools-py.
+    """Combine mod-scaled base difficulty stats with `osu-tools-py` star/pp outputs.
+
+    Args:
+        base_data (Mapping[str, float | int | None]): Parsed base beatmap dict
+            providing `hp_drain`, `circle_size`, `od`, and `ar`.
+        result (CalculationResult): Output from `calculate_difficulty()`.
+        mods (Iterable[str]): Active mod abbreviations.
+
+    Returns:
+        dict[str, float | int | None]: Effective `hp_drain`, `circle_size`, `od`,
+            `ar`, `star_rating`, `max_combo`, `pp`, `pp_aim`, `pp_speed`,
+            `pp_acc`, and `pp_flashlight`.
     """
     return {
         "hp_drain": apply_mod_to_stat(base_data["hp_drain"], mods, "hp"),
@@ -159,10 +195,23 @@ MOD_ORDER = [
     "MG", "RP", "AS", "FR", "BU", "MF", "SY", "DP", "BM",
     "TD", "SV2",
 ]
+# Sort longest-first so greedy prefix matching recognizes 3-char mods (SV2, 10K) before 2-char prefixes.
 KNOWN_MODS = sorted(MOD_ORDER, key=len, reverse=True)
 
 
 def parse_mod_string(mod_string):
+    """Tokenize a concatenated or delimited osu! mod string into known mod codes.
+
+    Args:
+        mod_string (str): Mod specification such as `"HDDT"`, `"HD, HR"`,
+            `"DT+FL"`, or `"NM"`.
+
+    Returns:
+        list[str]: Ordered list of uppercase mod abbreviations (`[]` for empty or `"NM"`).
+
+    Raises:
+        ValueError: If `mod_string` contains an unrecognized mod token.
+    """
     cleaned = str(mod_string).replace(",", "").replace(" ", "").replace("+", "").strip().upper()
     if not cleaned or cleaned == "NM":
         return []
@@ -180,6 +229,20 @@ def parse_mod_string(mod_string):
 
 
 def canonicalize_mods(mods):
+    """Normalize a mod string or collection into its canonical `MOD_ORDER` key.
+
+    Deduplicates mods, maps empty/`None`/`"NM"` to `"NM"`, and normalizes `"NC"`
+    to `"DT"`.
+
+    Args:
+        mods (str | Iterable[str] | None): Raw mod string or sequence/set of mods.
+
+    Returns:
+        str: Canonical concatenated mod key (e.g. `"NM"`, `"HDDT"`, `"HDHR"`).
+
+    Raises:
+        ValueError: If any mod token is unrecognized by `parse_mod_string()`.
+    """
     if mods is None:
         return "NM"
     if isinstance(mods, (list, tuple, set)):
@@ -196,6 +259,7 @@ def canonicalize_mods(mods):
     unique = set(parsed)
     if not unique:
         return "NM"
+    # Nightcore is gameplay- and difficulty-identical to DoubleTime; collapse NC -> DT to avoid duplicate variants.
     if "NC" in unique:
         unique.discard("NC")
         unique.add("DT")

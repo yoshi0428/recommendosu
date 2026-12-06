@@ -5,7 +5,6 @@ import { PauseFill, PlayFill } from "react-bootstrap-icons";
 
 import { previewKeyOf, useAudioPreview } from "./AudioPreview";
 
-// Format seconds as m:ss, or as h:mm:ss for an hour or more.
 const formatDuration = (totalSeconds) => {
   if (totalSeconds == null || isNaN(totalSeconds)) return "—";
   const seconds = Math.round(totalSeconds);
@@ -21,13 +20,23 @@ const formatDuration = (totalSeconds) => {
   return `${minutes}:${pad(remainingSeconds)}`;
 };
 
-// A number with `digits` decimals and an optional suffix, or "—" if the value is missing.
 const formatStat = (value, digits, suffix = "") =>
   value != null ? `${Number(value).toFixed(digits)}${suffix}` : "—";
 
-// The max combo as "1,234x", or "—" if it is missing.
 const formatCombo = (combo) => (combo != null ? `${combo.toLocaleString()}x` : "—");
 
+/**
+ * Single virtualized table row displaying a beatmap cover with audio preview toggle,
+ * link to osu!, and responsive beatmap statistics.
+ *
+ * @param {object} props
+ * @param {object} props.recommendation - Beatmap variant recommendation data.
+ * @param {(recommendation: object) => void} [props.onSelectRecommendation] - Called when the row is clicked to open the score breakdown.
+ * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Logs `"details"` or `"open"` interaction events.
+ * @param {{ index: number }} props.virtualRow - Virtualizer item metadata for row measurement.
+ * @param {{ measureElement: (node: HTMLElement | null) => void }} props.rowVirtualizer - TanStack Virtual instance measuring dynamic row heights.
+ * @returns {import("react").JSX.Element} Table row element.
+ */
 function RecommendationRow({
   recommendation,
   onSelectRecommendation,

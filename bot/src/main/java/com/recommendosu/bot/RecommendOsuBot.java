@@ -59,10 +59,20 @@ public final class RecommendOsuBot extends ListenerAdapter {
     private final Map<Long, Long> recCooldownUntilMs = new ConcurrentHashMap<>();
     private final Map<String, PaginationSession> activeViews = new ConcurrentHashMap<>();
 
+    /**
+     * Creates a bot listener backed by the given HTTP backend client.
+     *
+     * @param backend stateless HTTP client targeting the backend service
+     */
     public RecommendOsuBot(BackendClient backend) {
         this.backend = backend;
     }
 
+    /**
+     * Builds the full Discord slash-command definitions synced either to a dev guild or globally.
+     *
+     * @return immutable list of JDA {@link CommandData} definitions
+     */
     public static List<CommandData> buildCommands() {
         OptionData hideOpt = new OptionData(OptionType.STRING, "hide", "Maps to leave out (default: already played)");
         BotOptions.HIDE_CHOICES.forEach(hideOpt::addChoice);
@@ -96,6 +106,12 @@ public final class RecommendOsuBot extends ListenerAdapter {
                 Commands.slash("help", "What /rec can do, with examples"));
     }
 
+    /**
+     * Dispatches incoming Discord slash commands onto virtual threads so blocking backend HTTP calls
+     * never stall JDA's WebSocket event thread.
+     *
+     * @param event incoming JDA slash command event
+     */
     @Override
     public void onSlashCommandInteraction(SlashCommandInteractionEvent event) {
         Thread.ofVirtual().start(() -> {
@@ -118,6 +134,11 @@ public final class RecommendOsuBot extends ListenerAdapter {
         });
     }
 
+    /**
+     * Handles {@code /rec} pagination button clicks, enforcing view expiry and command-owner isolation.
+     *
+     * @param event incoming JDA button interaction event
+     */
     @Override
     public void onButtonInteraction(ButtonInteractionEvent event) {
         Optional<ParsedButtonAction> parsed = PaginationAction.parseCustomId(event.getComponentId());
@@ -362,6 +383,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
         private RenderedPage renderPageAt(BackendClient backend, int targetPage) {
             int start = targetPage * RECOMMENDATIONS_PER_PAGE;
             int end = Math.min(start + RECOMMENDATIONS_PER_PAGE, totalCount);
+            // Fetch aligned 50-row chunks (10 pages) so stepping page-by-page hits the backend at most once every 10 clicks.
             if (!(chunkOffset <= start && end <= chunkOffset + chunkRows.size())) {
                 int newChunkOffset = start - (start % RECOMMENDATION_CHUNK_SIZE);
                 RecommendationPageResponse chunk = backend.recommendationPage(recommendationId, ownerId, newChunkOffset, RECOMMENDATION_CHUNK_SIZE);
@@ -395,6 +417,13 @@ public final class RecommendOsuBot extends ListenerAdapter {
         }
     }
 
+    /**
+     * Connects to Discord with zero gateway intents, syncs slash commands (to {@code BOT_DEV_GUILD_ID} if set,
+     * otherwise globally), and starts the 5-minute janitor that prunes expired pagination views.
+     *
+     * @param args unused CLI arguments (configuration is read from environment variables)
+     * @throws Exception if required environment variables are missing or JDA startup fails
+     */
     public static void main(String[] args) throws Exception {
         String token = requireEnv("DISCORD_TOKEN"), apiKey = requireEnv("BOT_API_KEY");
         String backendUrl = System.getenv().getOrDefault("BOT_BACKEND_URL", "http://backend:8000");
@@ -408,7 +437,11 @@ public final class RecommendOsuBot extends ListenerAdapter {
             Thread t = new Thread(r, "view-janitor");
             t.setDaemon(true);
             return t;
-        }).scheduleAtFixedRate(() -> bot.activeViews.entrySet().removeIf(e -> e.getValue().isExpired()), 5, 5, TimeUnit.MINUTES);
+        }).scheduleAtFixedRate(() -> {
+            bot.activeViews.entrySet().removeIf(e -> e.getValue().isExpired());
+            long now = System.currentTimeMillis();
+            bot.recCooldownUntilMs.entrySet().removeIf(e -> e.getValue() <= now);
+        }, 5, 5, TimeUnit.MINUTES);
         log.info("Logged in as {} ({})", jda.getSelfUser().getAsTag(), jda.getSelfUser().getId());
     }
 

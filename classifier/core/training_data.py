@@ -22,12 +22,24 @@ TOURNAMENT_MODS = {
 
 
 def get_tournament_label_sets(cursor):
-    """
-    Return str(beatmap_id) -> all tournament labels of the map across its
-    variants, in TOURNAMENT_MODS order.
+    """Load positive tournament slot labels for every beatmap in a classifier DB.
 
-        {"123": ("nm1",), "456": ("nm3", "nm4"), "789": ("nm1", "hd2")}
+    Inspects the table schema dynamically so older databases created before
+    newer osu!collector slots were added remain readable.
+
+    Args:
+        cursor (sqlite3.Cursor): Cursor on a classifier SQLite database
+            containing `beatmap_variants` and `tournament_predictions`.
+
+    Returns:
+        dict[str, tuple[str, ...]]: Mapping from `str(beatmap_id)` to a tuple of
+            slot column names with value `1`, ordered by `TOURNAMENT_MODS`
+            (e.g. `{"123": ("nm1",), "456": ("nm3", "nm4")}`).
+
+    Raises:
+        sqlite3.OperationalError: If the expected tables do not exist.
     """
+    # Intersect TOURNAMENT_MODS with actual DB columns for backwards compatibility with older schemas.
     existing = {row[1] for row in cursor.execute("PRAGMA table_info(tournament_predictions)")}
     columns = [column for column in TOURNAMENT_MODS if column in existing]
     cursor.execute(

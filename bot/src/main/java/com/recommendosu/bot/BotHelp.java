@@ -12,12 +12,32 @@ import java.util.Map;
 public final class BotHelp {
     private BotHelp() {}
 
+    /**
+     * One {@code /rec} example command paired with an explanation shown in {@code /help}.
+     *
+     * @param options ordered option-name to option-value pairs
+     * @param note human-readable explanation of what the example returns
+     */
     public record Example(Map<String, Object> options, String note) {}
 
+    /**
+     * Name and body text for a single Discord embed field.
+     *
+     * @param name field heading
+     * @param value markdown field body
+     */
     public record Field(String name, String value) {}
 
+    /**
+     * Complete {@code /help} embed structure decoupled from JDA types for easy unit testing.
+     *
+     * @param title embed title
+     * @param description embed overview paragraph
+     * @param fields ordered embed fields documenting options, examples, and commands
+     */
     public record HelpParts(String title, String description, List<Field> fields) {}
 
+    /** Curated {@code /rec} usage examples displayed in {@code /help} and validated by unit tests. */
     public static final List<Example> EXAMPLES = List.of(
             new Example(Map.of(), "Your recommendations with the website's default settings"),
             new Example(ordered("user", "peppy"), "Recommendations for another player"),
@@ -28,6 +48,12 @@ public final class BotHelp {
             new Example(ordered("mods", "~FL -DT", "ar", "<9.5"), "Allow FL, leave out DT, AR 9.5 or lower")
     );
 
+    /**
+     * Formats an example option map into a Discord slash-command preview string (e.g. {@code /rec user: peppy}).
+     *
+     * @param options ordered map of option names to display values
+     * @return formatted {@code /rec} invocation string
+     */
     public static String formatExample(Map<String, Object> options) {
         StringBuilder sb = new StringBuilder("/rec");
         for (Map.Entry<String, Object> entry : options.entrySet()) {
@@ -36,6 +62,11 @@ public final class BotHelp {
         return sb.toString();
     }
 
+    /**
+     * Builds the title, overview description, and option reference fields for the {@code /help} embed.
+     *
+     * @return structured {@link HelpParts} ready to render into a JDA embed
+     */
     public static HelpParts helpEmbedParts() {
         String description = """
                 `/rec` recommends maps similar to your top and recent plays, at your skill level. Every option is optional: with none, you get the same results as recommendosu.com with its default settings.

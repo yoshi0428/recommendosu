@@ -44,6 +44,15 @@ public final class BeatmapSearchIndex {
 
     private record WordEntry(String word, long mask, int wordId) {}
 
+    /**
+     * Builds an inverted CSR search index across all beatmap metadata columns.
+     *
+     * @param numBeatmaps number of unique beatmaps ({@code titles.length})
+     * @param titles per-beatmap song titles
+     * @param artists per-beatmap song artists
+     * @param creators per-beatmap mapper usernames
+     * @param versions per-beatmap difficulty names
+     */
     public BeatmapSearchIndex(int numBeatmaps, String[] titles, String[] artists, String[] creators, String[] versions) {
         long startNs = System.nanoTime();
         this.numBeatmaps = numBeatmaps;
@@ -108,6 +117,7 @@ public final class BeatmapSearchIndex {
         this.wordsByLen = buildWordsByLen(words, wordMasks, maxWordLen);
     }
 
+    /** @return number of unique indexed vocabulary words */
     public int wordCount() {
         return words.length;
     }
@@ -129,6 +139,12 @@ public final class BeatmapSearchIndex {
         return buckets;
     }
 
+    /**
+     * Serializes the search index into the {@code .jcache} metadata stream using native-endian primitive arrays.
+     *
+     * @param out target binary output stream
+     * @throws IOException if writing fails
+     */
     public void writeTo(DataOutputStream out) throws IOException {
         out.writeInt(numBeatmaps);
         out.writeInt(maxWordLen);
@@ -141,6 +157,13 @@ public final class BeatmapSearchIndex {
         writeInts(out, allPostings);
     }
 
+    /**
+     * Deserializes a search index previously written by {@link #writeTo(DataOutputStream)}.
+     *
+     * @param in source binary input stream
+     * @return reconstructed {@link BeatmapSearchIndex}
+     * @throws IOException if the stream is truncated or unreadable
+     */
     public static BeatmapSearchIndex readFrom(DataInputStream in) throws IOException {
         long startNs = System.nanoTime();
         int numBeatmaps = in.readInt(), maxWordLen = in.readInt();
@@ -221,6 +244,12 @@ public final class BeatmapSearchIndex {
         return out;
     }
 
+    /**
+     * Lowercases text and strips diacritics via NFKD decomposition so accented characters match ASCII queries.
+     *
+     * @param text raw string (may be {@code null})
+     * @return normalized lowercase string without combining marks
+     */
     public static String normalizeText(String text) {
         if (text == null || text.isEmpty()) {
             return "";
@@ -236,6 +265,12 @@ public final class BeatmapSearchIndex {
         return sb.toString();
     }
 
+    /**
+     * Normalizes a user search query and splits it on whitespace, stripping outer wrapper punctuation per token.
+     *
+     * @param query raw search query string (may be {@code null})
+     * @return list of normalized query tokens
+     */
     public static List<String> tokenizeQuery(String query) {
         String normalized = normalizeText(query);
         if (normalized.isEmpty()) {
@@ -250,6 +285,13 @@ public final class BeatmapSearchIndex {
         return tokens;
     }
 
+    /**
+     * Extracts both whitespace-delimited cleaned words and inner alphanumeric subtokens
+     * (e.g. {@code "re:zero"} -> {@code "re:zero"}, {@code "re"}, {@code "zero"}) for indexing.
+     *
+     * @param normalizedText output of {@link #normalizeText(String)}
+     * @return set of unique index tokens
+     */
     public static Set<String> extractIndexTokens(String normalizedText) {
         Set<String> tokens = new HashSet<>();
         if (normalizedText.isEmpty()) {
@@ -271,6 +313,13 @@ public final class BeatmapSearchIndex {
         return tokens;
     }
 
+    /**
+     * Computes a 64-bit character-presence signature used to prune substring and edit-distance candidates
+     * before inspecting strings.
+     *
+     * @param text normalized token
+     * @return 64-bit presence bitmask
+     */
     public static long charMask(String text) {
         long mask = 0L;
         for (int i = 0; i < text.length(); i++) {
@@ -286,10 +335,26 @@ public final class BeatmapSearchIndex {
         return mask;
     }
 
+    /**
+     * Returns the maximum allowed Damerau-Levenshtein edit distance for a query token of {@code length}:
+     * {@code 0} for length {@code <= 3}, {@code 1} for {@code 4..6}, and {@code 2} for {@code >= 7}.
+     *
+     * @param length token character length
+     * @return allowed edit budget ({@code 0}, {@code 1}, or {@code 2})
+     */
     public static int maxEditsForToken(int length) {
         return length <= EXACT_ONLY_MAX_LEN ? 0 : (length <= ONE_EDIT_MAX_LEN ? 1 : 2);
     }
 
+    /**
+     * Checks whether optimal string alignment (Damerau-Levenshtein) distance between {@code a} and {@code b}
+     * is at most {@code maxDist}.
+     *
+     * @param a first string
+     * @param b second string
+     * @param maxDist maximum edit distance inclusive
+     * @return {@code true} if {@code distance(a, b) <= maxDist}
+     */
     public static boolean damerauWithin(String a, String b, int maxDist) {
         int[] scratch = maxDist > 1 ? new int[(b.length() + 1) * 3] : null;
         return damerauWithin(a, a.length(), b, b.length(), maxDist, scratch);
@@ -375,6 +440,12 @@ public final class BeatmapSearchIndex {
         return scratch[prev + bLen] <= maxDist;
     }
 
+    /**
+     * Evaluates a multi-token query with AND semantics across tokens and returns a per-beatmap match mask.
+     *
+     * @param query raw search query string (blank matches every beatmap)
+     * @return boolean array of length {@code numBeatmaps}
+     */
     public boolean[] matchMask(String query) {
         return matchMask(tokenizeQuery(query));
     }
@@ -400,8 +471,21 @@ public final class BeatmapSearchIndex {
         return mask;
     }
 
+    /**
+     * Filtered recommendation subset paired with original 0-based rank positions for feedback attribution.
+     *
+     * @param rows matching recommendation rows in their original relative order
+     * @param positions original 0-based indices into the unfiltered input, or {@code null} when the query was blank
+     */
     public record FilterResult(VariantTable.VariantRows rows, int[] positions) {}
 
+    /**
+     * Filters ranked recommendation rows against {@code query} while preserving original rank order and positions.
+     *
+     * @param input ranked unfiltered recommendation rows
+     * @param query raw search query string
+     * @return filtered {@link FilterResult}
+     */
     public FilterResult filterRows(VariantTable.VariantRows input, String query) {
         List<String> tokens = tokenizeQuery(query);
         if (tokens.isEmpty()) {
@@ -430,6 +514,7 @@ public final class BeatmapSearchIndex {
         IntList wordIds = new IntList();
 
         if (tokenLen <= SHORT_PREFIX_MAX_LEN) {
+            // 1-2 char queries only match prefixes to avoid matching almost the entire catalog via substrings.
             for (int len = tokenLen; len <= maxWordLen; len++) {
                 for (WordEntry e : wordsByLen[len]) {
                     if (e.word.startsWith(token)) {
@@ -458,6 +543,7 @@ public final class BeatmapSearchIndex {
             }
         }
 
+        // Fall back to full-text (and spaceless for >= 5 chars) scan when a query spans word boundaries (e.g. "freedomdive").
         if (wordIds.size == 0 && tokenLen >= RAW_FALLBACK_MIN_LEN) {
             boolean checkSpaceless = tokenLen >= SPACELESS_FALLBACK_MIN_LEN;
             for (int bm = 0; bm < numBeatmaps; bm++) {

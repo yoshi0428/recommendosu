@@ -1,6 +1,9 @@
-fastapi
+# Offline catalog setup and beatmap classifier dependencies
 httpx
 numpy
-pydantic
+osu-tools-py
+python-dotenv
+scikit-learn
 tqdm
-uvicorn[standard]
+xgboost
+# Optional: install torch only when retraining the SmallMLP branch in classifier/train_classifier.py

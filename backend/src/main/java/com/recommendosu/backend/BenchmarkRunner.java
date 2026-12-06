@@ -17,13 +17,20 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
 
-/** Benchmarks cold SQLite load, .jcache save/warm load, recommendation queries, and fuzzy search. */
+/** Offline CLI benchmark measuring cold SQLite load, {@code .jcache} save/warm load, recommendation queries, and fuzzy search. */
 public final class BenchmarkRunner {
     private static final int TIMED_RUNS = 3;
     private static final String SAMPLE_QUERY = "freedm";
 
     private record TimedQuery(VariantTable.VariantRows rows, double bestMs) {}
 
+    /**
+     * Runs the full offline benchmark against the catalog and runtime SQLite databases and prints timing metrics.
+     *
+     * @param args optional positional overrides: {@code args[0]} = catalog DB path (default {@code catalog/recommender.db}),
+     *             {@code args[1]} = app DB path (default {@code catalog/app.db})
+     * @throws Exception if database loading, cache I/O, or SQL queries fail
+     */
     public static void main(String[] args) throws Exception {
         Path dbPath = Path.of(args.length > 0 ? args[0] : "catalog/recommender.db");
         Path appDbPath = Path.of(args.length > 1 ? args[1] : "catalog/app.db");
@@ -39,6 +46,7 @@ public final class BenchmarkRunner {
         cold.saveCache(dbPath);
         long tSave = System.nanoTime();
         long cacheMb = Files.exists(cachePath) ? Files.size(cachePath) / (1024L * 1024L) : 0;
+        // Release the cold table before warm loads so heap measurements reflect a single catalog instance.
         cold = null;
 
         long w1 = System.nanoTime();

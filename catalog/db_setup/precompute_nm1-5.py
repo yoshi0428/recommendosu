@@ -48,10 +48,20 @@ VARIANT_FILTERS = {
 }
 
 def index_osu_files(root_dir):
-    """
-    Return {MD5 of the file contents: path} for each .osu file under root_dir.
-    These are the same files that populate.py scans (also the *_1.osu copies
-    from the downloaders), so the code can find each inserted beatmap by its md5.
+    """Index local `.osu` files under `root_dir` by content MD5 checksum.
+
+    Scans the same file tree as `populate.py` (including `*_1.osu` collision
+    copies) so each catalog row can be matched to its `.osu` file by `md5`.
+
+    Args:
+        root_dir (str | Path): Root directory searched recursively for `.osu` files.
+
+    Returns:
+        dict[str, str]: Mapping `{md5_hex: file_path}` keeping the first sorted
+            path per distinct MD5.
+
+    Raises:
+        OSError: If a discovered `.osu` file cannot be read.
     """
     index = {}
     paths = sorted(p for p in Path(root_dir).rglob("*") if p.suffix.lower() == ".osu")
@@ -70,7 +80,19 @@ def index_osu_files(root_dir):
 # Database
 # ============================================================
 def get_nm_variants(conn, mode):
-    """Return the NM variants to classify, filtered by `mode` (see SELECTION_MODE), with the md5 of their beatmap."""
+    """Query NM variants to classify according to selection `mode`.
+
+    Args:
+        conn (sqlite3.Connection): Open catalog SQLite connection.
+        mode (str): One of `"pending"`, `"failed"`, or `"all"` (see `VARIANT_FILTERS`).
+
+    Returns:
+        list[sqlite3.Row]: Ordered rows with columns `(variant_id, beatmap_id, md5)`.
+
+    Raises:
+        ValueError: If `mode` is not in `VARIANT_FILTERS`.
+        sqlite3.OperationalError: If required catalog tables are missing.
+    """
     if mode not in VARIANT_FILTERS:
         raise ValueError(f"Unknown selection mode {mode!r}; expected one of {list(VARIANT_FILTERS)}")
 
@@ -90,11 +112,24 @@ def get_nm_variants(conn, mode):
 
 
 def load_all_stats_by_mod(conn, beatmap_ids):
-    """Bulk-load {beatmap_id: {mod: {stat: value}}} for all STAT_MODS in one scan."""
+    """Bulk-load variant stats for `beatmap_ids` across `STAT_MODS` in one scan.
+
+    Args:
+        conn (sqlite3.Connection): Open catalog SQLite connection.
+        beatmap_ids (Iterable[str]): Beatmap IDs to retain.
+
+    Returns:
+        dict[str, dict[str, dict[str, float | int | None]]]: Nested mapping
+            `{beatmap_id: {mod: {stat_name: value}}}`.
+
+    Raises:
+        sqlite3.OperationalError: If `beatmap_variants` is missing or malformed.
+    """
     wanted = set(beatmap_ids)
     stat_cols = ", ".join(features.VARIANT_STATS)
     mod_placeholders = ", ".join("?" * len(STAT_MODS))
     stats = {}
+    # Single scan filtered only by STAT_MODS avoids SQLite's max host-parameter limit on large beatmap_id IN clauses.
     cursor = conn.execute(
         f"""
         SELECT beatmap_id, mods, {stat_cols}
@@ -113,7 +148,21 @@ def load_all_stats_by_mod(conn, beatmap_ids):
 
 
 def save_predictions_batch(conn, prediction_rows, clear_variant_ids, status_rows):
-    """Persist one batch of predictions, cleared rows, and status rows."""
+    """Persist one batch of predictions, cleared prediction rows, and status rows.
+
+    Args:
+        conn (sqlite3.Connection): Open catalog SQLite connection.
+        prediction_rows (Sequence[tuple]): Tuples `(variant_id, nm1, nm2, nm3, nm4, nm5)`.
+        clear_variant_ids (Sequence[int]): Variant IDs whose NM1-NM5 columns should
+            be reset to `NULL` after a failed or skipped re-run.
+        status_rows (Sequence[tuple]): Tuples `(variant_id, status, error)`.
+
+    Returns:
+        None
+
+    Raises:
+        sqlite3.Error: If any batch statement fails.
+    """
     if prediction_rows:
         conn.executemany(
             """
@@ -129,6 +178,7 @@ def save_predictions_batch(conn, prediction_rows, clear_variant_ids, status_rows
             prediction_rows,
         )
     if clear_variant_ids:
+        # Null out stale NM1-NM5 scores from earlier runs so newly skipped/failed maps never serve outdated predictions.
         conn.executemany(
             """
             UPDATE variant_predictions
@@ -158,7 +208,26 @@ def precompute(
     workers=NUM_WORKERS,
     classifier=None,
 ):
-    """Classify the selected NM variants in parallel batches and store each result and status."""
+    """Classify selected NM variants in parallel batches and persist probabilities and statuses.
+
+    Args:
+        db_path (str | Path): Catalog SQLite database path.
+        data_root (str | Path): Root directory containing local `.osu` files.
+        mode (str): Variant selection mode (`"pending"`, `"failed"`, or `"all"`).
+        batch_size (int): Number of variants processed and committed per batch.
+        workers (int): Worker process count for `.osu` feature extraction (`1` = in-process).
+        classifier (Classifier | None): Preloaded classifier instance, or `None`
+            to load from the default model directory.
+
+    Returns:
+        dict[str, int]: Outcome summary with keys `"successful"`, `"skipped"`,
+            `"failed"`, and `"total"`.
+
+    Raises:
+        ValueError: If `mode` is invalid or saved model features mismatch.
+        FileNotFoundError: If model artifacts are missing when `classifier` is `None`.
+        sqlite3.Error: If database queries or commits fail.
+    """
     t_start = time.perf_counter()
     print(f"Selection mode: {mode} | batch_size={batch_size:,} | workers={workers}")
 
@@ -188,6 +257,7 @@ def precompute(
         )
 
         successful = skipped = failed = 0
+        # Use forkserver rather than fork to avoid deadlocks after XGBoost/OpenMP threads and SQLite are initialized.
         mp_ctx = multiprocessing.get_context("forkserver") if "forkserver" in multiprocessing.get_all_start_methods() else None
         executor = ProcessPoolExecutor(max_workers=workers, mp_context=mp_ctx) if workers > 1 else None
         try:
@@ -270,6 +340,15 @@ def precompute(
 
 
 def main():
+    """Parse CLI arguments and run `precompute()` on the target catalog database.
+
+    Returns:
+        None
+
+    Raises:
+        ValueError: If `--mode` is invalid or model feature metadata mismatches.
+        FileNotFoundError: If saved classifier artifacts are missing.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=DB_PATH, help=f"recommender SQLite database (default {DB_PATH.name})")
     parser.add_argument("--data-root", type=Path, default=DATA_ROOT, help="root directory of local .osu files")

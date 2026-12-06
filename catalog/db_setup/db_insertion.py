@@ -1,3 +1,5 @@
+"""SQLite upsert helpers for catalog beatmaps, mod variants, and player scores."""
+
 from catalog.db_setup.beatmap_mods import (
     apply_bpm_mod,
     apply_length_mod,
@@ -7,12 +9,25 @@ from catalog.db_setup.beatmap_mods import (
 
 
 def insert_base_beatmap(conn, beatmap_data, md5, year, status):
-    """
-    Insert the base beatmap with its BASE statistics (no mods), or update it
-    if it exists. If a map is both ranked and loved, it stays ranked.
+    """Upsert a base (NM) beatmap row into `beatmaps`.
 
-    beatmap_id is the PRIMARY KEY. Thus augmentation cannot make one map into
-    several separate beatmaps.
+    Preserves `"ranked"` status when a beatmap appears in both ranked and loved
+    source folders.
+
+    Args:
+        conn (sqlite3.Connection): Open catalog SQLite connection.
+        beatmap_data (Mapping[str, object]): Parsed beatmap dict from `parse_osu_file()`
+            with resolved `beatmap_id` and `beatmapset_id`.
+        md5 (str): 32-character MD5 hex digest of the `.osu` file.
+        year (int): Release/ranking year derived from the input folder name.
+        status (str): Lowercase map status (e.g. `"ranked"`, `"loved"`).
+
+    Returns:
+        None
+
+    Raises:
+        KeyError: If any expected beatmap field is missing from `beatmap_data`.
+        sqlite3.Error: If the SQLite upsert fails.
     """
     conn.execute(
         """
@@ -102,22 +117,26 @@ def insert_variant(
     base_data,
     difficulty_result,
 ):
-    """
-    Insert one beatmap + mod combination, or update it if it exists.
+    """Upsert one `(beatmap_id, mods)` variant with its effective modded statistics.
 
-    Example:
+    Args:
+        conn (sqlite3.Connection): Open catalog SQLite connection.
+        beatmap_id (str): Beatmap primary key stored in `beatmaps`.
+        beatmapset_id (str | None): Parent beatmapset ID.
+        year (int): Release/ranking year.
+        status (str): Lowercase map status (`"ranked"` takes precedence over `"loved"`).
+        mods (Sequence[str] | str | None): Mod list or string canonicalized via
+            `canonicalize_mods()`.
+        base_data (Mapping[str, object]): Parsed base beatmap stats.
+        difficulty_result (CalculationResult): Difficulty calculator output.
 
-        beatmap_id = 12345
-        mods = ["DT"]
+    Returns:
+        tuple[int, str]: `(variant_id, canonical_mods_string)`.
 
-    becomes:
-
-        variant_id = ...
-        beatmap_id = 12345
-        mods = "DT"
-
-    The statistics in beatmap_variants are the EFFECTIVE statistics of this
-    mod combination. Return (variant_id, canonical mods string).
+    Raises:
+        ValueError: If `mods` contains an unknown mod code.
+        RuntimeError: If SQLite does not return `variant_id`.
+        sqlite3.Error: If the SQLite upsert fails.
     """
     cursor = conn.cursor()
     mods_string = canonicalize_mods(mods)
@@ -213,61 +232,3 @@ def insert_variant(
         raise RuntimeError(f"Failed to retrieve variant ID for {beatmap_id} + {mods_string}")
 
     return row[0], mods_string
-
-
-def insert_score(conn, score):
-    """
-    Insert a score (a normalize_score() dict), or update it if it exists.
-
-    If the same score comes from the other list (top or recent), its source
-    becomes "top,recent".
-    """
-    conn.execute(
-        """
-        INSERT INTO scores (
-            score_id,
-            player_id,
-            beatmap_id,
-            status,
-            score,
-            max_combo,
-            accuracy,
-            pp,
-            rank,
-            mods,
-            created_at,
-            source
-        )
-        VALUES (
-            :score_id,
-            :player_id,
-            :beatmap_id,
-            :status,
-            :score,
-            :max_combo,
-            :accuracy,
-            :pp,
-            :rank,
-            :mods,
-            :created_at,
-            :source
-        )
-        ON CONFLICT(score_id) DO UPDATE SET
-            player_id = excluded.player_id,
-            beatmap_id = excluded.beatmap_id,
-            status = excluded.status,
-            score = excluded.score,
-            max_combo = excluded.max_combo,
-            accuracy = excluded.accuracy,
-            pp = excluded.pp,
-            rank = excluded.rank,
-            mods = excluded.mods,
-            created_at = excluded.created_at,
-            source = CASE
-                WHEN scores.source = excluded.source
-                    THEN scores.source
-                ELSE 'top,recent'
-            END
-    """,
-        score,
-    )

@@ -1,10 +1,10 @@
 import { Card, Col, Form, Row } from "react-bootstrap";
 import { useState } from "react";
 
-// The years that have ranked maps (MIN_BEATMAP_YEAR / MAX_BEATMAP_YEAR in
+// The years that have ranked maps (MIN_BEATMAP_YEAR / maxBeatmapYear() in
 // shared/.../Mods.java).
 const MIN_YEAR = 2007;
-const MAX_YEAR = 2026;
+const MAX_YEAR = Math.max(2026, new Date().getUTCFullYear());
 
 const SELECT_FIELDS = [
   {
@@ -12,6 +12,7 @@ const SELECT_FIELDS = [
     label: "Already Played",
     key: "exclude_already_played",
     boolean: true,
+    fallback: true,
     options: [["true", "Exclude"], ["false", "Include"]],
   },
   {
@@ -19,6 +20,7 @@ const SELECT_FIELDS = [
     label: "Recent Plays",
     key: "exclude_recent_plays",
     boolean: true,
+    fallback: false,
     options: [["false", "Include"], ["true", "Exclude"]],
   },
   {
@@ -30,8 +32,9 @@ const SELECT_FIELDS = [
   },
 ];
 
-// A 4-digit year field that accepts only digits and validates [min, max] on blur,
-// reverting to the last committed value if invalid.
+// Validate and commit only on blur rather than per keystroke so users can
+// freely edit partial 4-digit years without mid-entry rejection; invalid
+// entries revert to the last committed value.
 function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
   const [text, setText] = useState(value?.toString() ?? "");
 
@@ -69,6 +72,14 @@ function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
   );
 }
 
+/**
+ * Settings card for player ID, played/recent/status filters, and beatmap year range.
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings state.
+ * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
+ * @returns {import("react").JSX.Element} Basic options card.
+ */
 function BasicOptions({ settings, updateSetting }) {
   return (
     <Card className="mb-4">
@@ -108,7 +119,7 @@ function BasicOptions({ settings, updateSetting }) {
               <Form.Group controlId={id}>
                 <Form.Label>{label}</Form.Label>
                 <Form.Select
-                  value={boolean ? String(settings[key]) : (settings[key] ?? fallback)}
+                  value={String(settings[key] ?? fallback)}
                   onChange={(e) =>
                     updateSetting(key, boolean ? e.target.value === "true" : e.target.value)
                   }

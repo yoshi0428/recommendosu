@@ -18,9 +18,8 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Mirrors {@code tests/test_shared_constants.py} and {@code tests/test_frontend_contract.py}:
- * verifies Java backend constants ({@link Mods}, {@link ScoringDefaults}) agree with the React frontend
- * and offline Python {@code populate.py} without drift.
+ * Verifies Java backend constants ({@link Mods}, {@link ScoringDefaults}) stay in sync
+ * with the React frontend and offline Python {@code catalog/db_setup/populate.py} without drift.
  */
 class SharedConstantsAndFrontendContractTest {
 
@@ -38,13 +37,15 @@ class SharedConstantsAndFrontendContractTest {
         Path basicOptions = root.resolve("frontend/src/components/BasicOptions.jsx");
         Path recJs = root.resolve("frontend/src/utils/recommendation.js");
         Path modCheckboxes = root.resolve("frontend/src/components/ModCheckboxes.jsx");
+        Path populatePy = root.resolve("catalog/db_setup/populate.py");
         Assumptions.assumeTrue(Files.isRegularFile(basicOptions), "frontend sources not present");
 
         String basicSrc = Files.readString(basicOptions);
         int jsMinYear = Integer.parseInt(extractJsConst(basicSrc, "MIN_YEAR"));
-        int jsMaxYear = Integer.parseInt(extractJsConst(basicSrc, "MAX_YEAR"));
+        String jsMaxYearExpr = extractJsConst(basicSrc, "MAX_YEAR");
         assertEquals(Mods.MIN_BEATMAP_YEAR, jsMinYear);
-        assertEquals(Mods.MAX_BEATMAP_YEAR, jsMaxYear);
+        assertTrue(jsMaxYearExpr.contains("getUTCFullYear()"), "MAX_YEAR should derive dynamically from UTC year");
+        assertTrue(Mods.maxBeatmapYear() >= 2026);
 
         String recSrc = Files.readString(recJs);
         assertEquals(Mods.DEFAULT_EXCLUDED_MODS, extractFirstStringList(extractJsConst(recSrc, "DEFAULT_EXCLUDED_MODS")));
@@ -53,6 +54,13 @@ class SharedConstantsAndFrontendContractTest {
         assertEquals(Mods.INDIVIDUAL_MODS, extractFirstStringList(extractJsConst(modSrc, "INDIVIDUAL_MODS")));
         Set<Set<String>> jsCombinations = extractStringListSet(extractJsConst(modSrc, "MOD_COMBINATIONS"));
         assertEquals(Mods.MOD_COMBINATIONS, jsCombinations);
+
+        if (Files.isRegularFile(populatePy)) {
+            String populateSrc = Files.readString(populatePy);
+            Matcher m = Pattern.compile("MOD_VARIANTS\\s*=\\s*\\{(.*?)\\}", Pattern.DOTALL).matcher(populateSrc);
+            assertTrue(m.find(), "MOD_VARIANTS not found in populate.py");
+            assertEquals(Mods.MOD_COMBINATIONS, extractStringListSet(m.group(1)));
+        }
     }
 
     @Test

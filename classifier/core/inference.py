@@ -28,15 +28,37 @@ class UnclassifiableBeatmap(Exception):
 
 @dataclass
 class Classifier:
-    models: list  # One multi-output XGBoost model per training fold.
-    classes: list  # ["NM1", ..., "NM5"] in output order
-    feature_names: list  # features.FEATURE_NAMES
-    mlp_models: list = field(default_factory=list)  # Optional pure-NumPy SmallMLP per fold
+    """Loaded fold ensemble bundle used for beatmap slot inference.
+
+    Attributes:
+        models (list[xgb.XGBClassifier]): Multi-output XGBoost model per fold.
+        classes (list[str]): Ordered slot labels (e.g. `["NM1", ..., "NM5"]`).
+        feature_names (list[str]): Ordered feature names (`features.FEATURE_NAMES`).
+        mlp_models (list[NumpyMLP]): Optional pure-NumPy SmallMLP per fold.
+        mlp_weight (float): Blend weight for `mlp_models` in `[0, 1]`.
+    """
+
+    models: list
+    classes: list
+    feature_names: list
+    mlp_models: list = field(default_factory=list)
     mlp_weight: float = clf_model.DEFAULT_MLP_WEIGHT
 
 
 def load_classifier(model_dir=MODEL_DIR):
-    """Load the fold models saved by train_classifier.py."""
+    """Load the saved XGBoost + SmallMLP fold models into a `Classifier`.
+
+    Args:
+        model_dir (str | Path): Directory containing `config.json`, `model_*.ubj`,
+            and optional `mlp_*.npz` files. Defaults to `MODEL_DIR`.
+
+    Returns:
+        Classifier: Ready-to-run CPU classifier bundle.
+
+    Raises:
+        FileNotFoundError: If `config.json` or XGBoost fold files are missing.
+        ValueError: If saved `feature_names` do not match `features.FEATURE_NAMES`.
+    """
     models, mlp_models, config = clf_model.load(model_dir)
     return Classifier(
         models=models,
@@ -48,7 +70,21 @@ def load_classifier(model_dir=MODEL_DIR):
 
 
 def model_inputs(file_path, stats_by_mod):
-    """Return the single-pass feature vector [F] for one map, matching train_classifier.py."""
+    """Extract the single-pass feature vector for one beatmap.
+
+    Args:
+        file_path (str | Path): Path to the beatmap's `.osu` file.
+        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
+            Per-mod variant statistics for `STAT_MODS`.
+
+    Returns:
+        np.ndarray: 1-D `float32` feature vector matching `features.FEATURE_NAMES`.
+
+    Raises:
+        UnclassifiableBeatmap: If the map is not osu!standard, has fewer than 4
+            objects, or has no uninherited timing point.
+        OSError: If `file_path` cannot be read.
+    """
     row = features.extract_features(file_path, stats_by_mod)
     if row is None:
         raise UnclassifiableBeatmap("Not an osu!standard map with at least 4 objects and a timing point")
@@ -56,11 +92,20 @@ def model_inputs(file_path, stats_by_mod):
 
 
 def classify_batch(classifier, feature_rows):
-    """
-    Classify a batch of feature vectors [N, F] in one model call.
+    """Classify a batch of feature vectors in a single ensemble pass.
 
-    Return a list of dicts in the same format as classify():
-    {"label": ..., "probabilities": {...}, "slot_probabilities": {...}}.
+    Args:
+        classifier (Classifier): Loaded classifier returned by `load_classifier()`.
+        feature_rows (np.ndarray | Sequence[np.ndarray]): 2-D array `(N, F)` or
+            sequence of feature vectors matching `classifier.feature_names`.
+
+    Returns:
+        list[dict]: One prediction dict per input row with keys:
+            - `"label"` (`str`): Highest-probability slot label.
+            - `"probabilities"` (`dict[str, float]`): Normalized probabilities
+              summing to 1.0 (uniform fallback if raw slot probabilities sum to 0).
+            - `"slot_probabilities"` (`dict[str, float]`): Independent multi-label
+              sigmoid probabilities per slot.
     """
     X = np.atleast_2d(np.asarray(feature_rows, dtype=np.float32))
     if len(X) == 0:
@@ -73,6 +118,7 @@ def classify_batch(classifier, feature_rows):
         mlp_weight=classifier.mlp_weight,
     )
     totals = slot_probs.sum(axis=1, keepdims=True)
+    # Fall back to a uniform distribution when totals == 0 so normalization never emits NaN.
     uniform = np.full_like(slot_probs, 1.0 / slot_probs.shape[1])
     probs = np.divide(slot_probs, totals, out=uniform, where=totals > 0)
 
@@ -89,17 +135,23 @@ def classify_batch(classifier, feature_rows):
 
 
 def classify(classifier, file_path, stats_by_mod):
-    """
-    Classify one beatmap.
+    """Extract features and classify a single beatmap.
 
-    file_path: its .osu file.
-    stats_by_mod: {"NM": {stat: value}, "HD": ..., "HR": ..., "DT": ...},
-        e.g. its beatmap_variants rows for STAT_MODS.
+    Args:
+        classifier (Classifier): Loaded classifier returned by `load_classifier()`.
+        file_path (str | Path): Path to the beatmap's `.osu` file.
+        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
+            Per-mod variant statistics (`{"NM": ..., "HD": ..., "HR": ..., "DT": ...}`).
 
-    Return {"label": "NM3", "probabilities": {"NM1": ..., ...},
-    "slot_probabilities": {"NM1": ..., ...}}. Each slot gets an independent
-    probability (slot_probabilities, because a map can fit several slots).
-    probabilities are scaled to sum to 1, as the recommender expects.
+    Returns:
+        dict: Prediction dict with keys `"label"` (`str`), `"probabilities"`
+            (`dict[str, float]`, normalized to sum to 1.0), and
+            `"slot_probabilities"` (`dict[str, float]`, independent per-slot
+            probabilities since a map may fit multiple slots).
+
+    Raises:
+        UnclassifiableBeatmap: If the `.osu` file cannot be classified.
+        OSError: If `file_path` cannot be read.
     """
     row = model_inputs(file_path, stats_by_mod)
     return classify_batch(classifier, row[None, :])[0]

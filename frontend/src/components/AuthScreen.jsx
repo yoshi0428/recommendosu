@@ -4,6 +4,11 @@ import { Link } from "react-router-dom";
 import { login } from "../api/client";
 import PageShell from "./PageShell";
 
+/**
+ * Unauthenticated landing screen explaining the app and linking to osu! OAuth login.
+ *
+ * @returns {import("react").JSX.Element} Login screen layout.
+ */
 function AuthScreen() {
   return (
     <PageShell className="d-flex align-items-center">
@@ -34,7 +39,7 @@ function AuthScreen() {
             requests per minute that osu! asks for. To see how it works, look
             at the{" "}
             <a
-              href="https://github.com/yoshi0428/osu-predict"
+              href="https://github.com/yoshi0428/recommendosu"
               target="_blank"
               rel="noopener noreferrer"
             >

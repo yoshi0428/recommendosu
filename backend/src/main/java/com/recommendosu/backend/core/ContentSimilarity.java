@@ -17,6 +17,8 @@ import java.util.stream.IntStream;
 /**
  * 10-feature content similarity using robust standardization over cached {@code float32} NM features,
  * chunked parallel L1-friendly scans, and a parallel per-seed primitive max-heap when {@code topK} is bounded.
+ *
+ * <p>See {@code docs/SCORING_MATH.md} for the winsorized z-score and distance-to-similarity equations.
  */
 public final class ContentSimilarity {
     private static final Logger log = LoggerFactory.getLogger(ContentSimilarity.class);
@@ -31,8 +33,20 @@ public final class ContentSimilarity {
 
     private ContentSimilarity() {}
 
+    /**
+     * Per-feature winsorized mean and standard deviation across all catalog NM variants.
+     *
+     * @param means feature means in {@link #SIMILARITY_FEATURES} order
+     * @param stds feature standard deviations in {@link #SIMILARITY_FEATURES} order ({@code 1.0} when zero)
+     */
     public record ReferenceScaling(double[] means, double[] stds) {}
 
+    /**
+     * Computes catalog-wide winsorized scaling parameters over all NoMod beatmaps in {@code table}.
+     *
+     * @param table loaded beatmap variant catalog
+     * @return {@link ReferenceScaling} used to z-score NM feature vectors
+     */
     public static ReferenceScaling computeReferenceScaling(VariantTable table) {
         int[] nmCodes = collectNmBeatmapCodes(table, null, null);
         if (nmCodes.length == 0) {
@@ -68,6 +82,14 @@ public final class ContentSimilarity {
         return out;
     }
 
+    /**
+     * Computes mean and population standard deviation per feature after clamping observations to the
+     * {@code [0.1, 99.9]} percentile range so extreme gimmick maps (e.g. 10,000 BPM aspire/loved outliers)
+     * do not squash normal maps together.
+     *
+     * @param featureColumns matrix of shape {@code [NUM_FEATURES][n]}
+     * @return winsorized {@link ReferenceScaling}
+     */
     public static ReferenceScaling robustFeatureScaling(double[][] featureColumns) {
         double[] means = new double[NUM_FEATURES], stds = new double[NUM_FEATURES];
         for (int f = 0; f < NUM_FEATURES; f++) {
@@ -97,7 +119,21 @@ public final class ContentSimilarity {
         return new ReferenceScaling(means, stds);
     }
 
-    /** Returns best similarity in {@code [0, 1]} per beatmap code, or {@code Double.NaN} if excluded. */
+    /**
+     * Computes each candidate beatmap's maximum content similarity in {@code [0, 1]} against the player's
+     * non-failed seed plays. Excluded or unmatched beatmaps retain {@link Double#NaN}.
+     *
+     * @param table catalog table providing standardized NM features
+     * @param playerScores player's stored scores (failed plays are ignored as seeds)
+     * @param playedBeatmapIds beatmap IDs excluded when {@code excludeAlreadyPlayed} is {@code true}
+     * @param topK optional per-seed nearest-neighbor cap ({@code null} scans all candidates)
+     * @param featureWeights optional per-feature weight overrides (defaults to {@code 1.0} per missing key)
+     * @param excludeAlreadyPlayed whether to mask out beatmaps in {@code playedBeatmapIds}
+     * @param statusFilter optional beatmap status ({@code "ranked"}, {@code "loved"}, or {@code null}/{@code "all"})
+     * @param cancelled optional cooperative cancellation flag
+     * @return array indexed by beatmap code with similarities in {@code [0, 1]} or {@link Double#NaN}
+     * @throws CancellationException if {@code cancelled} becomes {@code true} during execution
+     */
     public static double[] buildSeedSimilarityArray(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, Set<String> playedBeatmapIds,
             Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed,
@@ -144,6 +180,18 @@ public final class ContentSimilarity {
         return bestByBm;
     }
 
+    /**
+     * Convenience wrapper returning matched similarities keyed by beatmap ID string (used by unit tests).
+     *
+     * @param table catalog table
+     * @param playerScores player's stored scores
+     * @param playedBeatmapIds beatmap IDs excluded when {@code excludeAlreadyPlayed} is {@code true}
+     * @param topK optional per-seed nearest-neighbor cap
+     * @param featureWeights optional per-feature weights
+     * @param excludeAlreadyPlayed whether to exclude played beatmaps
+     * @param statusFilter optional beatmap status filter
+     * @return map of beatmap ID to best similarity in {@code [0, 1]}
+     */
     public static Map<String, Double> buildSeedSimilarityMap(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, Set<String> playedBeatmapIds,
             Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed, String statusFilter
@@ -201,7 +249,8 @@ public final class ContentSimilarity {
 
     private static void scanFullPool(
             float[] seedVecs, int seedCount, float[] candVecs, int candCount,
-            double[] bestCandSim, AtomicBoolean cancelled) {
+            double[] bestCandSim, AtomicBoolean cancelled
+    ) {
         int numChunks = (candCount + CHUNK_SIZE - 1) / CHUNK_SIZE;
         IntStream.range(0, numChunks).parallel().forEach(chunk -> {
             if (isCancelled(cancelled)) {
@@ -210,6 +259,7 @@ public final class ContentSimilarity {
             int start = chunk * CHUNK_SIZE, end = Math.min(candCount, start + CHUNK_SIZE);
             for (int c = start; c < end; c++) {
                 int b = c * NUM_FEATURES;
+                // Keep all 10 candidate coordinates in registers while scanning the L1-resident seed matrix.
                 float c0 = candVecs[b], c1 = candVecs[b + 1], c2 = candVecs[b + 2], c3 = candVecs[b + 3], c4 = candVecs[b + 4];
                 float c5 = candVecs[b + 5], c6 = candVecs[b + 6], c7 = candVecs[b + 7], c8 = candVecs[b + 8], c9 = candVecs[b + 9];
                 float minSq = Float.POSITIVE_INFINITY;
@@ -255,6 +305,7 @@ public final class ContentSimilarity {
         }
     }
 
+    // Manually unrolled 10-D squared Euclidean distance eliminates loop bounds checks in the hot inner loop.
     private static float squaredDistance10(
             float[] vecs, int base,
             float v0, float v1, float v2, float v3, float v4,
@@ -415,7 +466,9 @@ public final class ContentSimilarity {
         }
     }
 
+    /** Cooperative cancellation signal thrown when a client cancels an in-flight recommendation run. */
     public static final class CancellationException extends RuntimeException {
+        /** Creates a cancellation exception. */
         public CancellationException() {
             super("Recommendation cancelled");
         }

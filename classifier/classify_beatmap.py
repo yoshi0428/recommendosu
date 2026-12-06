@@ -1,7 +1,7 @@
 """
-Try the trained classifier on any beatmap. Enter a beatmap ID. The script
-downloads the .osu file from osu.direct and prints the NM1-NM5 probabilities
-of the XGBoost classifier.
+Interactive CLI to test the trained XGBoost + SmallMLP ensemble classifier on
+any osu! beatmap ID. Downloads the `.osu` file from osu.direct, computes
+NM/HD/HR/DT variant stats, and prints predicted NM1-NM5 probabilities.
 """
 
 from pathlib import Path
@@ -17,6 +17,7 @@ from catalog.db_setup.parser import parse_osu_file
 from catalog.db_setup.star_calculator import VersionAwareOsuCalculator
 
 BASE_URL = "https://osu.direct/api/osu"
+# Spoof a browser User-Agent so osu.direct's WAF/CDN does not reject default httpx requests.
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -27,7 +28,17 @@ HEADERS = {
 
 
 def download_beatmap(beatmap_id):
-    """Return the .osu file of the beatmap from osu.direct, or None if the download fails."""
+    """Download a `.osu` beatmap file from osu.direct.
+
+    Args:
+        beatmap_id (int | str): Numeric osu! beatmap ID.
+
+    Returns:
+        bytes | None: Raw `.osu` file bytes on HTTP 200, or `None` on non-200 status.
+
+    Raises:
+        httpx.HTTPError: On network or timeout failures.
+    """
     response = httpx.get(f"{BASE_URL}/{beatmap_id}", headers=HEADERS, timeout=30, follow_redirects=True)
 
     if response.status_code != 200:
@@ -38,16 +49,29 @@ def download_beatmap(beatmap_id):
 
 
 def get_stats_by_mod(file_path, star_calculator):
-    """
-    Return the stats of each mod that the classifier needs ({mod: stats} for
-    STAT_MODS). They come from the .osu file, calculated as populate.py stores
-    them in beatmap_variants (db_insertion.insert_variant()).
+    """Compute effective variant statistics across `STAT_MODS` for a `.osu` file.
+
+    Matches the exact stat calculation used when populating `beatmap_variants`.
+
+    Args:
+        file_path (str | Path): Local path to the `.osu` file.
+        star_calculator (VersionAwareOsuCalculator): Initialized osu! difficulty
+            calculator.
+
+    Returns:
+        dict[str, dict[str, float | int | None]] | None: Mapping
+            `{mod: stats_dict}` for every mod in `STAT_MODS`, or `None` if the
+            file is not osu!standard or difficulty calculation fails.
+
+    Raises:
+        OSError: If `file_path` cannot be opened.
     """
     beatmap_data = parse_osu_file(file_path)
 
     if beatmap_data is None:
         return None
 
+    # Pre-v8 .osu formats omit ApproachRate; osu! falls back to OverallDifficulty.
     if beatmap_data["ar"] is None:
         beatmap_data["ar"] = beatmap_data["od"]
 
@@ -70,7 +94,20 @@ def get_stats_by_mod(file_path, star_calculator):
 
 
 def test_model_on_beatmap_id(beatmap_id, classifier, star_calculator):
-    """Download one beatmap, classify it, and print the result."""
+    """Download, classify, and print slot predictions for one beatmap ID.
+
+    Args:
+        beatmap_id (int | str): Numeric osu! beatmap ID to fetch and classify.
+        classifier (Classifier): Loaded classifier ensemble.
+        star_calculator (VersionAwareOsuCalculator): Initialized osu! difficulty
+            calculator.
+
+    Returns:
+        None
+
+    Raises:
+        httpx.HTTPError: If downloading the `.osu` file fails with a network error.
+    """
     print("\n" + "=" * 70)
     print(f"Testing beatmap ID: {beatmap_id}")
     print("=" * 70)
@@ -103,6 +140,15 @@ def test_model_on_beatmap_id(beatmap_id, classifier, star_calculator):
 
 
 def main():
+    """Load the ensemble classifier and run an interactive beatmap-ID REPL.
+
+    Returns:
+        None
+
+    Raises:
+        FileNotFoundError: If saved model artifacts are missing.
+        ValueError: If model feature metadata does not match `features.FEATURE_NAMES`.
+    """
     start = time.perf_counter()
 
     classifier = load_classifier()

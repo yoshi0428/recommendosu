@@ -7,12 +7,28 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** NM1-NM5 tournament classifier preference estimation and per-beatmap scoring. */
+/**
+ * NM1-NM5 tournament classifier preference estimation and per-beatmap scoring.
+ *
+ * <p>See {@code docs/SCORING_MATH.md} for the exact preference and normalized dot-product equations.
+ */
 public final class ClassifierInfluence {
     private static final int NM_COUNT = Mods.NM_LABELS.size();
 
     private ClassifierInfluence() {}
 
+    /**
+     * Estimates a player's normalized NM1-NM5 skill preference distribution by weighting each non-failed
+     * play's precomputed beatmap probabilities with {@link AbilityMath#getAbilityScoreWeight}.
+     *
+     * @param table catalog table providing per-beatmap NM1-NM5 predictions
+     * @param playerScores player's stored scores
+     * @param recencyHalfLifeDays recency decay half-life in days
+     * @param abilityTopWeight weight multiplier for top plays
+     * @param abilityRecentWeight weight multiplier for recent-only plays
+     * @param abilityPpWeight pp scaling coefficient
+     * @return map of {@code NM1}..{@code NM5} shares summing to {@code 1.0}, or an empty map if no classified scores exist
+     */
     public static Map<String, Double> getPlayerCategoryPreferences(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores,
             double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight
@@ -53,6 +69,15 @@ public final class ClassifierInfluence {
         return result;
     }
 
+    /**
+     * Scores every catalog beatmap in {@code [0, 1]} via the normalized dot product between the beatmap's
+     * NM1-NM5 probabilities and the player's category preferences (dividing by {@code max(preferences)} so
+     * a pure map in the player's favorite slot reaches {@code 1.0}).
+     *
+     * @param table catalog table providing per-beatmap NM predictions
+     * @param preferences player's NM1-NM5 preference map (may be {@code null} or empty)
+     * @return array indexed by beatmap code with scores in {@code [0, 1]} ({@code 0.0} when unclassified)
+     */
     public static double[] calculateClassifierScores(VariantTable table, Map<String, Double> preferences) {
         double[] scores = new double[table.beatmapCount];
         if (preferences == null || preferences.isEmpty()) {

@@ -34,7 +34,6 @@ export default defineConfig({
       "frontend",
       "localhost",
       "recommendosu.com",
-      "liking-size-booth.ngrok-free.dev",
     ],
   },
   test: {

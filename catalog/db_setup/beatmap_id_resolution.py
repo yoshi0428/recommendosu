@@ -34,6 +34,7 @@ from tqdm import tqdm
 from catalog.db_setup.parser import decode_osu_bytes
 
 BAD_IDS = {"0", "-1"}
+# Legacy DB builds fell back to storing the 32-char MD5 hex digest as beatmap_id; never trust those as real IDs.
 MD5_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 
 MODE_PATTERN = re.compile(r"^\s*Mode\s*:\s*(\d+)", re.M)
@@ -57,7 +58,17 @@ LOG_FIELDS = [
 
 
 def new_log_row(header, **fields):
-    """Return a log row for one scanned file: its path, md5 and BeatmapID, plus fields, and "" for the rest."""
+    """Create a populate-log row dict initialized from a scanned file header.
+
+    Args:
+        header (Mapping[str, object]): Header dict returned by `read_osu_header()`.
+        **fields: Optional `LOG_FIELDS` overrides (e.g. `problem`, `source`,
+            `outcome`, `note`).
+
+    Returns:
+        dict[str, object]: Dict containing every key in `LOG_FIELDS` with `""`
+            for unspecified columns.
+    """
     row = dict.fromkeys(LOG_FIELDS, "")
     row.update(file=header["path"], md5=header["md5"], file_beatmap_id=header["file_beatmap_id"] or "")
     row.update(fields)
@@ -68,7 +79,19 @@ def new_log_row(header, **fields):
 # Scan
 # ============================================================
 def read_osu_header(path):
-    """Return the md5, game mode, IDs and AR presence of a .osu file, without a full parse."""
+    """Extract MD5, mode, BeatmapID/BeatmapSetID, and AR presence without full parsing.
+
+    Args:
+        path (str | Path): Filesystem path to a `.osu` file.
+
+    Returns:
+        dict[str, object]: Dict with keys `"path"` (`str`), `"md5"` (`str`),
+            `"mode"` (`int`, defaulting to `0`), `"file_beatmap_id"` (`str | None`),
+            `"file_beatmapset_id"` (`str | None`), and `"has_ar"` (`bool`).
+
+    Raises:
+        OSError: If `path` cannot be read.
+    """
     raw = Path(path).read_bytes()
     text = decode_osu_bytes(raw)
 
@@ -87,7 +110,17 @@ def read_osu_header(path):
 
 
 def scan_osu_files(root_dir):
-    """Return read_osu_header() of each .osu file under root_dir, in path order."""
+    """Recursively scan all `.osu` files under `root_dir` in sorted path order.
+
+    Args:
+        root_dir (str | Path): Root directory containing `.osu` files.
+
+    Returns:
+        list[dict[str, object]]: Header dicts produced by `read_osu_header()`.
+
+    Raises:
+        OSError: If any discovered `.osu` file cannot be read.
+    """
     paths = sorted(p for p in Path(root_dir).rglob("*") if p.suffix.lower() == ".osu")
     return [read_osu_header(p) for p in tqdm(paths, desc="Scanning .osu files")]
 
@@ -96,12 +129,24 @@ def scan_osu_files(root_dir):
 # Sources
 # ============================================================
 def load_overrides(path):
-    """
-    Read fixed_beatmap_rows.csv into {key: resolution}.
+    """Load manual beatmap ID/set/AR overrides from `fixed_beatmap_rows.csv`.
 
-    A row with an md5 as old_beatmap_id has that md5 as key (the ID of the
-    file is wrong or missing). A row with the right ID as old_beatmap_id only
-    corrects the set ID or the AR. Its key is "id:<beatmap_id>".
+    Rows whose `old_beatmap_id` is a 32-char MD5 hex digest are keyed directly
+    by that MD5 (overriding a bad or missing file ID). Rows with a numeric
+    `old_beatmap_id` are keyed as `"id:<beatmap_id>"` to patch only
+    `beatmapset_id` or `ar`.
+
+    Args:
+        path (str | Path | None): Path to the overrides CSV, or `None` to skip.
+
+    Returns:
+        dict[str, dict[str, str | float | None]]: Mapping from override key to
+            `{"beatmap_id": str, "beatmapset_id": str | None, "ar": float | None}`.
+
+    Raises:
+        FileNotFoundError: If `path` is provided but does not exist.
+        ValueError: If a non-empty `ar` cell cannot be parsed as `float`.
+        KeyError: If required CSV columns are missing.
     """
     overrides = {}
     if path is None:
@@ -109,6 +154,7 @@ def load_overrides(path):
     if not Path(path).exists():
         raise FileNotFoundError(f"Overrides CSV not found: {path} (pass --overrides to point at it)")
 
+    # utf-8-sig strips a leading UTF-8 BOM often added by Excel/Windows editors on the first column header.
     with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         reader.fieldnames = [field.strip() for field in reader.fieldnames]
@@ -125,7 +171,19 @@ def load_overrides(path):
 
 
 def load_seed(conn):
-    """Return md5 -> (beatmap_id, beatmapset_id, ar) from an existing database."""
+    """Load known MD5-to-beatmap mappings from an existing catalog database.
+
+    Args:
+        conn (sqlite3.Connection | None): Read-only SQLite connection to a seed
+            catalog database, or `None` to return an empty mapping.
+
+    Returns:
+        dict[str, dict[str, object]]: Mapping from `md5` (`str`) to
+            `{"beatmap_id": str, "beatmapset_id": str | None, "ar": float | None}`.
+
+    Raises:
+        sqlite3.OperationalError: If `conn` does not contain the `beatmaps` table.
+    """
     if conn is None:
         return {}
     return {
@@ -137,21 +195,53 @@ def load_seed(conn):
 
 
 class ChecksumLookup:
-    """/beatmaps/lookup?checksum= with a JSON cache on disk. The next run tries the errors again."""
+    """Disk-cached osu! API `/beatmaps/lookup?checksum=` resolver.
+
+    Lazily constructs the API client on the first cache miss (so runs satisfied
+    entirely by overrides, seed DB, or cached entries do not need `.env`
+    credentials) and flushes the JSON cache after every miss. Previous `"error"`
+    entries are retried on subsequent runs.
+    """
 
     def __init__(self, cache_path, client_factory):
+        """Initialize the lookup cache without authenticating to the osu! API yet.
+
+        Args:
+            cache_path (str | Path): JSON file path storing cached lookup results.
+            client_factory (Callable[[], object]): Zero-arg factory returning an
+                authenticated API client exposing `.get(endpoint, params=...)`.
+
+        Raises:
+            json.JSONDecodeError: If an existing cache file contains invalid JSON.
+            OSError: If an existing cache file cannot be read.
+        """
         self.cache_path = Path(cache_path)
         self.cache = json.loads(self.cache_path.read_text()) if self.cache_path.exists() else {}
         self.client_factory = client_factory
         self.client = None
 
     def __call__(self, md5):
+        """Resolve a beatmap MD5 checksum via the on-disk cache or osu! API v2.
+
+        Args:
+            md5 (str): 32-character lowercase MD5 hex digest of a `.osu` file.
+
+        Returns:
+            dict[str, object]: Lookup dict with `"result"` in
+                `{"found", "not_found", "error"}`. `"found"` entries include
+                `"beatmap_id"`, `"beatmapset_id"`, `"mode"`, and `"ar"`;
+                `"error"` entries include `"error"`.
+
+        Raises:
+            OSError: If writing the updated cache file to disk fails.
+        """
         cached = self.cache.get(md5)
         if cached is not None and cached["result"] != "error":
             return cached
 
         from catalog.db_setup.osu_api import OsuAPINotFoundError
 
+        # Defer client creation until an actual API miss so offline/fully-cached runs need no OAuth credentials.
         if self.client is None:
             self.client = self.client_factory()
 
@@ -169,6 +259,7 @@ class ChecksumLookup:
         except Exception as exc:
             result = {"result": "error", "error": f"{type(exc).__name__}: {exc}"}
 
+        # Flush after every miss so interrupted bulk runs never lose paid API quota.
         self.cache[md5] = result
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         self.cache_path.write_text(json.dumps(self.cache, indent=2, sort_keys=True))
@@ -179,14 +270,28 @@ class ChecksumLookup:
 # ID search
 # ============================================================
 def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
-    """
-    headers: read_osu_header() dicts for osu!standard files.
+    """Resolve canonical beatmap IDs, set IDs, and missing ARs for osu!standard files.
 
-    Return (resolutions, log_rows):
-        resolutions: md5 -> {"beatmap_id", "beatmapset_id", "ar"} for each file
-                     that can be inserted. "ar" is None, unless the file has no AR.
-        log_rows:    md5 -> log dict for each file that needed an ID search or
-                     was rejected. populate.py adds the final outcome.
+    Files with missing, bad (`0`/`-1`), or duplicate `BeatmapID` values are
+    resolved in priority order: `overrides` -> `seed` -> `lookup` (osu! API).
+    Any remaining duplicate resolved IDs are deduplicated so each `beatmap_id`
+    maps to at most one MD5.
+
+    Args:
+        headers (Sequence[dict[str, object]]): Header dicts from `read_osu_header()`
+            for osu!standard (`mode == 0`) files.
+        lookup (Callable[[str], dict[str, object]]): Checksum resolver (typically
+            a `ChecksumLookup` instance).
+        overrides (Mapping[str, dict] | None): Optional manual overrides from
+            `load_overrides()`.
+        seed (Mapping[str, dict] | None): Optional seed DB map from `load_seed()`.
+
+    Returns:
+        tuple[dict[str, dict[str, object]], dict[str, dict[str, object]]]:
+            - `resolutions`: `{md5: {"beatmap_id", "beatmapset_id", "ar"}}` for
+              every insertable beatmap (`"ar"` is `None` unless the file omitted AR).
+            - `log_rows`: `{md5: log_row_dict}` for every file that required
+              resolution, patching, or rejection.
     """
     overrides = overrides or {}
     seed = seed or {}
@@ -349,6 +454,21 @@ def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
 
 
 def write_log(log_rows, path):
+    """Write beatmap ID resolution and insertion log rows to a CSV file.
+
+    Rows are sorted deterministically by file path.
+
+    Args:
+        log_rows (Iterable[Mapping[str, object]]): Log row dicts conforming to
+            `LOG_FIELDS`.
+        path (str | Path): Output CSV path (parent directories created if needed).
+
+    Returns:
+        None
+
+    Raises:
+        OSError: If the log file cannot be created or written.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:

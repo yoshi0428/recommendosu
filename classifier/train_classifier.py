@@ -45,11 +45,24 @@ FOLDS = 5
 
 
 def variant_stats(db_path, beatmap_ids):
-    """Return {beatmap_id: {mod: {stat: value}}} for features.STAT_MODS."""
+    """Load `beatmap_variants` stats for `beatmap_ids` across `features.STAT_MODS`.
+
+    Args:
+        db_path (str | Path): Path to a classifier SQLite database.
+        beatmap_ids (Iterable[int | str]): Beatmap IDs to retain.
+
+    Returns:
+        dict[str, dict[str, dict]]: Mapping `{str(beatmap_id): {mod: row_dict}}`.
+
+    Raises:
+        sqlite3.OperationalError: If the database cannot be opened or lacks
+            `beatmap_variants`.
+    """
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     wanted = set(map(str, beatmap_ids))
     stats = {}
+    # Full table scan with Python-side filtering avoids SQLite's max host-parameter limit on large IN clauses.
     for row in conn.execute("SELECT * FROM beatmap_variants"):
         bid = str(row["beatmap_id"])
         if row["mods"] in features.STAT_MODS and bid in wanted:
@@ -67,16 +80,35 @@ def _extract_worker(task):
 
 
 def load_dataset(db_path, osu_dir, classes=CLASSES, workers=None, extra_db=None, extra_osu_dir=None):
-    """
-    Return (feature matrix X, multi-hot labels Y, beatmapset groups, beatmap IDs)
-    for maps with at least one slot in classes and a readable .osu file.
+    """Build the training feature matrix, multi-hot labels, and mapset groups.
 
-    When extra_db is provided and exists, maps present only in extra_db (not
-    already in db_path) are appended with normal weight 1 using their stats from
-    extra_db and fallback .osu lookup in extra_osu_dir.
+    When `extra_db` is provided and exists, beatmaps present only in `extra_db`
+    (not already in `db_path`) are appended using their stats from `extra_db`
+    and fallback `.osu` lookup in `extra_osu_dir`.
+
+    Args:
+        db_path (str | Path): Primary classifier SQLite database.
+        osu_dir (str | Path): Root directory of `.osu` files named `<beatmap_id>.osu`.
+        classes (Sequence[str]): Ordered slot column names to predict.
+        workers (int | None): Worker process count for `.osu` feature extraction
+            (`1` runs in-process; `None` uses the default pool size).
+        extra_db (str | Path | None): Optional secondary database for maps absent
+            from `db_path`.
+        extra_osu_dir (str | Path | None): Fallback `.osu` directory for `extra_db`.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
+            - `X`: `float32` feature matrix `(N, F)`.
+            - `Y`: `float32` multi-hot label matrix `(N, len(classes))`.
+            - `groups`: 1-D `str` array of beatmapset group keys `(N,)`.
+            - `ids`: Ordered list of `str(beatmap_id)` values `(N,)`.
+
+    Raises:
+        sqlite3.OperationalError: If a configured SQLite database cannot be read.
     """
     files = {p.stem: str(p) for p in Path(osu_dir).expanduser().rglob("*.osu")}
     if extra_osu_dir is not None and Path(extra_osu_dir).expanduser().exists():
+        # setdefault gives primary --osu-dir precedence when the same beatmap ID exists in both trees.
         for p in Path(extra_osu_dir).expanduser().rglob("*.osu"):
             files.setdefault(p.stem, str(p))
 
@@ -154,12 +186,22 @@ def load_dataset(db_path, osu_dir, classes=CLASSES, workers=None, extra_db=None,
 
 
 def _bce(Y, P):
+    # Clip probabilities away from {0, 1} so log(0) cannot produce NaN/Inf in metric reporting.
     eps = 1e-7
     pc = np.clip(P, eps, 1 - eps)
     return float(-(Y * np.log(pc) + (1 - Y) * np.log(1 - pc)).mean())
 
 
 def main():
+    """Parse CLI arguments, train 5-fold GroupKFold XGBoost + SmallMLP models, and save artifacts.
+
+    Returns:
+        None
+
+    Raises:
+        sqlite3.OperationalError: If a source database cannot be read.
+        OSError: If output model files or `oof_predictions.npz` cannot be written.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="classifier database (default expanded_collection.db)")
     parser.add_argument("--osu-dir", type=Path, default=DEFAULT_OSU_DIR, help="its .osu files (default data/expanded)")
@@ -189,6 +231,7 @@ def main():
     xgb_models, mlp_models = [], []
     oof_xgb, oof_mlp, oof = np.zeros_like(Y), np.zeros_like(Y), np.zeros_like(Y)
 
+    # GroupKFold by beatmapset prevents sibling difficulties of the same mapset from leaking across train and val.
     for k, (train_rows, val_rows) in enumerate(GroupKFold(n_splits=FOLDS).split(ids, groups=groups)):
         t0 = time.time()
         m_xgb = clf_model.train_fold(
@@ -199,6 +242,7 @@ def main():
         xgb_models.append(m_xgb)
 
         if use_mlp:
+            # Offset MLP fold seeds by 100 * k to keep PyTorch RNG streams distinct from XGBoost fold seeds.
             m_mlp = clf_model.train_mlp_fold(
                 X[train_rows], Y[train_rows], X[val_rows], Y[val_rows], device=device, random_state=100 * k
             )

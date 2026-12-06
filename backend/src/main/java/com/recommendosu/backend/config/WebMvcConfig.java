@@ -26,22 +26,40 @@ import java.util.List;
 /** Registers the {@code /api/v1/bot/**} key interceptor and the {@link CurrentPlayer} session resolver. */
 @Configuration
 public class WebMvcConfig implements WebMvcConfigurer {
+    /** HTTP header carrying the shared secret for Discord bot endpoints. */
     public static final String BOT_KEY_HEADER = "X-Bot-Key";
+    /** HTTP-only browser cookie storing the active session token. */
     public static final String SESSION_COOKIE_NAME = "session_id";
 
     private final RecommendOsuProperties config;
     private final SessionTokenRepository sessionTokens;
 
+    /**
+     * Creates the Spring MVC configuration.
+     *
+     * @param config application properties containing the expected bot API key
+     * @param sessionTokens repository used to validate {@code session_id} cookies
+     */
     public WebMvcConfig(RecommendOsuProperties config, SessionTokenRepository sessionTokens) {
         this.config = config;
         this.sessionTokens = sessionTokens;
     }
 
+    /**
+     * Registers constant-time {@code X-Bot-Key} verification on {@code /api/v1/bot/**}.
+     *
+     * @param registry Spring MVC interceptor registry
+     */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new BotApiKeyInterceptor(config)).addPathPatterns("/api/v1/bot/**");
     }
 
+    /**
+     * Registers the {@link CurrentPlayer} parameter resolver for authenticated controller methods.
+     *
+     * @param resolvers Spring MVC argument resolver list
+     */
     @Override
     public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
         resolvers.add(new CurrentPlayerArgumentResolver(sessionTokens));
@@ -51,6 +69,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
         @Override
         public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) {
             String expected = config.botApiKey(), botKey = req.getHeader(BOT_KEY_HEADER);
+            // Constant-time comparison avoids timing side-channels against the shared bot secret.
             if (expected == null || expected.isEmpty() || botKey == null
                     || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), botKey.getBytes(StandardCharsets.UTF_8))) {
                 throw new ApiHttpException(HttpStatus.UNAUTHORIZED, "Invalid bot API key.");
@@ -69,7 +88,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
         @Override
         public Object resolveArgument(
-                MethodParameter param, ModelAndViewContainer mav, NativeWebRequest webReq, WebDataBinderFactory binder) {
+                MethodParameter param, ModelAndViewContainer mav, NativeWebRequest webReq, WebDataBinderFactory binder
+        ) {
             HttpServletRequest req = webReq.getNativeRequest(HttpServletRequest.class);
             Cookie cookie = req != null ? WebUtils.getCookie(req, SESSION_COOKIE_NAME) : null;
             String sessionId = cookie != null ? cookie.getValue() : null;

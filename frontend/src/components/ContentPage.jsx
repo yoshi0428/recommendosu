@@ -39,11 +39,22 @@ const BLOCK_COMPONENTS = {
   table: MarkdownTable,
 };
 
+// Replace block <p> wrappers with Fragment so single-line Markdown strings
+// (e.g. changelog <li> items) render valid inline content without paragraph margins.
 const INLINE_COMPONENTS = {
   ...BLOCK_COMPONENTS,
   p: ({ children }) => <Fragment>{children}</Fragment>,
 };
 
+/**
+ * Renders Markdown text with router-aware internal links and responsive Bootstrap tables.
+ *
+ * @param {object} props
+ * @param {string} props.children - Raw Markdown source.
+ * @param {boolean} [props.autolinks=false] - Enables automatic URL linking.
+ * @param {boolean} [props.inline=false] - Strips outer `<p>` tags for inline contexts.
+ * @returns {import("react").JSX.Element} Rendered Markdown elements.
+ */
 export function MarkdownContent({ children, autolinks = false, inline = false }) {
   return (
     <Markdown
@@ -55,7 +66,16 @@ export function MarkdownContent({ children, autolinks = false, inline = false })
   );
 }
 
-// Shared layout for About, Changelog, Terms, and Privacy pages.
+/**
+ * Shared layout shell for static informational pages (About, Changelog, Terms, Privacy).
+ *
+ * @param {object} props
+ * @param {Array<{ to: string, label: string }>} [props.navLinks=[]] - Secondary navigation links shown beside the back button.
+ * @param {string} [props.title] - Page heading.
+ * @param {string} [props.subtitle] - Optional secondary line beneath the title (e.g. effective date).
+ * @param {import("react").ReactNode} props.children - Page body rendered inside `.markdown-body`.
+ * @returns {import("react").JSX.Element} Content page layout.
+ */
 function ContentPage({ navLinks = [], title, subtitle, children }) {
   return (
     <PageShell>

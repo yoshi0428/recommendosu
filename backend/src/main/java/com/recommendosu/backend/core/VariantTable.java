@@ -22,6 +22,7 @@ import java.util.Map;
  * and {@link #nmRowByBeatmapCode} stores {@code -1} when a beatmap has no NM variant.
  */
 public final class VariantTable {
+    /** Sentinel encoding SQL {@code NULL} in primitive {@code int[]} columns such as {@link #maxCombo}. */
     public static final int NULL_INT = Integer.MIN_VALUE;
 
     public final int rowCount;
@@ -74,7 +75,8 @@ public final class VariantTable {
 
     static VariantTable fromCache(
             VariantColumns cols, BeatmapDictionaries dicts, NmPredictionColumns preds,
-            int[] nmRowByBeatmapCode, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling) {
+            int[] nmRowByBeatmapCode, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling
+    ) {
         return new VariantTable(true, cols, dicts, preds, nmRowByBeatmapCode, searchIndex, scaling);
     }
 
@@ -140,10 +142,26 @@ public final class VariantTable {
         return nmRows;
     }
 
+    /**
+     * Resolves the sidecar binary cache path ({@code <db>.jcache}) corresponding to a SQLite catalog file.
+     *
+     * @param dbPath path to {@code recommender.db}
+     * @return sibling {@code .jcache} path
+     */
     public static Path cachePathFor(Path dbPath) {
         return VariantTableCache.cachePathFor(dbPath);
     }
 
+    /**
+     * Loads the catalog from {@code <db>.jcache} when {@code cacheEnabled} is {@code true} and the cache
+     * fingerprint matches {@code dbPath}; otherwise scans SQLite, builds the search index and reference scaling,
+     * and atomically saves the sidecar cache.
+     *
+     * @param dbPath path to the read-only SQLite catalog
+     * @param cacheEnabled whether to read and write the {@code .jcache} sidecar
+     * @return loaded {@link VariantTable}
+     * @throws SQLException if SQLite loading fails
+     */
     public static VariantTable loadCached(Path dbPath, boolean cacheEnabled) throws SQLException {
         if (cacheEnabled) {
             VariantTable cached = VariantTableCache.tryLoad(dbPath);
@@ -160,6 +178,14 @@ public final class VariantTable {
         return table;
     }
 
+    /**
+     * Cold-loads {@code dbPath} from SQLite, computes derived indexes, and writes {@code <db>.jcache}.
+     *
+     * @param dbPath path to the SQLite catalog
+     * @return path of the written {@code .jcache} file
+     * @throws SQLException if SQLite loading fails
+     * @throws IllegalStateException if writing the sidecar cache fails
+     */
     public static Path buildCache(Path dbPath) throws SQLException {
         VariantTable table = VariantTableLoader.loadFromSqlite(dbPath);
         table.searchIndex();
@@ -170,14 +196,33 @@ public final class VariantTable {
         return cachePathFor(dbPath);
     }
 
+    /**
+     * Atomically writes this table, its search index, and its reference scaling to {@code <db>.jcache}.
+     *
+     * @param dbPath path to the backing SQLite catalog used for fingerprinting and cache placement
+     * @return {@code true} if the cache file was written successfully
+     */
     public boolean saveCache(Path dbPath) {
         return VariantTableCache.save(this, dbPath);
     }
 
+    /**
+     * Loads the catalog directly from SQLite without reading or writing {@code .jcache}.
+     *
+     * @param dbPath path to the read-only SQLite catalog
+     * @return loaded {@link VariantTable}
+     * @throws SQLException if SQLite queries fail
+     */
     public static VariantTable loadFromSqlite(Path dbPath) throws SQLException {
         return VariantTableLoader.loadFromSqlite(dbPath);
     }
 
+    /**
+     * Offline CLI entrypoint that pre-builds {@code <db>.jcache} for a catalog SQLite file.
+     *
+     * @param args optional {@code --db <path>} or positional catalog path (defaults to {@code DB_PATH} env var or {@code catalog/recommender.db})
+     * @throws Exception if SQLite loading or cache writing fails
+     */
     public static void main(String[] args) throws Exception {
         String dbArg = System.getenv("DB_PATH");
         if (dbArg == null || dbArg.isBlank()) {
@@ -193,6 +238,11 @@ public final class VariantTable {
         System.out.println("Cache built at " + buildCache(Path.of(dbArg)));
     }
 
+    /**
+     * Returns the fuzzy metadata search index, lazily building it once under double-checked locking if not preloaded.
+     *
+     * @return {@link BeatmapSearchIndex} for this catalog
+     */
     public BeatmapSearchIndex searchIndex() {
         BeatmapSearchIndex idx = searchIndex;
         if (idx == null) {
@@ -205,6 +255,11 @@ public final class VariantTable {
         return idx;
     }
 
+    /**
+     * Returns the winsorized NM feature scaling parameters, lazily computing them once if not preloaded.
+     *
+     * @return {@link ContentSimilarity.ReferenceScaling} for this catalog
+     */
     public ContentSimilarity.ReferenceScaling referenceScaling() {
         ContentSimilarity.ReferenceScaling scaling = referenceScaling;
         if (scaling == null) {
@@ -217,7 +272,12 @@ public final class VariantTable {
         return scaling;
     }
 
-    /** Cached row-major {@code float[beatmapCount * 10]} standardized NM features ({@code (x - mean) / std}). */
+    /**
+     * Returns the lazily cached row-major {@code float[beatmapCount * 10]} standardized NM feature matrix
+     * ({@code (x - mean) / std}).
+     *
+     * @return flat {@code float[]} feature matrix indexed by {@code bmCode * 10 + featureIdx}
+     */
     public float[] standardizedNmFeatures() {
         float[] cached = standardizedNmFeatures;
         if (cached == null) {
@@ -230,10 +290,22 @@ public final class VariantTable {
         return cached;
     }
 
+    /**
+     * Checks whether {@code beatmapId} exists in this catalog.
+     *
+     * @param beatmapId numeric osu! beatmap ID string
+     * @return {@code true} if the beatmap is present
+     */
     public boolean hasBeatmap(String beatmapId) {
         return beatmapCodeById.containsKey(beatmapId);
     }
 
+    /**
+     * Looks up a variant's {@code (beatmapId, mods)} identity by {@code variantId}.
+     *
+     * @param variantId catalog variant ID
+     * @return {@link VariantIdentity}, or {@code null} if not present
+     */
     public VariantIdentity findVariant(long variantId) {
         // Catalogs loaded in rowid order normally have monotonic variantIds; fall back to linear scan if unsorted.
         int idx = Arrays.binarySearch(variantIds, variantId);
@@ -252,8 +324,21 @@ public final class VariantTable {
         return new VariantIdentity(beatmapIds[beatmapCodes[row]], modNames[Byte.toUnsignedInt(modCodes[row])]);
     }
 
+    /**
+     * Resolved beatmap ID and canonical mod combination for a catalog variant row.
+     *
+     * @param beatmapId numeric osu! beatmap ID
+     * @param mods canonical mod combination
+     */
     public record VariantIdentity(String beatmapId, String mods) {}
 
+    /**
+     * Builds the {@link BotClassifyResponse} for a beatmap's NoMod variant and precomputed NM1-NM5 probabilities.
+     *
+     * @param beatmapId numeric osu! beatmap ID
+     * @return classification response, or {@code null} if the beatmap (or its NM variant) is not in the catalog
+     * @throws NoPredictionException if the beatmap exists in the catalog but lacks complete NM1-NM5 probabilities
+     */
     public BotClassifyResponse classifyBeatmap(String beatmapId) {
         Integer code = beatmapCodeById.get(beatmapId);
         if (code == null || nmRowByBeatmapCode[code] < 0) {
@@ -275,12 +360,25 @@ public final class VariantTable {
         );
     }
 
+    /** Raised by {@link #classifyBeatmap(String)} when a catalog beatmap has no complete NM1-NM5 prediction. */
     public static final class NoPredictionException extends RuntimeException {
+        /**
+         * Creates a missing-prediction exception.
+         *
+         * @param message user-facing explanation
+         */
         public NoPredictionException(String message) {
             super(message);
         }
     }
 
+    /**
+     * Reads a named numeric catalog column for a single variant row as a {@code double}.
+     *
+     * @param row variant row index in {@code [0, rowCount)}
+     * @param feature column name (e.g. {@code star_rating}, {@code bpm}, {@code pp})
+     * @return feature value, or {@link Double#NaN} when null or unrecognized
+     */
     public double featureAsDouble(int row, String feature) {
         return switch (feature) {
             case "star_rating" -> starRating[row];
@@ -302,6 +400,17 @@ public final class VariantTable {
         };
     }
 
+    /**
+     * Materializes a single catalog row and its computed score components into a JSON-ready {@link Recommendation} DTO.
+     *
+     * @param row variant row index in {@code [0, rowCount)}
+     * @param contentSim content similarity score
+     * @param modPref mod affinity score
+     * @param diffScore difficulty profile match score
+     * @param classScore NM1-NM5 classifier alignment score
+     * @param finalScore weighted composite ranking score
+     * @return materialized {@link Recommendation}
+     */
     public Recommendation materialize(int row, double contentSim, double modPref, double diffScore, double classScore, double finalScore) {
         int bmCode = beatmapCodes[row];
         return new Recommendation(
@@ -317,20 +426,46 @@ public final class VariantTable {
         );
     }
 
+    /**
+     * Compact primitive-array representation of ranked recommendations cached in {@code ResultCache}
+     * so millions of cached results occupy ~24 bytes/row instead of allocating full {@link Recommendation} DTOs up front.
+     *
+     * @param table backing {@link VariantTable}
+     * @param rows ordered variant row indices into {@code table}
+     * @param contentScores content similarity per entry
+     * @param modScores mod affinity per entry
+     * @param difficultyScores difficulty profile score per entry
+     * @param classifierScores classifier alignment score per entry
+     * @param finalScores composite ranking score per entry
+     */
     public record VariantRows(
             VariantTable table, int[] rows,
             float[] contentScores, float[] modScores, float[] difficultyScores,
             float[] classifierScores, float[] finalScores
     ) {
+        /**
+         * Creates an empty {@link VariantRows} bound to {@code table}.
+         *
+         * @param table backing catalog table
+         * @return empty row set
+         */
         public static VariantRows empty(VariantTable table) {
             return new VariantRows(
                     table, new int[0], new float[0], new float[0], new float[0], new float[0], new float[0]);
         }
 
+        /** @return number of ranked rows in this result set */
         public int size() {
             return rows.length;
         }
 
+        /**
+         * Materializes {@link Recommendation} DTOs for the half-open slice {@code [offset, min(size, offset + limit))}.
+         *
+         * @param offset 0-based starting index
+         * @param limit maximum number of rows to materialize
+         * @return materialized page slice (empty if {@code offset >= size()} or {@code limit <= 0})
+         */
         public List<Recommendation> slice(int offset, int limit) {
             if (offset >= rows.length || limit <= 0) {
                 return List.of();
@@ -344,6 +479,12 @@ public final class VariantTable {
             return out;
         }
 
+        /**
+         * Gathers a subset of rows at the given indices into a new compact {@link VariantRows} (used by fuzzy search).
+         *
+         * @param positions 0-based indices into this row set
+         * @return gathered subset preserving the order of {@code positions}
+         */
         public VariantRows select(int[] positions) {
             int count = positions.length;
             int[] selRows = new int[count];

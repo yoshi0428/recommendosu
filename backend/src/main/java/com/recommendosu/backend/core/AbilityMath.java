@@ -5,13 +5,23 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 
-/** Recency decay, ability score weighting, and weighted mean/standard deviation helpers. */
+/**
+ * Recency decay, ability score weighting, and weighted mean/standard deviation helpers.
+ *
+ * <p>See {@code docs/SCORING_MATH.md} for the symbolic equations implemented by this class.
+ */
 public final class AbilityMath {
     private static final double MILLIS_PER_DAY = 86_400_000.0;
     private static final double PP_SQRT_DIVISOR = 10.0;
 
     private AbilityMath() {}
 
+    /**
+     * Checks whether a score's {@code source} tag includes top plays ({@code "top"} or {@code "top,recent"}).
+     *
+     * @param source score source column value (may be {@code null})
+     * @return {@code true} if the score originated from the player's top plays
+     */
     public static boolean isTopSource(String source) {
         if (source == null) {
             return false;
@@ -20,16 +30,39 @@ public final class AbilityMath {
         return "top".equals(s) || "top,recent".equals(s);
     }
 
+    /**
+     * Computes the sublinear pp weight multiplier {@code 1 + ppWeight * sqrt(pp) / 10}, defaulting to {@code 1.0}
+     * when {@code pp} is absent, non-finite, or non-positive.
+     *
+     * @param pp awarded performance points (nullable)
+     * @param ppWeight scaling weight from {@code RecommendationSettings}
+     * @return multiplicative pp factor ({@code >= 1.0} for non-negative {@code ppWeight})
+     */
     public static double ppWeightFactor(Double pp, double ppWeight) {
         return (pp != null && Double.isFinite(pp) && pp > 0.0)
                 ? 1.0 + ppWeight * Math.sqrt(pp) / PP_SQRT_DIVISOR
                 : 1.0;
     }
 
+    /**
+     * Computes exponential recency decay {@code 0.5^(ageDays / recencyHalfLifeDays)} relative to {@link Instant#now()}.
+     *
+     * @param createdAt ISO-8601 play timestamp (blank/unparseable defaults to {@code 1.0})
+     * @param recencyHalfLifeDays decay half-life in days
+     * @return recency weight in {@code (0, 1]}
+     */
     public static double getRecencyWeight(String createdAt, double recencyHalfLifeDays) {
         return getRecencyWeight(createdAt, recencyHalfLifeDays, Instant.now());
     }
 
+    /**
+     * Computes exponential recency decay {@code 0.5^(ageDays / recencyHalfLifeDays)} relative to an explicit reference instant.
+     *
+     * @param createdAt ISO-8601 play timestamp (blank/unparseable defaults to {@code 1.0})
+     * @param recencyHalfLifeDays decay half-life in days
+     * @param now reference timestamp used to compute age
+     * @return recency weight in {@code (0, 1]}
+     */
     public static double getRecencyWeight(String createdAt, double recencyHalfLifeDays, Instant now) {
         if (createdAt == null || createdAt.isBlank()) {
             return 1.0;
@@ -43,6 +76,19 @@ public final class AbilityMath {
         }
     }
 
+    /**
+     * Combines recency decay, source weight (top vs recent), and pp factor into a single score weight
+     * used for ability profiling and NM1-NM5 preference estimation.
+     *
+     * @param source score source tag ({@code top}, {@code recent}, or {@code top,recent})
+     * @param pp awarded pp (nullable)
+     * @param createdAt ISO-8601 play timestamp (nullable)
+     * @param recencyHalfLifeDays exponential recency half-life in days
+     * @param abilityTopWeight multiplier applied to top plays
+     * @param abilityRecentWeight multiplier applied to recent-only plays
+     * @param abilityPpWeight pp scaling coefficient
+     * @return composite ability weight for the score
+     */
     public static double getAbilityScoreWeight(
             String source, Double pp, String createdAt, double recencyHalfLifeDays,
             double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight
@@ -56,8 +102,22 @@ public final class AbilityMath {
         return weight * ppWeightFactor(pp, abilityPpWeight);
     }
 
+    /**
+     * Weighted mean and population standard deviation pair.
+     *
+     * @param mean weighted arithmetic mean
+     * @param std weighted population standard deviation ({@code >= 0})
+     */
     public record MeanStd(double mean, double std) {}
 
+    /**
+     * Computes the weighted mean and weighted population standard deviation of {@code values}.
+     * Falls back to uniform weights if {@code sum(weights) <= 0}.
+     *
+     * @param values finite observations
+     * @param weights non-negative weights aligned with {@code values}
+     * @return {@link MeanStd} (or {@code (0, 0)} when {@code values} is empty)
+     */
     public static MeanStd weightedMeanAndStd(List<Double> values, List<Double> weights) {
         int n = values.size();
         if (n == 0) {

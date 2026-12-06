@@ -4,6 +4,11 @@ import privacyMd from "../content/privacy.md?raw";
 
 const PRIVACY_SOURCE = `${privacyMd}\n\n${contactMd}`;
 
+/**
+ * Static Privacy Policy page rendered from Markdown content.
+ *
+ * @returns {import("react").JSX.Element} Privacy Policy page layout.
+ */
 function Privacy() {
   return (
     <ContentPage

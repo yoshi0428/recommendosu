@@ -30,7 +30,6 @@ const DEFAULT_VOLUME = 0.01;
 // The maximum of the volume slider. The previews are loud.
 const MAX_VOLUME = 0.1;
 
-// Format seconds as m:ss. (The previews are short.)
 const formatAudioTime = (seconds) => {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
 
@@ -59,12 +58,16 @@ const saveVolume = (volume) => {
   }
 };
 
-// The key of the preview of a recommendation (RecommendationRow uses it too).
-// There is one key for each variant, so only the clicked row shows as playing.
+/**
+ * Returns the unique preview key for a recommendation row.
+ * Uses `variant_id` before `beatmap_id` so only the clicked mod variant row displays as active.
+ *
+ * @param {{ variant_id?: string | number, beatmap_id?: number }} recommendation - Recommendation entry.
+ * @returns {string | number | undefined} Preview identifier for the row.
+ */
 export const previewKeyOf = (recommendation) =>
   recommendation.variant_id ?? recommendation.beatmap_id;
 
-// Play the audio if it is paused. If not, pause it.
 const playOrPause = (audio) => {
   if (audio.paused) {
     audio.play().catch(() => {});
@@ -73,7 +76,8 @@ const playOrPause = (audio) => {
   }
 };
 
-// Stop the download of the current file and empty the audio element.
+// Calling load() after removing src forces the browser to abort any in-flight
+// preview download and release the buffered media resource.
 const unloadAudio = (audio) => {
   audio.removeAttribute("src");
   audio.load();
@@ -124,16 +128,21 @@ function IconButton({ label, active = false, className = "", children, ...props 
   );
 }
 
-// Play one audio preview at a time for the whole page. The provider is above
-// the virtualized table. Thus the playback continues when its row scrolls out
-// of view (and unmounts).
-// playlist: the result rows in table order, for the previous/next buttons.
-// onFeedback: the code calls it when a preview starts, but not when it resumes.
+/**
+ * Provides single-track audio preview playback and renders the floating player bar.
+ * Mounted above the virtualized table so playback persists when the active row scrolls
+ * out of view and unmounts.
+ *
+ * @param {object} props
+ * @param {import("react").ReactNode} props.children - Descendant components consuming preview state.
+ * @param {Array<object | undefined> | null} [props.playlist=null] - Result rows in display order for Previous/Next navigation.
+ * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Called with `"preview"` when a new preview starts playing (not on resume).
+ * @returns {import("react").JSX.Element} Context provider, hidden `<audio>` element, and floating preview bar.
+ */
 export function AudioPreviewProvider({ children, playlist = null, onFeedback }) {
-  // The phase for rendering, and a ref with the same value for the async code.
+  // Mirror phase state in a ref so async play() handlers can detect stale loads.
   const [preview, setPreviewState] = useState(CLOSED);
   const previewRef = useRef(CLOSED);
-  // These mirror the events of the audio element.
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -142,6 +151,8 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
   const [repeat, setRepeat] = useState(false);
 
   const audioRef = useRef(null);
+  // Mirror volume in a ref so togglePreview reads the latest level without
+  // depending on volume state (keeping the memoized context value stable while dragging the slider).
   const volumeRef = useRef(volume);
 
   const setPreview = useCallback((next) => {
@@ -354,6 +365,17 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
   );
 }
 
+/**
+ * Reads the current audio preview playback state and toggle action from context.
+ *
+ * @returns {{
+ *   activeKey: string | number | null,
+ *   loadingKey: string | number | null,
+ *   isPlaying: boolean,
+ *   playerOpen: boolean,
+ *   togglePreview: (row: object) => Promise<void>
+ * } | null} Audio preview context value, or `null` outside `AudioPreviewProvider`.
+ */
 export function useAudioPreview() {
   return useContext(AudioPreviewContext);
 }

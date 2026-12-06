@@ -23,13 +23,30 @@ public final class RateLimiter {
     private final DoubleConsumer sleeper;
     private double tokens, updatedSec, lastForegroundSec = Double.NEGATIVE_INFINITY;
 
+    /**
+     * Creates a rate limiter backed by {@link System#nanoTime()} and {@link Thread#sleep(long)}.
+     *
+     * @param burst maximum concurrent burst capacity
+     * @param intervalSeconds steady-state seconds required to refill one token
+     * @param backgroundIdleSeconds foreground idle window required before background callers may take a token
+     */
     public RateLimiter(int burst, double intervalSeconds, double backgroundIdleSeconds) {
         this(burst, intervalSeconds, backgroundIdleSeconds, () -> System.nanoTime() / 1e9, RateLimiter::sleepSeconds);
     }
 
+    /**
+     * Creates a rate limiter with injectable monotonic clock and sleep callback (used by tests).
+     *
+     * @param burst maximum burst capacity
+     * @param intervalSeconds seconds per refilled token
+     * @param backgroundIdleSeconds minimum foreground idle window for background acquisition
+     * @param clock monotonic clock supplier returning seconds
+     * @param sleeper sleep callback accepting wait duration in seconds
+     */
     public RateLimiter(
             int burst, double intervalSeconds, double backgroundIdleSeconds,
-            DoubleSupplier clock, DoubleConsumer sleeper) {
+            DoubleSupplier clock, DoubleConsumer sleeper
+    ) {
         this.burst = burst;
         this.intervalSeconds = intervalSeconds;
         this.backgroundIdleSeconds = backgroundIdleSeconds;
@@ -39,14 +56,16 @@ public final class RateLimiter {
         this.updatedSec = clock.getAsDouble();
     }
 
-    public int burst() { return burst; }
-    public double intervalSeconds() { return intervalSeconds; }
-
     private void refill(double now) {
         tokens = intervalSeconds > 0.0 ? Math.min(burst, tokens + (now - updatedSec) / intervalSeconds) : burst;
         updatedSec = now;
     }
 
+    /**
+     * Acquires one foreground token, sleeping outside the monitor if the bucket is currently in deficit.
+     *
+     * @throws IllegalStateException if the calling thread is interrupted while sleeping
+     */
     public void acquire() {
         double waitSeconds;
         synchronized (this) {
@@ -61,6 +80,12 @@ public final class RateLimiter {
         }
     }
 
+    /**
+     * Acquires one background token only once the bucket is completely full and foreground traffic
+     * has been idle for at least {@code backgroundIdleSeconds}.
+     *
+     * @throws IllegalStateException if the calling thread is interrupted while waiting
+     */
     public void acquireBackground() {
         double sleepStep = Math.max(intervalSeconds, 0.25);
         while (true) {

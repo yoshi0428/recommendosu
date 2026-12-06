@@ -7,6 +7,19 @@ import CandidateFilters from "../CandidateFilters";
 import DifficultyProfile from "../DifficultyProfile";
 import ScoringOptions from "../ScoringOptions";
 
+/**
+ * Trigger button and modal dialog containing all advanced recommendation settings
+ * (basic options, mod filters, candidate bounds, difficulty profile, and scoring weights).
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings state.
+ * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
+ * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested difficulty setting.
+ * @param {() => void} props.onRunRecommendations - Starts recommendation generation.
+ * @param {() => void} props.onCancelRecommendations - Cancels an in-flight recommendation run.
+ * @param {boolean} props.loading - Whether a recommendation request is currently running.
+ * @returns {import("react").JSX.Element} Advanced settings trigger button and modal.
+ */
 function RecommendationSettingsModal({
   settings,
   updateSetting,
