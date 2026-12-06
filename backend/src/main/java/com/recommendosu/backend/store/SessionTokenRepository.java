@@ -84,7 +84,8 @@ public class SessionTokenRepository {
     }
 
     /**
-     * Creates a new 30-day session for {@code playerId}.
+     * Creates a new 30-day session for {@code playerId} while opportunistically pruning expired sessions
+     * (and their cascaded {@code oauth_tokens} rows).
      *
      * @param playerId osu! numeric user ID
      * @return newly generated opaque session ID
@@ -93,8 +94,12 @@ public class SessionTokenRepository {
     public String createSession(long playerId) {
         String sessionId = SqliteStore.randomUrlSafeToken(SESSION_TOKEN_BYTES);
         Instant now = Instant.now();
-        store.execute("INSERT INTO sessions (session_id, player_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                sessionId, playerId, SqliteStore.toEpochSeconds(now), SqliteStore.toEpochSeconds(now.plus(SESSION_EXPIRATION)));
+        double nowSec = SqliteStore.toEpochSeconds(now);
+        store.inTransaction(conn -> {
+            SqliteStore.execute(conn, "DELETE FROM sessions WHERE expires_at <= ?", nowSec);
+            SqliteStore.execute(conn, "INSERT INTO sessions (session_id, player_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                    sessionId, playerId, nowSec, SqliteStore.toEpochSeconds(now.plus(SESSION_EXPIRATION)));
+        });
         return sessionId;
     }
 

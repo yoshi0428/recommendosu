@@ -56,12 +56,6 @@ public final class RateLimiter {
         this.updatedSec = clock.getAsDouble();
     }
 
-    /** @return maximum burst token capacity */
-    public int burst() { return burst; }
-
-    /** @return steady-state refill interval in seconds per token */
-    public double intervalSeconds() { return intervalSeconds; }
-
     private void refill(double now) {
         tokens = intervalSeconds > 0.0 ? Math.min(burst, tokens + (now - updatedSec) / intervalSeconds) : burst;
         updatedSec = now;

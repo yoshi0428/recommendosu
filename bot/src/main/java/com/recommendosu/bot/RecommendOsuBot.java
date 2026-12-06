@@ -437,7 +437,11 @@ public final class RecommendOsuBot extends ListenerAdapter {
             Thread t = new Thread(r, "view-janitor");
             t.setDaemon(true);
             return t;
-        }).scheduleAtFixedRate(() -> bot.activeViews.entrySet().removeIf(e -> e.getValue().isExpired()), 5, 5, TimeUnit.MINUTES);
+        }).scheduleAtFixedRate(() -> {
+            bot.activeViews.entrySet().removeIf(e -> e.getValue().isExpired());
+            long now = System.currentTimeMillis();
+            bot.recCooldownUntilMs.entrySet().removeIf(e -> e.getValue() <= now);
+        }, 5, 5, TimeUnit.MINUTES);
         log.info("Logged in as {} ({})", jda.getSelfUser().getAsTag(), jda.getSelfUser().getId());
     }
 

@@ -73,17 +73,6 @@ public class OsuApiClient {
     }
 
     /**
-     * Convenience overload accepting a boolean background flag instead of {@link Priority}.
-     *
-     * @param tokenProvider supplies a bearer token before each attempt
-     * @param onUnauthorizedHook invoked on HTTP 401 before retrying (may be {@code null})
-     * @param lowPriority {@code true} for {@link Priority#BACKGROUND}, {@code false} for {@link Priority#FOREGROUND}
-     */
-    public OsuApiClient(Supplier<String> tokenProvider, Runnable onUnauthorizedHook, boolean lowPriority) {
-        this(tokenProvider, onUnauthorizedHook, lowPriority ? Priority.BACKGROUND : Priority.FOREGROUND);
-    }
-
-    /**
      * Creates a client with injectable rate limiter, base URL, and sleep function (used by tests).
      *
      * @param accessToken static bearer token
@@ -118,13 +107,7 @@ public class OsuApiClient {
         this.sleeper = sleeper;
     }
 
-    /**
-     * Hook invoked when osu! responds with HTTP 401. Runs {@code onUnauthorizedHook} if present so
-     * the next attempt fetches a fresh token; otherwise aborts immediately.
-     *
-     * @throws IllegalStateException if no unauthorized hook is configured
-     */
-    protected void onUnauthorized() {
+    private void onUnauthorized() {
         if (onUnauthorizedHook != null) {
             log.info("Received 401 from osu! API. Invalidating cached token and retrying...");
             onUnauthorizedHook.run();

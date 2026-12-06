@@ -230,8 +230,6 @@ public class ScoreCollector {
 
     /** Raised when osu! API v2 returns HTTP 404 while fetching scores for a player ID. */
     public static final class PlayerNotFoundException extends RuntimeException {
-        private final long playerId;
-
         /**
          * Creates a player-not-found exception.
          *
@@ -240,12 +238,6 @@ public class ScoreCollector {
          */
         public PlayerNotFoundException(long playerId, Throwable cause) {
             super("osu! player " + playerId + " was not found. The ID may be wrong, or the account may be restricted.", cause);
-            this.playerId = playerId;
-        }
-
-        /** @return osu! user ID that was not found */
-        public long playerId() {
-            return playerId;
         }
     }
 }
