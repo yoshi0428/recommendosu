@@ -30,8 +30,9 @@ const SELECT_FIELDS = [
   },
 ];
 
-// A 4-digit year field that accepts only digits and validates [min, max] on blur,
-// reverting to the last committed value if invalid.
+// Validate and commit only on blur rather than per keystroke so users can
+// freely edit partial 4-digit years without mid-entry rejection; invalid
+// entries revert to the last committed value.
 function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
   const [text, setText] = useState(value?.toString() ?? "");
 
@@ -69,6 +70,14 @@ function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
   );
 }
 
+/**
+ * Settings card for player ID, played/recent/status filters, and beatmap year range.
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings state.
+ * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
+ * @returns {import("react").JSX.Element} Basic options card.
+ */
 function BasicOptions({ settings, updateSetting }) {
   return (
     <Card className="mb-4">

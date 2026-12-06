@@ -27,10 +27,19 @@ const MOD_COMBINATIONS = [
   ["DT", "FL"],
 ];
 
-// One checkbox for each mod. A click moves the mod from required (checked) to
-// excluded (indeterminate) to allowed (unchecked). With exact_mods, the checked
-// mods are the exact combination, and a mod that cannot extend it is disabled.
-// The quick filters of the header (compact) and the Advanced settings use it.
+/**
+ * Renders mod filter checkboxes shared by the header quick bar and Advanced Settings modal.
+ * In normal mode, each click cycles a mod through required (checked), excluded
+ * (indeterminate), and allowed (unchecked). In `exact_mods` mode, checked mods
+ * specify an exact variant combination and incompatible mods are disabled.
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings (`mods`, `excluded_mods`, `exact_mods`).
+ * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
+ * @param {string} props.idPrefix - Prefix ensuring unique checkbox IDs across header and modal instances.
+ * @param {boolean} [props.compact=false] - Applies tighter spacing for the header toolbar.
+ * @returns {import("react").JSX.Element[]} List of inline mod checkboxes.
+ */
 function ModCheckboxes({ settings, updateSetting, idPrefix, compact = false }) {
   const currentMods = settings.mods ?? [];
   const excludedMods = settings.excluded_mods ?? [];
@@ -100,6 +109,7 @@ function ModCheckboxes({ settings, updateSetting, idPrefix, compact = false }) {
             ? { cursor: isDisabled ? "not-allowed" : "pointer" }
             : undefined
         }
+        // HTML checkboxes expose `indeterminate` only as a DOM property, not a JSX attribute.
         ref={(element) => {
           if (element) {
             element.indeterminate = !exactMods && isExcluded;

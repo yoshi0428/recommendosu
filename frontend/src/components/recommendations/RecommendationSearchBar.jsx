@@ -3,6 +3,23 @@ import { Search, X } from "react-bootstrap-icons";
 
 import "./RecommendationSearchBar.css";
 
+/**
+ * Search toolbar for filtering recommendation results with live match counts
+ * and responsive mobile toggle support.
+ *
+ * @param {object} props
+ * @param {string} props.query - Current search input text.
+ * @param {(nextQuery: string) => void} props.onChange - Called when the input value changes.
+ * @param {() => void} props.onClear - Clears the query and restores unfiltered results.
+ * @param {() => void} [props.onCloseMobile] - Collapses the search bar on mobile screens.
+ * @param {boolean} props.mobileOpen - Whether the mobile search drawer is explicitly opened.
+ * @param {import("react").RefObject<HTMLInputElement | null>} [props.inputRef] - Ref forwarded to the search input for programmatic focus.
+ * @param {number} props.totalCount - Total number of recommendations in the current run.
+ * @param {number} props.filteredCount - Number of recommendations matching the active search.
+ * @param {boolean} props.isFiltered - Whether filtered search results are currently displayed.
+ * @param {boolean} props.searching - Whether a debounced search request is in flight.
+ * @returns {import("react").JSX.Element} Search bar toolbar.
+ */
 function RecommendationSearchBar({
   query,
   onChange,
@@ -19,6 +36,8 @@ function RecommendationSearchBar({
     ? `${filteredCount.toLocaleString()} of ${totalCount.toLocaleString()}`
     : `${totalCount.toLocaleString()} ${totalCount === 1 ? "result" : "results"}`;
 
+  // Two-step Escape: clear an active query first while keeping focus for quick re-entry,
+  // then blur and dismiss the mobile bar on a second press when already empty.
   const handleKeyDown = (e) => {
     if (e.key !== "Escape") {
       return;

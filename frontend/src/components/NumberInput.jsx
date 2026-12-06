@@ -1,8 +1,20 @@
 import { useId } from "react";
 import { Form } from "react-bootstrap";
 
-// A number field with a label, for the Advanced settings. An empty field sends
-// emptyValue: null ("no filter") for the filters, and 0 for the weights.
+/**
+ * Labeled numeric form field for Advanced Settings controls.
+ *
+ * @param {object} props
+ * @param {string} props.label - Visible field label.
+ * @param {number | null | undefined} props.value - Current numeric value, or `null`/empty when unset.
+ * @param {(value: number | null) => void} props.onChange - Called with the parsed number, or `emptyValue` when cleared.
+ * @param {string | number} [props.step="any"] - HTML `step` attribute for numeric increments.
+ * @param {number | null} [props.emptyValue=0] - Value emitted when the input is cleared (`null` for optional filters, `0` for weights).
+ * @param {string} [props.className] - Optional CSS classes for the `Form.Group` wrapper.
+ * @param {import("react").CSSProperties} [props.style] - Optional inline styles for the `Form.Group` wrapper.
+ * @param {string} [props.labelClassName] - Optional CSS classes for the label element.
+ * @returns {import("react").JSX.Element} Numeric input form group.
+ */
 function NumberInput({
   label,
   value,
@@ -13,8 +25,6 @@ function NumberInput({
   style,
   labelClassName,
 }) {
-  // controlId links the label to the input. A click on the label moves the
-  // focus to the input, and screen readers read the label for the input.
   const id = useId();
 
   return (

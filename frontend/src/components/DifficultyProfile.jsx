@@ -9,7 +9,6 @@ const DIFFICULTY_FEATURES = [
   ["bpm", "BPM"],
 ];
 
-// One number input for each difficulty feature in settings[setting].
 function FeatureInputs({ settings, setting, updateNestedSetting, className }) {
   return (
     <Row className={className}>
@@ -26,6 +25,14 @@ function FeatureInputs({ settings, setting, updateNestedSetting, className }) {
   );
 }
 
+/**
+ * Settings card for tuning per-feature difficulty standard deviation floors and weights.
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings state.
+ * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested feature parameter.
+ * @returns {import("react").JSX.Element} Difficulty profile card.
+ */
 function DifficultyProfile({ settings, updateNestedSetting }) {
   return (
     <Card className="mb-4">

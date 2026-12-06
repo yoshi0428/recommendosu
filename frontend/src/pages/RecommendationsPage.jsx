@@ -19,6 +19,15 @@ const SCORE_BREAKDOWN = [
   ["Classifier", "classifier_score"],
 ];
 
+/**
+ * Authenticated main workspace displaying recommendation filters, searchable
+ * virtualized results, audio previews, and click-to-inspect score breakdowns.
+ *
+ * @param {object} props
+ * @param {{ player_id?: number }} props.user - Authenticated osu! user profile.
+ * @param {() => Promise<void>} props.logout - Callback to sign out the current session.
+ * @returns {import("react").JSX.Element} Recommendations workspace view.
+ */
 function RecommendationsPage({ user, logout }) {
   const [settings, setSettings] = useState(() => ({
     ...createDefaultSettings(),
@@ -49,6 +58,7 @@ function RecommendationsPage({ user, logout }) {
 
   const openMobileSearch = useCallback(() => {
     setMobileSearchOpen(true);
+    // Defer focus by one frame so the search bar is no longer display: none on mobile when focused.
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
 
@@ -152,6 +162,7 @@ function RecommendationsPage({ user, logout }) {
           as="main"
           fluid
           className="px-2 px-md-4 py-2 flex-grow-1 d-flex flex-column overflow-hidden"
+          // Override flex items' default min-height: auto so the virtualized list shrinks and scrolls within 100dvh.
           style={{ minHeight: 0 }}
         >
           {error && (

@@ -4,6 +4,11 @@ import { Link } from "react-router-dom";
 import { login } from "../api/client";
 import PageShell from "./PageShell";
 
+/**
+ * Unauthenticated landing screen explaining the app and linking to osu! OAuth login.
+ *
+ * @returns {import("react").JSX.Element} Login screen layout.
+ */
 function AuthScreen() {
   return (
     <PageShell className="d-flex align-items-center">

@@ -14,7 +14,11 @@ const formatDate = (date) =>
     timeZone: "UTC",
   });
 
-// A public page, like About. Shows catalog/changelog.json from GET /api/v1/changelog.
+/**
+ * Public changelog page backed by `GET /api/v1/changelog`.
+ *
+ * @returns {import("react").JSX.Element} Changelog page layout.
+ */
 function Changelog() {
   const {
     data: entries,

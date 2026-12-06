@@ -12,13 +12,21 @@ const DEFAULT_DIFFICULTY_FEATURE_WEIGHTS = {
   bpm: 0.5,
 };
 
-// The mods that recommendations leave out until the user allows them again.
+/**
+ * Mods excluded from recommendations by default until the user explicitly re-enables them.
+ * Mirrors `Mods.DEFAULT_EXCLUDED_MODS` in the backend.
+ *
+ * @type {string[]}
+ */
 export const DEFAULT_EXCLUDED_MODS = ["EZ", "HT", "FL"];
 
-// The settings that the UI can change, as the body of POST /recommend. All
-// other settings (the result limit, the similarity weights, the score
-// weights...) are not in the body, so the backend uses its own defaults
-// (RecommendationSettings in shared/.../dto/RecommendationSettings.java).
+/**
+ * Builds a fresh copy of the UI-editable settings payload for `POST /recommend`.
+ * Omitted parameters (result limit, similarity weights, etc.) fall back to backend
+ * defaults in `RecommendationSettings`.
+ *
+ * @returns {object} Default recommendation request settings.
+ */
 export function createDefaultSettings() {
   return {
     player_id: null,

@@ -14,7 +14,6 @@ const QUICK_RANGES = [
   { name: "pp", label: "PP", srName: "PP", step: "1", inputMode: "numeric", width: "65px" },
 ];
 
-// A "Label: [min] - [max]" pair of small number fields for one quick filter.
 function RangeInput({ settings, updateSetting, name, label, srName, step, inputMode, width }) {
   const input = (bound, srBound, placeholder) => {
     const key = `${bound}_${name}`;
@@ -52,6 +51,23 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
   );
 }
 
+/**
+ * Top workspace header containing quick range/mod filters, run/cancel actions,
+ * Advanced Settings modal trigger, mobile search/filter toggles, and navigation links.
+ *
+ * @param {object} props
+ * @param {object} props.settings - Current recommendation settings state.
+ * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
+ * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested difficulty setting.
+ * @param {() => void} props.onRunRecommendations - Starts recommendation generation with current settings.
+ * @param {() => void} props.onCancelRecommendations - Cancels an in-flight recommendation request.
+ * @param {boolean} props.loading - Whether a recommendation run is currently in progress.
+ * @param {boolean} [props.showSearchToggle=false] - Shows the mobile search toggle button when results are present.
+ * @param {boolean} [props.searchOpen=false] - Whether the mobile search bar is currently expanded.
+ * @param {() => void} [props.onToggleSearch] - Toggles the mobile search bar visibility.
+ * @param {() => Promise<void>} [props.logout] - Signs out the current user when provided.
+ * @returns {import("react").JSX.Element} Application header bar.
+ */
 function SiteHeader({
   settings,
   updateSetting,
@@ -87,7 +103,6 @@ function SiteHeader({
     >
       <div className="container-fluid px-3 px-md-4">
         <div className="row align-items-center g-2">
-          {/* Left side: the coffee button */}
           <div className="site-header-collapsible col-12 col-lg-2 order-last order-lg-first d-flex justify-content-center justify-content-lg-start">
             <a
               href="https://buymeacoffee.com/recommendosu"
@@ -100,7 +115,6 @@ function SiteHeader({
             </a>
           </div>
 
-          {/* Center: the title and the quick filters */}
           <div className="col-12 col-lg-8">
             <div className="d-flex flex-column align-items-center gap-2 text-center w-100">
               <h1 className="mb-0 fs-4 site-header-title">
@@ -120,7 +134,6 @@ function SiteHeader({
                   />
                 ))}
 
-                {/* The quick mod checkboxes */}
                 <div className="site-header-collapsible site-header-mods d-flex flex-wrap align-items-center gap-2 ps-md-3">
                   <ModCheckboxes
                     settings={settings}
@@ -130,7 +143,6 @@ function SiteHeader({
                   />
                 </div>
 
-                {/* Run or cancel, Advanced Settings, and the filter toggle */}
                 <div className="site-header-actions d-flex align-items-center gap-2 flex-nowrap">
                   {loading ? (
                     <Button
@@ -192,7 +204,6 @@ function SiteHeader({
             </div>
           </div>
 
-          {/* Right side: About and Logout */}
           <div className="site-header-collapsible col-12 col-lg-2">
             <div className="d-flex align-items-center justify-content-center justify-content-lg-end gap-2">
               <Button

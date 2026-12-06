@@ -48,11 +48,12 @@ function PageLoaded() {
 }
 
 /**
- * Stops a page that fails to load or render from leaving a blank screen.
- * One reload fixes a missing page file (it gets the files of the new deploy).
- * Any other error shows a message with a way back to the recommendations.
- * App puts this boundary inside the Suspense, with the path as its key, so
- * it resets on navigation.
+ * Error boundary that prevents lazy-loaded or crashing pages from leaving a blank screen.
+ * Performs a single automatic reload on stale-deploy chunk load errors, and falls back
+ * to a recovery view with reload and home navigation controls for all other errors.
+ * Mounted inside `Suspense` keyed by route pathname so navigation resets it automatically.
+ *
+ * @extends {Component<{ children: import("react").ReactNode }, { error: Error | null }>}
  */
 class PageErrorBoundary extends Component {
   state = { error: null };

@@ -1,6 +1,11 @@
 import ContentPage, { MarkdownContent } from "../components/ContentPage";
 import aboutMd from "../content/about.md?raw";
 
+/**
+ * Static About page rendered from Markdown content.
+ *
+ * @returns {import("react").JSX.Element} About page layout.
+ */
 function About() {
   return (
     <ContentPage title="About" navLinks={[{ to: "/changelog", label: "Changelog" }]}>

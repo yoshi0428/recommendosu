@@ -1,5 +1,7 @@
 const API_BASE = "/api/v1";
 
+// Backend validation errors may return `detail` as an array of `{ loc, msg }`
+// entries instead of a plain string; normalize both shapes for Error messages.
 function formatDetail(detail) {
   if (!Array.isArray(detail)) {
     return detail;
@@ -9,7 +11,6 @@ function formatDetail(detail) {
     .join("\n");
 }
 
-// Make an Error from a failed response using the backend's "detail" field if present.
 async function responseError(response, request) {
   const data = await response.json().catch(() => null);
   return new Error(
@@ -25,6 +26,11 @@ async function apiJson(path, request, options) {
   return response.json();
 }
 
+/**
+ * Fetches the currently authenticated user session.
+ *
+ * @returns {Promise<object | null>} User profile object, or `null` when unauthenticated.
+ */
 export async function getCurrentUser() {
   const response = await fetch(`${API_BASE}/auth/me`, {
     credentials: "include",
@@ -32,6 +38,12 @@ export async function getCurrentUser() {
   return response.ok ? response.json() : null;
 }
 
+/**
+ * Ends the current authenticated session on the server.
+ *
+ * @returns {Promise<void>}
+ * @throws {Error} When the logout endpoint returns a non-OK response.
+ */
 export async function logout() {
   const response = await fetch(`${API_BASE}/auth/logout`, {
     method: "POST",
@@ -42,14 +54,36 @@ export async function logout() {
   }
 }
 
+/**
+ * Loads the public changelog entries from the backend.
+ *
+ * @returns {Promise<Array<{ date: string, title: string, changes: string[] }>>} Changelog entries.
+ * @throws {Error} When the request fails.
+ */
 export function getChangelog() {
   return apiJson("/changelog", "Changelog request");
 }
 
+/**
+ * Redirects the browser to start the osu! OAuth login flow.
+ *
+ * @returns {void}
+ */
 export function login() {
   window.location.href = `${API_BASE}/auth/osu`;
 }
 
+/**
+ * Starts a recommendation run and returns the initial page of results.
+ *
+ * @param {object} body - Recommendation settings payload for `POST /recommend`.
+ * @param {object} [options] - Optional request controls.
+ * @param {AbortSignal} [options.signal] - Signal used to abort the fetch.
+ * @param {string} [options.recommendationId] - Client-generated UUID sent as
+ *   `X-Recommendation-Id` so the run can be cancelled before the response returns.
+ * @returns {Promise<object | null>} Initial recommendation payload, or `null` if cancelled (204).
+ * @throws {Error} On gateway timeout (504), JSON API errors, or non-JSON proxy errors.
+ */
 export async function getRecommendations(body, options = {}) {
   const headers = {
     "Content-Type": "application/json",
@@ -66,12 +100,12 @@ export async function getRecommendations(body, options = {}) {
     signal: options.signal,
   });
 
-  // A cancelled request ends with 204 and no body.
+  // A server-cancelled request ends with 204 and no body.
   if (response.status === 204) {
     return null;
   }
 
-  // If the backend takes too long, Nginx can return an HTML 504 page.
+  // Long recommendation runs can hit the reverse proxy timeout and return an HTML 504 page.
   if (response.status === 504) {
     throw new Error(
       "Recommendation generation took too long. " +
@@ -87,13 +121,25 @@ export async function getRecommendations(body, options = {}) {
     return response.json();
   }
 
-  // Non-JSON proxy error page (e.g. HTML 502): report its status and type.
+  // Non-JSON proxy error page (e.g. HTML 502): surface status and content type instead of a JSON parse failure.
   throw new Error(
     `Recommendation request failed with status ${response.status}. ` +
       `Server returned ${contentType || "an unknown response type"}.`
   );
 }
 
+/**
+ * Fetches a paginated slice of an existing recommendation result set, optionally filtered by query.
+ *
+ * @param {string} recommendationId - Server recommendation result identifier.
+ * @param {number} offset - Zero-based row offset to fetch from.
+ * @param {number} limit - Maximum number of rows to return.
+ * @param {object} [options] - Optional request controls.
+ * @param {AbortSignal} [options.signal] - Signal used to cancel the fetch.
+ * @param {string} [options.query] - Optional search filter string.
+ * @returns {Promise<object>} Page response containing `recommendations`, `total_count`, and optional `positions`.
+ * @throws {Error} When the page request fails.
+ */
 export function getRecommendationPage(
   recommendationId,
   offset,
@@ -113,6 +159,13 @@ export function getRecommendationPage(
   );
 }
 
+/**
+ * Requests server-side cancellation of an in-flight recommendation run.
+ *
+ * @param {string} recommendationId - Identifier matching the run's `X-Recommendation-Id`.
+ * @returns {Promise<object>} Cancellation acknowledgement payload.
+ * @throws {Error} When the cancellation request fails.
+ */
 export function cancelRecommendation(recommendationId) {
   return apiJson(
     `/recommend/${recommendationId}/cancel`,
@@ -121,8 +174,13 @@ export function cancelRecommendation(recommendationId) {
   );
 }
 
-// Log what the user did with a recommendation, ignoring network errors.
-// keepalive lets the request finish after the user navigates away.
+/**
+ * Sends a fire-and-forget user interaction event (preview, details, open) to the backend.
+ * Uses `keepalive` so events survive tab/page navigation and swallows errors to never disrupt UX.
+ *
+ * @param {object} event - Telemetry payload describing the user action.
+ * @returns {Promise<void>}
+ */
 export async function sendFeedback(event) {
   try {
     await fetch(`${API_BASE}/feedback`, {
@@ -133,6 +191,6 @@ export async function sendFeedback(event) {
       keepalive: true,
     });
   } catch {
-    // The event is lost.
+    // Telemetry is best-effort; drop failed events silently.
   }
 }

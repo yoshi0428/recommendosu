@@ -20,7 +20,8 @@ const COLUMNS = [
 // The estimated height of a row in pixels, before the table measures it.
 const ROW_HEIGHT = 70;
 
-// An empty row that takes the place of the rows outside the visible window.
+// Uses a full-width colSpan spacer row instead of CSS transforms or padding on <tbody>
+// so sticky <thead> cells and column widths remain aligned under native table layout.
 function SpacerRow({ height }) {
   return (
     <tr>
@@ -32,6 +33,21 @@ function SpacerRow({ height }) {
   );
 }
 
+/**
+ * Virtualized recommendations table with lazy page loading, empty/loading states,
+ * and automatic scroll reset when the active result list changes.
+ *
+ * @param {object} props
+ * @param {Array<object | undefined>} props.recommendations - Sparse array of loaded recommendation rows.
+ * @param {number} props.totalCount - Total number of rows in the active list or search result.
+ * @param {(startIndex: number, endIndex: number) => void} props.onVisibleRangeChange - Called when the visible window shifts to trigger page fetches.
+ * @param {boolean} props.loading - Whether a new recommendation run is currently executing.
+ * @param {(recommendation: object) => void} [props.onSelectRecommendation] - Invoked when a user clicks a row to inspect its score breakdown.
+ * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Telemetry callback forwarded to each row.
+ * @param {string} [props.emptyMessage] - Message displayed when `totalCount` is 0.
+ * @param {string} [props.listKey=""] - Composite key whose change resets scroll position to the top.
+ * @returns {import("react").JSX.Element} Virtualized table, loading indicator, or empty-state alert.
+ */
 function RecommendationBody({
   recommendations,
   totalCount,
@@ -109,7 +125,8 @@ function RecommendationBody({
     <div
       ref={scrollRef}
       className="recommendation-scroll flex-grow-1 overflow-auto position-relative"
-      // Space to scroll the last rows out from under the audio player.
+      // minHeight: 0 overrides flex items' default min-height: auto so the container
+      // can shrink and scroll inside the viewport; extra bottom padding clears the audio bar.
       style={{ minHeight: 0, paddingBottom: playerOpen ? "5rem" : 0 }}
     >
       <div className="w-100">

@@ -33,6 +33,8 @@ const EMPTY_SEARCH = {
 
 const isAborted = (err) => err?.name === "AbortError" || isCancelledError(err);
 
+// Pre-allocate a sparse array of length `totalCount` so the virtualizer knows
+// the full scrollable extent immediately while later pages load on demand.
 function buildSparseList(data, includePositions = false) {
   const firstPage = Array.isArray(data?.recommendations) ? data.recommendations : [];
   const totalCount = data?.total_count ?? firstPage.length;
@@ -47,6 +49,29 @@ function buildSparseList(data, includePositions = false) {
   return includePositions ? { totalCount, rows, positions } : { totalCount, rows };
 }
 
+/**
+ * Orchestrates recommendation generation, cancellation, paginated lazy loading,
+ * debounced server-side search, and interaction feedback telemetry.
+ *
+ * @returns {{
+ *   result: { id: string | null, playerId: number | null, totalCount: number, rows: Array<object | undefined>, version: number },
+ *   searchQuery: string,
+ *   searchResult: { query: string, totalCount: number, rows: Array<object | undefined>, positions: Array<number | undefined>, version: number, loading: boolean },
+ *   loading: boolean,
+ *   error: string | null,
+ *   setError: import("react").Dispatch<import("react").SetStateAction<string | null>>,
+ *   hasResults: boolean,
+ *   isSearchActive: boolean,
+ *   activeRows: Array<object | undefined>,
+ *   activeTotalCount: number,
+ *   runRecommendations: (settings: object, options?: { onSuccess?: () => void }) => Promise<void>,
+ *   cancelRecommendations: () => Promise<void>,
+ *   loadRange: (startIndex: number, endIndex: number) => void,
+ *   handleSearchChange: (nextQuery: string) => void,
+ *   resetSearch: () => void,
+ *   handleFeedback: (eventType: string, recommendation: object) => void
+ * }} Recommendation results state and action handlers.
+ */
 export function useRecommendationResults() {
   const queryClient = useQueryClient();
 
@@ -110,6 +135,8 @@ export function useRecommendationResults() {
     async (settings, { onSuccess } = {}) => {
       runRef.current?.controller.abort();
 
+      // Pre-generate the recommendation ID so /cancel can target this run
+      // before POST /recommend returns response headers.
       const run = { controller: new AbortController(), id: crypto.randomUUID() };
       const { controller, id: recommendationId } = run;
       runRef.current = run;
@@ -162,6 +189,8 @@ export function useRecommendationResults() {
       return;
     }
 
+    // Notify the backend to stop computing before aborting the client fetch;
+    // aborting first alone would leave the server job running in the background.
     try {
       await cancelRecommendation(run.id);
     } catch (err) {
@@ -206,6 +235,8 @@ export function useRecommendationResults() {
               return;
             }
 
+            // Mutate the sparse array in place to avoid copying tens of thousands
+            // of slots on every page fetch, then bump `version` to trigger a re-render.
             data.recommendations.forEach((recommendation, index) => {
               rows[offset + index] = recommendation;
               if (isSearchActive) {

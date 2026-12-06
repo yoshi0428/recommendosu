@@ -39,12 +39,18 @@ function HomeRoute() {
   );
 }
 
+/**
+ * Root application router that code-splits pages and guards each route with
+ * an error boundary.
+ *
+ * @returns {import("react").JSX.Element} Routed application shell.
+ */
 function App() {
   const { pathname } = useLocation();
 
   return (
     <Suspense fallback={<LoadingScreen label="Loading..." />}>
-      {/* If a page fails to load, show a way back, not a blank screen. */}
+      {/* Keying by pathname resets the error boundary automatically on navigation. */}
       <PageErrorBoundary key={pathname}>
         <Routes>
           <Route path="/about" element={<About />} />
