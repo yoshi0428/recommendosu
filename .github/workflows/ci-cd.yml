@@ -119,8 +119,12 @@ jobs:
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
+          if ! grep -q "BEGIN .* PRIVATE KEY" ~/.ssh/deploy_key; then
+            echo "::error::VPS_SSH_KEY does not look like a private key. Paste the private key (not the .pub file), including the BEGIN/END lines."
+            exit 1
+          fi
           PORT="${VPS_SSH_PORT:-22}"
           if [ -n "$VPS_SSH_KNOWN_HOSTS" ]; then
             printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
