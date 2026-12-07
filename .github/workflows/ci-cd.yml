@@ -1,0 +1,248 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: Rebuild and restart all production containers even if no service files changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend-and-bot:
+    name: Java Backend & Bot Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Run Maven tests
+        run: mvn -B test
+
+  frontend:
+    name: Frontend Lint, Test & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+  python:
+    name: Python Classifier & Catalog Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # osu-tools-py requires .NET and local .osu files not present in CI;
+          # catalog/tests/test_star_calculator.py skips cleanly without it.
+          grep -v '^osu-tools-py' requirements.txt | pip install -r /dev/stdin
+          pip install pytest
+
+      - name: Run pytest
+        run: python -m pytest
+
+  deploy:
+    name: Deploy to Production VPS
+    needs: [backend-and-bot, frontend, python]
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Validate deployment secrets
+        env:
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          VPS_IP_ADDRESS: ${{ secrets.VPS_IP_ADDRESS }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          missing=0
+          for var in VPS_SSH_USER VPS_IP_ADDRESS VPS_SSH_KEY; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required repository secret: $var"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_IP_ADDRESS: ${{ secrets.VPS_IP_ADDRESS }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          PORT="${VPS_SSH_PORT:-22}"
+          if [ -n "$VPS_SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$PORT" -H "$VPS_IP_ADDRESS" >> ~/.ssh/known_hosts
+          fi
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Pull and deploy on VPS
+        env:
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          VPS_IP_ADDRESS: ${{ secrets.VPS_IP_ADDRESS }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_APP_DIR: ${{ vars.VPS_APP_DIR }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild || false }}
+        run: |
+          PORT="${VPS_SSH_PORT:-22}"
+          APP_DIR="${VPS_APP_DIR:-~/recommendosu}"
+
+          ssh -i ~/.ssh/deploy_key -p "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "${VPS_SSH_USER}@${VPS_IP_ADDRESS}" \
+            "APP_DIR=${APP_DIR} FORCE_REBUILD=${FORCE_REBUILD} bash -se" << 'EOF'
+          set -euo pipefail
+
+          cd "${APP_DIR/#\~/$HOME}"
+
+          OLD_SHA=$(git rev-parse HEAD)
+          git fetch origin main
+          git pull --ff-only origin main
+          NEW_SHA=$(git rev-parse HEAD)
+
+          echo "Updated $OLD_SHA -> $NEW_SHA"
+
+          DC="docker compose -p recommendosu-prod -f compose.yml -f compose.production.yml"
+
+          NEED_BACKEND=false
+          NEED_FRONTEND=false
+          NEED_BOT=false
+          NEED_NGINX_RECREATE=false
+          NEED_NGINX_RELOAD=false
+
+          if [ "$FORCE_REBUILD" = "true" ]; then
+            NEED_BACKEND=true
+            NEED_FRONTEND=true
+            NEED_BOT=true
+          elif [ "$OLD_SHA" != "$NEW_SHA" ]; then
+            CHANGED=$(git diff --name-only "$OLD_SHA" "$NEW_SHA")
+            echo "Changed files:"
+            echo "$CHANGED"
+
+            if echo "$CHANGED" | grep -qE '^(backend/|shared/|pom\.xml|compose\.yml|compose\.production\.yml|\.env\.production)'; then
+              NEED_BACKEND=true
+            fi
+            if echo "$CHANGED" | grep -qE '^(frontend/|nginx/nginx\.frontend\.conf|compose\.yml|compose\.production\.yml)'; then
+              NEED_FRONTEND=true
+            fi
+            if echo "$CHANGED" | grep -qE '^(bot/|shared/|pom\.xml|compose\.yml|compose\.production\.yml)'; then
+              NEED_BOT=true
+            fi
+            if echo "$CHANGED" | grep -qE '^(compose\.yml|compose\.production\.yml)'; then
+              NEED_NGINX_RECREATE=true
+            elif echo "$CHANGED" | grep -qE '^nginx/'; then
+              NEED_NGINX_RELOAD=true
+            fi
+          fi
+
+          WEB_SERVICES=()
+          $NEED_FRONTEND && WEB_SERVICES+=(frontend)
+          $NEED_BACKEND && WEB_SERVICES+=(backend)
+
+          if [ "${#WEB_SERVICES[@]}" -eq 0 ] && ! $NEED_BOT && ! $NEED_NGINX_RECREATE && ! $NEED_NGINX_RELOAD; then
+            echo "No production service files changed; skipping container rebuild."
+            exit 0
+          fi
+
+          # Build updated images first to minimize container restart downtime.
+          if [ "${#WEB_SERVICES[@]}" -gt 0 ]; then
+            $DC build "${WEB_SERVICES[@]}"
+          fi
+          if $NEED_BOT; then
+            $DC --profile bot build bot
+          fi
+
+          # Recreate only the affected containers.
+          if $NEED_NGINX_RECREATE; then
+            $DC up -d --no-deps nginx
+          fi
+          if [ "${#WEB_SERVICES[@]}" -gt 0 ]; then
+            $DC up -d --no-deps "${WEB_SERVICES[@]}"
+          fi
+
+          if $NEED_BACKEND; then
+            echo "Waiting for backend to become healthy..."
+            BACKEND_CID=$($DC ps -q backend)
+            for i in $(seq 1 30); do
+              STATUS=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$BACKEND_CID" 2>/dev/null || echo "missing")
+              if [ "$STATUS" = "healthy" ]; then
+                echo "Backend is healthy."
+                break
+              fi
+              if [ "$i" -eq 30 ]; then
+                echo "Backend failed to become healthy (status: $STATUS)" >&2
+                $DC logs --tail=50 backend
+                exit 1
+              fi
+              sleep 3
+            done
+          fi
+
+          if $NEED_BOT; then
+            $DC --profile bot up -d --no-deps bot
+          fi
+
+          # Reload nginx so config changes apply and upstream container IPs refresh.
+          if ! $NEED_NGINX_RECREATE && ( $NEED_NGINX_RELOAD || [ "${#WEB_SERVICES[@]}" -gt 0 ] ); then
+            if [ -n "$($DC ps -q nginx)" ]; then
+              $DC exec -T nginx nginx -t
+              $DC exec -T nginx nginx -s reload
+            fi
+          fi
+
+          $DC --profile bot ps
+          EOF
