@@ -30,17 +30,21 @@ import java.util.concurrent.CompletableFuture;
  * Atomic native-endian binary sidecar cache ({@code <db>.jcache}) for {@link VariantTable},
  * read and written via memory-mapped {@link MemorySegment} bulk copies. Automatically invalidates
  * whenever the SQLite catalog file's size, nanosecond mtime, or POSIX inode changes.
+ *
+ * <p>Cold per-variant pp breakdown columns ({@code ppAim}, {@code ppSpeed}, {@code ppAcc},
+ * {@code ppFlashlight}) remain off-heap in a read-only {@link Arena#ofAuto()} mmap slice so
+ * they consume zero Java heap unless materialized.
  */
 final class VariantTableCache {
     private static final Logger log = LoggerFactory.getLogger(VariantTableCache.class);
 
     private static final int CACHE_MAGIC = 0x524F5355; // "ROSU" (native-endian check)
-    private static final int CACHE_VERSION = 2;
+    private static final int CACHE_VERSION = 3;
     private static final int NM_COUNT = Mods.NM_LABELS.size();
-    private static final int HEADER_BYTES = 48;
-    private static final long BATCH1_ROW_BYTES = Long.BYTES + 2L * Integer.BYTES + 2L * Byte.BYTES + Short.BYTES + 4L * Float.BYTES;
-    private static final long BATCH2_ROW_BYTES = 10L * Float.BYTES;
-    private static final long BATCH3_BM_BYTES = (long) NM_COUNT * Double.BYTES + 2L * Byte.BYTES + Integer.BYTES;
+    private static final int HEADER_BYTES = 56;
+    private static final int FLAG_VARIANT_IDS_INT = 1;
+    private static final int FLAG_BEATMAP_IDS_INT = 1 << 1;
+    private static final int NUM_MOD_STATS = 6;
     private static final int STREAM_BUFFER_BYTES = 65_536;
 
     private VariantTableCache() {}
@@ -49,24 +53,46 @@ final class VariantTableCache {
 
     private record CacheHeader(
             int magic, int version, long dbSize, long dbMtimeNs, long dbInode,
-            int rowCount, int beatmapCount, long metadataBytes
+            int rowCount, int beatmapCount, int flags, int derivedStatMask, long metadataBytes
     ) {
         static CacheHeader read(MemorySegment seg) {
             SegmentCursor c = new SegmentCursor(seg, 0);
-            return new CacheHeader(c.getInt(), c.getInt(), c.getLong(), c.getLong(), c.getLong(),
-                    c.getInt(), c.getInt(), c.getLong());
+            return new CacheHeader(
+                    c.getInt(), c.getInt(), c.getLong(), c.getLong(), c.getLong(),
+                    c.getInt(), c.getInt(), c.getInt(), c.getInt(), c.getLong());
         }
 
         void write(MemorySegment seg) {
             new SegmentCursor(seg, 0)
                     .putInt(magic).putInt(version).putLong(dbSize).putLong(dbMtimeNs).putLong(dbInode)
-                    .putInt(rowCount).putInt(beatmapCount).putLong(metadataBytes);
+                    .putInt(rowCount).putInt(beatmapCount).putInt(flags).putInt(derivedStatMask)
+                    .putLong(metadataBytes);
         }
 
         boolean matches(DbFingerprint fp) {
             return magic == CACHE_MAGIC && version == CACHE_VERSION
                     && dbSize == fp.size() && dbMtimeNs == fp.mtimeNs() && dbInode == fp.inode()
                     && rowCount >= 0 && beatmapCount >= 0 && metadataBytes >= 0 && metadataBytes <= Integer.MAX_VALUE;
+        }
+
+        boolean variantIdsAreInt() { return (flags & FLAG_VARIANT_IDS_INT) != 0; }
+        boolean beatmapIdsAreInt() { return (flags & FLAG_BEATMAP_IDS_INT) != 0; }
+    }
+
+    private record SectionOffsets(long bmOff, long coldPpOff, long coldPpBytes, long metaOff, long totalBytes) {
+        static SectionOffsets compute(int rows, int bms, boolean variantIdsInt, int derivedMask, long metaBytes) {
+            int derivedCount = Integer.bitCount(derivedMask & 0x3F);
+            int explicitCount = NUM_MOD_STATS - derivedCount;
+            long variantIdBytes = variantIdsInt ? Integer.BYTES : Long.BYTES;
+            long hotVariantBytes = rows * (variantIdBytes + Integer.BYTES + Byte.BYTES + (2L + explicitCount) * Float.BYTES);
+            long bmBytes = bms * (3L * Integer.BYTES + Byte.BYTES + Short.BYTES + Integer.BYTES
+                    + (3L + derivedCount + NM_COUNT) * Float.BYTES + 2L * Byte.BYTES);
+            long coldBytes = 4L * rows * Float.BYTES;
+
+            long bmOff = HEADER_BYTES + hotVariantBytes;
+            long coldOff = bmOff + bmBytes;
+            long metaOff = coldOff + coldBytes;
+            return new SectionOffsets(bmOff, coldOff, coldBytes, metaOff, metaOff + metaBytes);
         }
     }
 
@@ -83,38 +109,62 @@ final class VariantTableCache {
         try {
             DbFingerprint fp = fingerprintOf(dbPath);
             byte[] metaBytes = serializeMetadata(table);
-            long totalBytes = HEADER_BYTES + table.rowCount * (BATCH1_ROW_BYTES + BATCH2_ROW_BYTES) + table.beatmapCount * BATCH3_BM_BYTES + metaBytes.length;
+            boolean variantIdsInt = table.variantIdsInt != null;
+            int flags = (variantIdsInt ? FLAG_VARIANT_IDS_INT : 0)
+                    | (table.beatmapIdIndex.isNumeric() ? FLAG_BEATMAP_IDS_INT : 0);
+            SectionOffsets off = SectionOffsets.compute(
+                    table.rowCount, table.beatmapCount, variantIdsInt, table.derivedStatMask, metaBytes.length);
 
             try (
                     FileChannel ch = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
                     Arena arena = Arena.ofConfined()
             ) {
-                MemorySegment seg = ch.map(FileChannel.MapMode.READ_WRITE, 0, totalBytes, arena);
-                new CacheHeader(CACHE_MAGIC, CACHE_VERSION, fp.size(), fp.mtimeNs(), fp.inode(), table.rowCount, table.beatmapCount, metaBytes.length).write(seg);
+                MemorySegment seg = ch.map(FileChannel.MapMode.READ_WRITE, 0, off.totalBytes(), arena);
+                new CacheHeader(
+                        CACHE_MAGIC, CACHE_VERSION, fp.size(), fp.mtimeNs(), fp.inode(),
+                        table.rowCount, table.beatmapCount, flags, table.derivedStatMask, metaBytes.length
+                ).write(seg);
 
-                double[] flatPreds = new double[table.beatmapCount * NM_COUNT];
-                for (int bm = 0; bm < table.beatmapCount; bm++) {
-                    System.arraycopy(table.nmPredictions[bm], 0, flatPreds, bm * NM_COUNT, NM_COUNT);
+                SegmentCursor cur = new SegmentCursor(seg, HEADER_BYTES);
+                if (variantIdsInt) {
+                    cur.put(table.variantIdsInt);
+                } else {
+                    cur.put(table.variantIdsLong);
                 }
+                cur.put(table.beatmapCodes).put(table.modCodes).put(table.starRating).put(table.pp);
+                putIfNotNull(cur, table.explicitHpDrain);
+                putIfNotNull(cur, table.explicitCircleSize);
+                putIfNotNull(cur, table.explicitOd);
+                putIfNotNull(cur, table.explicitAr);
+                putIfNotNull(cur, table.explicitBpm);
+                putIfNotNull(cur, table.explicitLengthSeconds);
 
-                SegmentCursor cur = new SegmentCursor(seg, HEADER_BYTES)
-                        // Batch 1
-                        .put(table.variantIds).put(table.beatmapCodes).put(table.beatmapsetCodes)
-                        .put(table.modCodes).put(table.statusCodes).put(table.year)
-                        .put(table.hpDrain).put(table.circleSize).put(table.od).put(table.ar)
-                        // Batch 2
-                        .put(table.starRating).put(table.maxCombo).put(table.bpm).put(table.lengthSeconds)
-                        .put(table.objectCount).put(table.pp).put(table.ppAim).put(table.ppSpeed)
-                        .put(table.ppAcc).put(table.ppFlashlight)
-                        // Batch 3 + metadata tail
-                        .put(flatPreds).put(table.hasNmPrediction).put(table.hasCompleteNmPrediction)
-                        .put(table.nmRowByBeatmapCode).put(metaBytes);
-                if (cur.offset() != totalBytes) {
-                    throw new IOException("Cache layout mismatch: wrote " + cur.offset() + " != " + totalBytes);
+                cur.put(table.beatmapsetCodes).put(table.statusCodes).put(table.year)
+                        .put(table.maxCombo).put(table.objectCount).put(table.nmRowByBeatmapCode)
+                        .put(table.nmPpAim).put(table.nmPpSpeed).put(table.nmPpAcc);
+                putIfNotNull(cur, table.baseHpDrain);
+                putIfNotNull(cur, table.baseCircleSize);
+                putIfNotNull(cur, table.baseOd);
+                putIfNotNull(cur, table.baseAr);
+                putIfNotNull(cur, table.baseBpm);
+                putIfNotNull(cur, table.baseLengthSeconds);
+                cur.put(table.nmPredictions).put(table.hasNmPrediction).put(table.hasCompleteNmPrediction);
+
+                for (int i = 0; i < 4; i++) {
+                    cur.put(table.copyColdPpColumn(i));
+                }
+                cur.put(metaBytes);
+
+                if (cur.offset() != off.totalBytes()) {
+                    throw new IOException("Cache layout mismatch: wrote " + cur.offset() + " != " + off.totalBytes());
                 }
             }
 
             moveAtomically(tmp, target);
+            // Switch cold pp columns to off-heap mmap immediately so even a cold-build boot frees ~47 MB of heap.
+            try (FileChannel ch = FileChannel.open(target, StandardOpenOption.READ)) {
+                table.attachColdPpSegment(mapColdPp(ch, off.coldPpOff(), off.coldPpBytes()));
+            }
             log.info("Saved binary catalog cache {} ({} MB) in {}s",
                     target.getFileName(), Files.size(target) / (1024L * 1024L),
                     String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
@@ -151,19 +201,20 @@ final class VariantTableCache {
                     log.info("Catalog cache {} invalidated; rebuilding from SQLite.", cachePath.getFileName());
                     return null;
                 }
-                int rows = header.rowCount(), bms = header.beatmapCount();
-                long batch2Off = HEADER_BYTES + rows * BATCH1_ROW_BYTES;
-                long batch3Off = batch2Off + rows * BATCH2_ROW_BYTES;
-                long metaOff = batch3Off + bms * BATCH3_BM_BYTES;
-                if (metaOff + header.metadataBytes() != fileSize) {
+                SectionOffsets off = SectionOffsets.compute(
+                        header.rowCount(), header.beatmapCount(), header.variantIdsAreInt(),
+                        header.derivedStatMask(), header.metadataBytes());
+                if (off.totalBytes() != fileSize) {
                     log.info("Catalog cache {} size mismatch ({} != {}); rebuilding from SQLite.",
-                            cachePath.getFileName(), fileSize, metaOff + header.metadataBytes());
+                            cachePath.getFileName(), fileSize, off.totalBytes());
                     return null;
                 }
 
-                VariantTable table = readMappedTable(seg, rows, bms, batch2Off, batch3Off, metaOff, (int) header.metadataBytes());
+                MemorySegment coldPpSeg = mapColdPp(ch, off.coldPpOff(), off.coldPpBytes());
+                VariantTable table = readMappedTable(seg, header, off, coldPpSeg);
                 log.info("Loaded {} variants ({} beatmaps) + search index from mmap binary cache in {}s",
-                        rows, bms, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+                        header.rowCount(), header.beatmapCount(),
+                        String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
                 return table;
             }
         } catch (Exception e) {
@@ -172,50 +223,90 @@ final class VariantTableCache {
         }
     }
 
+    private static MemorySegment mapColdPp(FileChannel ch, long offset, long byteSize) throws IOException {
+        if (byteSize <= 0) {
+            return MemorySegment.NULL;
+        }
+        return ch.map(FileChannel.MapMode.READ_ONLY, offset, byteSize, Arena.ofAuto());
+    }
+
     private static VariantTable readMappedTable(
-            MemorySegment seg, int rows, int bms, long batch2Off, long batch3Off, long metaOff, int metaLen
+            MemorySegment seg, CacheHeader header, SectionOffsets off, MemorySegment coldPpSeg
     ) throws IOException {
-        long[] variantIds = new long[rows];
-        int[] beatmapCodes = new int[rows], beatmapsetCodes = new int[rows], maxCombo = new int[rows], objectCount = new int[rows];
-        byte[] modCodes = new byte[rows], statusCodes = new byte[rows];
-        short[] year = new short[rows];
-        float[] hpDrain = new float[rows], circleSize = new float[rows], od = new float[rows], ar = new float[rows];
-        float[] starRating = new float[rows], bpm = new float[rows], lengthSeconds = new float[rows];
-        float[] pp = new float[rows], ppAim = new float[rows], ppSpeed = new float[rows], ppAcc = new float[rows], ppFlashlight = new float[rows];
-        double[][] nmPreds = new double[bms][NM_COUNT];
+        int rows = header.rowCount(), bms = header.beatmapCount(), mask = header.derivedStatMask();
+        int[] variantIdsInt = header.variantIdsAreInt() ? new int[rows] : null;
+        long[] variantIdsLong = header.variantIdsAreInt() ? null : new long[rows];
+        int[] beatmapCodes = new int[rows];
+        byte[] modCodes = new byte[rows];
+        float[] starRating = new float[rows], pp = new float[rows];
+
+        float[] explicitHp = hasBit(mask, ModStatFormulas.DERIVED_HP) ? null : new float[rows];
+        float[] explicitCs = hasBit(mask, ModStatFormulas.DERIVED_CS) ? null : new float[rows];
+        float[] explicitOd = hasBit(mask, ModStatFormulas.DERIVED_OD) ? null : new float[rows];
+        float[] explicitAr = hasBit(mask, ModStatFormulas.DERIVED_AR) ? null : new float[rows];
+        float[] explicitBpm = hasBit(mask, ModStatFormulas.DERIVED_BPM) ? null : new float[rows];
+        float[] explicitLen = hasBit(mask, ModStatFormulas.DERIVED_LENGTH) ? null : new float[rows];
+
+        int[] bmSetCodes = new int[bms], maxCombo = new int[bms], objectCount = new int[bms], nmRows = new int[bms];
+        byte[] statusCodes = new byte[bms];
+        short[] year = new short[bms];
+        float[] nmPpAim = new float[bms], nmPpSpeed = new float[bms], nmPpAcc = new float[bms];
+        float[] baseHp = hasBit(mask, ModStatFormulas.DERIVED_HP) ? new float[bms] : null;
+        float[] baseCs = hasBit(mask, ModStatFormulas.DERIVED_CS) ? new float[bms] : null;
+        float[] baseOd = hasBit(mask, ModStatFormulas.DERIVED_OD) ? new float[bms] : null;
+        float[] baseAr = hasBit(mask, ModStatFormulas.DERIVED_AR) ? new float[bms] : null;
+        float[] baseBpm = hasBit(mask, ModStatFormulas.DERIVED_BPM) ? new float[bms] : null;
+        float[] baseLen = hasBit(mask, ModStatFormulas.DERIVED_LENGTH) ? new float[bms] : null;
+        float[] nmPreds = new float[bms * NM_COUNT];
         boolean[] hasPred = new boolean[bms], hasComplete = new boolean[bms];
-        int[] nmRows = new int[bms];
 
-        var batch1 = CompletableFuture.runAsync(() -> new SegmentCursor(seg, HEADER_BYTES)
-                .get(variantIds).get(beatmapCodes).get(beatmapsetCodes).get(modCodes)
-                .get(statusCodes).get(year).get(hpDrain).get(circleSize).get(od).get(ar));
-
-        var batch2 = CompletableFuture.runAsync(() -> new SegmentCursor(seg, batch2Off)
-                .get(starRating).get(maxCombo).get(bpm).get(lengthSeconds).get(objectCount)
-                .get(pp).get(ppAim).get(ppSpeed).get(ppAcc).get(ppFlashlight));
-
-        var batch3 = CompletableFuture.runAsync(() -> {
-            double[] flatPreds = new double[bms * NM_COUNT];
-            new SegmentCursor(seg, batch3Off).get(flatPreds).get(hasPred).get(hasComplete).get(nmRows);
-            for (int bm = 0; bm < bms; bm++) {
-                System.arraycopy(flatPreds, bm * NM_COUNT, nmPreds[bm], 0, NM_COUNT);
+        var variantBatch = CompletableFuture.runAsync(() -> {
+            SegmentCursor cur = new SegmentCursor(seg, HEADER_BYTES);
+            if (variantIdsInt != null) {
+                cur.get(variantIdsInt);
+            } else {
+                cur.get(variantIdsLong);
             }
+            cur.get(beatmapCodes).get(modCodes).get(starRating).get(pp);
+            getIfNotNull(cur, explicitHp);
+            getIfNotNull(cur, explicitCs);
+            getIfNotNull(cur, explicitOd);
+            getIfNotNull(cur, explicitAr);
+            getIfNotNull(cur, explicitBpm);
+            getIfNotNull(cur, explicitLen);
+        });
+
+        var bmBatch = CompletableFuture.runAsync(() -> {
+            SegmentCursor cur = new SegmentCursor(seg, off.bmOff());
+            cur.get(bmSetCodes).get(statusCodes).get(year).get(maxCombo).get(objectCount).get(nmRows)
+                    .get(nmPpAim).get(nmPpSpeed).get(nmPpAcc);
+            getIfNotNull(cur, baseHp);
+            getIfNotNull(cur, baseCs);
+            getIfNotNull(cur, baseOd);
+            getIfNotNull(cur, baseAr);
+            getIfNotNull(cur, baseBpm);
+            getIfNotNull(cur, baseLen);
+            cur.get(nmPreds).get(hasPred).get(hasComplete);
         });
 
         MetaPayload meta;
         try {
-            byte[] metaBytes = new byte[metaLen];
-            new SegmentCursor(seg, metaOff).get(metaBytes);
-            meta = deserializeMetadata(metaBytes, bms);
+            byte[] metaBytes = new byte[(int) header.metadataBytes()];
+            new SegmentCursor(seg, off.metaOff()).get(metaBytes);
+            meta = deserializeMetadata(metaBytes, bms, header.beatmapIdsAreInt());
         } finally {
-            CompletableFuture.allOf(batch1, batch2, batch3).join();
+            CompletableFuture.allOf(variantBatch, bmBatch).join();
         }
 
-        var cols = new VariantTable.VariantColumns(rows, variantIds, beatmapCodes, beatmapsetCodes,
-                modCodes, statusCodes, year, hpDrain, circleSize, od, ar, starRating, maxCombo, bpm,
-                lengthSeconds, objectCount, pp, ppAim, ppSpeed, ppAcc, ppFlashlight);
+        var cols = new VariantTable.VariantColumns(
+                rows, variantIdsInt, variantIdsLong, beatmapCodes, modCodes, starRating, pp, mask,
+                baseHp, baseCs, baseOd, baseAr, baseBpm, baseLen,
+                explicitHp, explicitCs, explicitOd, explicitAr, explicitBpm, explicitLen,
+                coldPpSeg, null, null, null, null);
+        var bmCols = new VariantTable.BeatmapColumns(
+                bmSetCodes, statusCodes, year, maxCombo, objectCount, nmRows, nmPpAim, nmPpSpeed, nmPpAcc);
         var preds = new VariantTable.NmPredictionColumns(nmPreds, hasPred, hasComplete);
-        return VariantTable.fromCache(cols, meta.dicts(), preds, nmRows, meta.searchIndex(), meta.scaling());
+        return VariantTable.fromCache(cols, bmCols, meta.dicts(), preds, meta.searchIndex(), meta.scaling());
     }
 
     private static void moveAtomically(Path source, Path target) throws IOException {
@@ -237,8 +328,13 @@ final class VariantTableCache {
             out.writeInt(table.beatmapsetIds.length);
             out.writeInt(table.modNames.length);
             out.writeInt(table.statusNames.length);
+            if (table.beatmapIdIndex.isNumeric()) {
+                BeatmapSearchIndex.writeInts(out, table.beatmapIdIndex.numericIds());
+            } else {
+                BeatmapSearchIndex.writeStringArray(out, table.beatmapIdIndex.stringIds());
+            }
             for (String[] col : new String[][]{
-                    table.beatmapIds, table.beatmapsetIds, table.modNames, table.statusNames,
+                    table.beatmapsetIds, table.modNames, table.statusNames,
                     table.titles, table.artists, table.creators, table.versions}) {
                 BeatmapSearchIndex.writeStringArray(out, col);
             }
@@ -255,17 +351,22 @@ final class VariantTableCache {
         }
     }
 
-    private static MetaPayload deserializeMetadata(byte[] metaBytes, int bms) throws IOException {
+    private static MetaPayload deserializeMetadata(byte[] metaBytes, int bms, boolean beatmapIdsNumeric) throws IOException {
         try (var in = new DataInputStream(new BufferedInputStream(new ByteArrayInputStream(metaBytes), STREAM_BUFFER_BYTES))) {
             int setCount = in.readInt(), modCount = in.readInt(), statusCount = in.readInt();
-            String[] beatmapIds = BeatmapSearchIndex.readStringArray(in, bms);
+            BeatmapIdIndex bmIdIndex = beatmapIdsNumeric
+                    ? BeatmapIdIndex.fromInts(BeatmapSearchIndex.readInts(in, bms))
+                    : BeatmapIdIndex.fromStrings(BeatmapSearchIndex.readStringArray(in, bms));
             String[] beatmapsetIds = BeatmapSearchIndex.readStringArray(in, setCount);
             String[] modNames = BeatmapSearchIndex.readStringArray(in, modCount);
             String[] statusNames = BeatmapSearchIndex.readStringArray(in, statusCount);
-            String[] titles = BeatmapSearchIndex.readStringArray(in, bms);
-            String[] artists = BeatmapSearchIndex.readStringArray(in, bms);
-            String[] creators = BeatmapSearchIndex.readStringArray(in, bms);
-            String[] versions = BeatmapSearchIndex.readStringArray(in, bms);
+
+            // Deduplicate metadata strings across difficulties of the same beatmapset (~524k fewer String instances).
+            Map<String, String> internPool = new HashMap<>(Math.max(64, bms));
+            String[] titles = BeatmapSearchIndex.readInternedStringArray(in, bms, internPool);
+            String[] artists = BeatmapSearchIndex.readInternedStringArray(in, bms, internPool);
+            String[] creators = BeatmapSearchIndex.readInternedStringArray(in, bms, internPool);
+            String[] versions = BeatmapSearchIndex.readInternedStringArray(in, bms, internPool);
 
             double[] means = new double[ContentSimilarity.NUM_FEATURES];
             double[] stds = new double[ContentSimilarity.NUM_FEATURES];
@@ -275,15 +376,26 @@ final class VariantTableCache {
             for (int i = 0; i < stds.length; i++) {
                 stds[i] = in.readDouble();
             }
-            BeatmapSearchIndex searchIndex = BeatmapSearchIndex.readFrom(in);
-            Map<String, Integer> bmIdx = new HashMap<>(bms * 2);
-            for (int i = 0; i < bms; i++) {
-                bmIdx.put(beatmapIds[i], i);
-            }
+            BeatmapSearchIndex searchIndex = BeatmapSearchIndex.readFrom(in, titles, artists, creators, versions);
             var dicts = new VariantTable.BeatmapDictionaries(
-                    beatmapIds, beatmapsetIds, modNames, statusNames, Map.copyOf(bmIdx), titles, artists, creators, versions
-            );
+                    bmIdIndex, beatmapsetIds, modNames, statusNames, titles, artists, creators, versions);
             return new MetaPayload(dicts, new ContentSimilarity.ReferenceScaling(means, stds), searchIndex);
+        }
+    }
+
+    private static boolean hasBit(int mask, int bit) {
+        return (mask & bit) != 0;
+    }
+
+    private static void putIfNotNull(SegmentCursor cur, float[] arr) {
+        if (arr != null) {
+            cur.put(arr);
+        }
+    }
+
+    private static void getIfNotNull(SegmentCursor cur, float[] arr) {
+        if (arr != null) {
+            cur.get(arr);
         }
     }
 
@@ -327,8 +439,6 @@ final class VariantTableCache {
         SegmentCursor get(long[] a) { return copyFrom(a, ValueLayout.JAVA_LONG_UNALIGNED, a.length); }
         SegmentCursor put(float[] a) { return copyTo(a, ValueLayout.JAVA_FLOAT_UNALIGNED, a.length); }
         SegmentCursor get(float[] a) { return copyFrom(a, ValueLayout.JAVA_FLOAT_UNALIGNED, a.length); }
-        SegmentCursor put(double[] a) { return copyTo(a, ValueLayout.JAVA_DOUBLE_UNALIGNED, a.length); }
-        SegmentCursor get(double[] a) { return copyFrom(a, ValueLayout.JAVA_DOUBLE_UNALIGNED, a.length); }
 
         SegmentCursor put(boolean[] a) {
             byte[] tmp = new byte[a.length];

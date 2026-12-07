@@ -51,7 +51,7 @@ class FeedbackAndPlayedMapsTest {
             });
 
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> api);
-            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
+            long variant10Nm = table.variantId(table.nmRowByBeatmapCode[table.beatmapCode("10")]);
 
             assertThrows(NoSuchElementException.class, () -> fb.logEvent(100L, new FeedbackEvent("open", "rec1", 999999L, 0, 100L, 0.8)));
             assertThrows(IllegalArgumentException.class, () -> fb.logEvent(100L, new FeedbackEvent("bogus", "rec1", variant10Nm, 0, 100L, 0.8)));
@@ -80,7 +80,7 @@ class FeedbackAndPlayedMapsTest {
             VariantTable table = db.loadTable();
             OsuApiClient failingApi = fakeApi(true, (ep, params) -> { throw new OsuApiClient.OsuApiException(502, "boom"); });
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> failingApi);
-            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
+            long variant10Nm = table.variantId(table.nmRowByBeatmapCode[table.beatmapCode("10")]);
             fb.logEvent(100L, new FeedbackEvent("preview", "rec1", variant10Nm, 0, 100L, 0.8));
 
             Instant now = Instant.now();

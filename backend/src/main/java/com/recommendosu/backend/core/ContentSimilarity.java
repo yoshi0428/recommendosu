@@ -69,15 +69,15 @@ public final class ContentSimilarity {
             }
             int base = bm * NUM_FEATURES;
             out[base]     = (float) ((clean(table.starRating[row])    - means[0]) / stds[0]);
-            out[base + 1] = (float) ((clean(table.bpm[row])           - means[1]) / stds[1]);
-            out[base + 2] = (float) ((clean(table.lengthSeconds[row]) - means[2]) / stds[2]);
-            out[base + 3] = (float) ((table.objectCount[row]          - means[3]) / stds[3]);
-            out[base + 4] = (float) ((clean(table.ar[row])            - means[4]) / stds[4]);
-            out[base + 5] = (float) ((clean(table.od[row])            - means[5]) / stds[5]);
-            out[base + 6] = (float) ((clean(table.circleSize[row])    - means[6]) / stds[6]);
-            out[base + 7] = (float) ((clean(table.ppAim[row])         - means[7]) / stds[7]);
-            out[base + 8] = (float) ((clean(table.ppSpeed[row])       - means[8]) / stds[8]);
-            out[base + 9] = (float) ((clean(table.ppAcc[row])         - means[9]) / stds[9]);
+            out[base + 1] = (float) ((clean(table.bpm(row))           - means[1]) / stds[1]);
+            out[base + 2] = (float) ((clean(table.lengthSeconds(row)) - means[2]) / stds[2]);
+            out[base + 3] = (float) ((table.objectCount[bm]           - means[3]) / stds[3]);
+            out[base + 4] = (float) ((clean(table.ar(row))            - means[4]) / stds[4]);
+            out[base + 5] = (float) ((clean(table.od(row))            - means[5]) / stds[5]);
+            out[base + 6] = (float) ((clean(table.circleSize(row))    - means[6]) / stds[6]);
+            out[base + 7] = (float) ((clean(table.nmPpAim[bm])        - means[7]) / stds[7]);
+            out[base + 8] = (float) ((clean(table.nmPpSpeed[bm])      - means[8]) / stds[8]);
+            out[base + 9] = (float) ((clean(table.nmPpAcc[bm])        - means[9]) / stds[9]);
         }
         return out;
     }
@@ -200,7 +200,7 @@ public final class ContentSimilarity {
         Map<String, Double> out = new HashMap<>();
         for (int bm = 0; bm < arr.length; bm++) {
             if (!Double.isNaN(arr[bm])) {
-                out.put(table.beatmapIds[bm], arr[bm]);
+                out.put(table.beatmapId(bm), arr[bm]);
             }
         }
         return out;
@@ -216,8 +216,8 @@ public final class ContentSimilarity {
         int[] codes = new int[seedIds.size()];
         int count = 0;
         for (String id : seedIds) {
-            Integer code = table.beatmapCodeById.get(id);
-            if (code != null && table.nmRowByBeatmapCode[code] >= 0) {
+            int code = table.beatmapCode(id);
+            if (code >= 0 && table.nmRowByBeatmapCode[code] >= 0) {
                 codes[count++] = code;
             }
         }
@@ -230,8 +230,8 @@ public final class ContentSimilarity {
         }
         boolean[] excluded = new boolean[table.beatmapCount];
         for (String id : playedIds) {
-            Integer code = table.beatmapCodeById.get(id);
-            if (code != null) {
+            int code = table.beatmapCode(id);
+            if (code >= 0) {
                 excluded[code] = true;
             }
         }
@@ -397,7 +397,7 @@ public final class ContentSimilarity {
         int count = 0;
         for (int bm = 0; bm < table.beatmapCount; bm++) {
             int nmRow = nmRows[bm];
-            if (nmRow >= 0 && (excludedMask == null || !excludedMask[bm]) && (statusCode < 0 || Byte.toUnsignedInt(statuses[nmRow]) == statusCode)) {
+            if (nmRow >= 0 && (excludedMask == null || !excludedMask[bm]) && (statusCode < 0 || Byte.toUnsignedInt(statuses[bm]) == statusCode)) {
                 matched[count++] = bm;
             }
         }
@@ -408,17 +408,18 @@ public final class ContentSimilarity {
         double[][] cols = new double[NUM_FEATURES][bmCodes.length];
         int[] nmRows = table.nmRowByBeatmapCode;
         for (int i = 0; i < bmCodes.length; i++) {
-            int row = nmRows[bmCodes[i]];
+            int bm = bmCodes[i];
+            int row = nmRows[bm];
             cols[0][i] = clean(table.starRating[row]);
-            cols[1][i] = clean(table.bpm[row]);
-            cols[2][i] = clean(table.lengthSeconds[row]);
-            cols[3][i] = table.objectCount[row];
-            cols[4][i] = clean(table.ar[row]);
-            cols[5][i] = clean(table.od[row]);
-            cols[6][i] = clean(table.circleSize[row]);
-            cols[7][i] = clean(table.ppAim[row]);
-            cols[8][i] = clean(table.ppSpeed[row]);
-            cols[9][i] = clean(table.ppAcc[row]);
+            cols[1][i] = clean(table.bpm(row));
+            cols[2][i] = clean(table.lengthSeconds(row));
+            cols[3][i] = table.objectCount[bm];
+            cols[4][i] = clean(table.ar(row));
+            cols[5][i] = clean(table.od(row));
+            cols[6][i] = clean(table.circleSize(row));
+            cols[7][i] = clean(table.nmPpAim[bm]);
+            cols[8][i] = clean(table.nmPpSpeed[bm]);
+            cols[9][i] = clean(table.nmPpAcc[bm]);
         }
         return cols;
     }

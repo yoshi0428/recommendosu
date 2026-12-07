@@ -19,14 +19,14 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Orchestrates recommendation requests with bounded concurrency (4), cooperative cancellation,
+ * Orchestrates recommendation requests with bounded concurrency (2), cooperative cancellation,
  * osu! score refreshes, background played-maps syncing, and all scoring stages.
  */
 @Service
 public class RecommenderService {
     private static final Logger log = LoggerFactory.getLogger(RecommenderService.class);
     /** Caps concurrent CPU/memory-intensive recommendation runs to prevent heap spikes under burst load. */
-    public static final int RECOMMENDATION_CONCURRENCY = 4;
+    public static final int RECOMMENDATION_CONCURRENCY = 2;
 
     private final VariantTable catalog;
     private final ScoreRepository scores;

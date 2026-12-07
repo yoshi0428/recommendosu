@@ -57,7 +57,19 @@ class DatabaseCatalogCacheAndChangelogTest {
             assertTrue(warm.loadedFromCache);
             assertEquals(cold.rowCount, warm.rowCount);
             assertEquals(cold.beatmapCount, warm.beatmapCount);
-            assertArrayEquals(cold.variantIds, warm.variantIds);
+            for (int r = 0; r < cold.rowCount; r++) {
+                assertEquals(cold.variantId(r), warm.variantId(r));
+                assertEquals(cold.hpDrain(r), warm.hpDrain(r));
+                assertEquals(cold.circleSize(r), warm.circleSize(r));
+                assertEquals(cold.od(r), warm.od(r));
+                assertEquals(cold.ar(r), warm.ar(r));
+                assertEquals(cold.bpm(r), warm.bpm(r));
+                assertEquals(cold.lengthSeconds(r), warm.lengthSeconds(r));
+                assertEquals(cold.ppAim(r), warm.ppAim(r));
+                assertEquals(cold.ppSpeed(r), warm.ppSpeed(r));
+                assertEquals(cold.ppAcc(r), warm.ppAcc(r));
+                assertEquals(cold.ppFlashlight(r), warm.ppFlashlight(r));
+            }
             assertArrayEquals(cold.beatmapCodes, warm.beatmapCodes);
             assertArrayEquals(cold.beatmapsetCodes, warm.beatmapsetCodes);
             assertArrayEquals(cold.modCodes, warm.modCodes);
@@ -66,15 +78,16 @@ class DatabaseCatalogCacheAndChangelogTest {
             assertArrayEquals(cold.starRating, warm.starRating);
             assertArrayEquals(cold.pp, warm.pp);
             assertArrayEquals(cold.maxCombo, warm.maxCombo);
-            assertArrayEquals(cold.beatmapIds, warm.beatmapIds);
+            assertArrayEquals(cold.objectCount, warm.objectCount);
+            for (int i = 0; i < cold.beatmapCount; i++) {
+                assertEquals(cold.beatmapId(i), warm.beatmapId(i));
+            }
             assertArrayEquals(cold.titles, warm.titles);
             assertArrayEquals(cold.artists, warm.artists);
             assertArrayEquals(cold.nmRowByBeatmapCode, warm.nmRowByBeatmapCode);
             assertArrayEquals(cold.hasNmPrediction, warm.hasNmPrediction);
             assertArrayEquals(cold.hasCompleteNmPrediction, warm.hasCompleteNmPrediction);
-            for (int i = 0; i < cold.beatmapCount; i++) {
-                assertArrayEquals(cold.nmPredictions[i], warm.nmPredictions[i]);
-            }
+            assertArrayEquals(cold.nmPredictions, warm.nmPredictions);
             ContentSimilarity.ReferenceScaling s1 = cold.referenceScaling(), s2 = warm.referenceScaling();
             assertArrayEquals(s1.means(), s2.means(), 1e-12);
             assertArrayEquals(s1.stds(), s2.stds(), 1e-12);

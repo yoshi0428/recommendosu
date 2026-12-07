@@ -4,6 +4,8 @@ import com.recommendosu.shared.Mods;
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.Recommendation;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -16,104 +18,151 @@ import java.util.Map;
  * Structure-of-Arrays columnar store of {@code beatmap_variants}, {@code beatmaps}, and
  * {@code variant_predictions} loaded read-only from the immutable catalog database.
  *
- * <p>Backing arrays are effectively immutable after construction:
- * {@link #modCodes}/{@link #statusCodes} store unsigned byte indices (decode via {@link Byte#toUnsignedInt}),
- * {@link #maxCombo} uses {@link #NULL_INT}, {@code float[]} columns use {@link Float#NaN},
- * and {@link #nmRowByBeatmapCode} stores {@code -1} when a beatmap has no NM variant.
+ * <p>Memory layout minimizes heap footprint on shared servers:
+ * <ul>
+ *   <li>Beatmap-invariant columns ({@link #beatmapsetCodes}, {@link #statusCodes}, {@link #year},
+ *       {@link #maxCombo}, {@link #objectCount}) are stored once per beatmap ({@code beatmapCount}).</li>
+ *   <li>Mod-scaled stats ({@code hpDrain}, {@code circleSize}, {@code od}, {@code ar}, {@code bpm},
+ *       {@code lengthSeconds}) are derived on demand from per-beatmap NM base arrays via
+ *       {@link ModStatFormulas} whenever the catalog matches osu!'s exact formulas (falling back
+ *       per-column to full per-variant arrays if a custom/test catalog deviates).</li>
+ *   <li>Cold per-variant pp breakdown columns ({@code ppAim}, {@code ppSpeed}, {@code ppAcc},
+ *       {@code ppFlashlight}) stay off-heap in a read-only {@code mmap} slice of {@code .jcache}
+ *       when caching is enabled, while NM values stay in tiny per-beatmap arrays for
+ *       {@link ContentSimilarity}.</li>
+ * </ul>
  */
 public final class VariantTable {
     /** Sentinel encoding SQL {@code NULL} in primitive {@code int[]} columns such as {@link #maxCombo}. */
     public static final int NULL_INT = Integer.MIN_VALUE;
+    static final int NM_COUNT = Mods.NM_LABELS.size();
 
     public final int rowCount;
     public final int beatmapCount;
     public final boolean loadedFromCache;
 
-    // Per-variant primitive columns (length = rowCount)
-    public final long[] variantIds;
-    public final int[] beatmapCodes, beatmapsetCodes, maxCombo, objectCount;
-    public final byte[] modCodes, statusCodes;
-    public final short[] year;
-    public final float[] hpDrain, circleSize, od, ar, starRating, bpm, lengthSeconds;
-    public final float[] pp, ppAim, ppSpeed, ppAcc, ppFlashlight;
+    // Per-variant hot columns (length = rowCount)
+    final int[] variantIdsInt;
+    final long[] variantIdsLong;
+    public final int[] beatmapCodes;
+    public final byte[] modCodes;
+    public final float[] starRating, pp;
 
-    // Dictionaries and per-beatmap metadata / NM predictions (length = beatmapCount)
-    public final String[] beatmapIds, beatmapsetIds, modNames, statusNames;
-    public final Map<String, Integer> beatmapCodeById;
-    public final String[] titles, artists, creators, versions;
-    public final double[][] nmPredictions;
-    public final boolean[] hasNmPrediction, hasCompleteNmPrediction;
+    // Per-beatmap invariant columns (length = beatmapCount)
+    public final int[] beatmapsetCodes, maxCombo, objectCount;
+    public final byte[] statusCodes;
+    public final short[] year;
     public final int[] nmRowByBeatmapCode;
+    final float[] nmPpAim, nmPpSpeed, nmPpAcc;
+
+    // Mod-scaled stats: each stat uses either per-beatmap base* (derived) or per-variant explicit* (fallback).
+    final byte[] modFlags;
+    final int derivedStatMask;
+    final float[] baseHpDrain, baseCircleSize, baseOd, baseAr, baseBpm, baseLengthSeconds;
+    final float[] explicitHpDrain, explicitCircleSize, explicitOd, explicitAr, explicitBpm, explicitLengthSeconds;
+
+    // Cold per-variant pp breakdown: backed by mmap'd .jcache slice when cached, or heap float[] otherwise.
+    private volatile MemorySegment coldPpSeg;
+    private volatile float[] heapPpAim, heapPpSpeed, heapPpAcc, heapPpFlashlight;
+
+    // Dictionaries, metadata, and flattened NM1-NM5 predictions
+    final BeatmapIdIndex beatmapIdIndex;
+    public final String[] beatmapsetIds, modNames, statusNames;
+    public final String[] titles, artists, creators, versions;
+    public final float[] nmPredictions;
+    public final boolean[] hasNmPrediction, hasCompleteNmPrediction;
 
     private volatile BeatmapSearchIndex searchIndex;
     private volatile ContentSimilarity.ReferenceScaling referenceScaling;
     private volatile float[] standardizedNmFeatures;
 
     record VariantColumns(
-            int rowCount, long[] variantIds, int[] beatmapCodes, int[] beatmapsetCodes,
-            byte[] modCodes, byte[] statusCodes, short[] year,
-            float[] hpDrain, float[] circleSize, float[] od, float[] ar, float[] starRating,
-            int[] maxCombo, float[] bpm, float[] lengthSeconds, int[] objectCount,
-            float[] pp, float[] ppAim, float[] ppSpeed, float[] ppAcc, float[] ppFlashlight
+            int rowCount, int[] variantIdsInt, long[] variantIdsLong,
+            int[] beatmapCodes, byte[] modCodes, float[] starRating, float[] pp,
+            int derivedStatMask,
+            float[] baseHpDrain, float[] baseCircleSize, float[] baseOd, float[] baseAr, float[] baseBpm, float[] baseLengthSeconds,
+            float[] explicitHpDrain, float[] explicitCircleSize, float[] explicitOd, float[] explicitAr, float[] explicitBpm, float[] explicitLengthSeconds,
+            MemorySegment coldPpSeg,
+            float[] heapPpAim, float[] heapPpSpeed, float[] heapPpAcc, float[] heapPpFlashlight
+    ) {}
+
+    record BeatmapColumns(
+            int[] beatmapsetCodes, byte[] statusCodes, short[] year, int[] maxCombo, int[] objectCount,
+            int[] nmRowByBeatmapCode, float[] nmPpAim, float[] nmPpSpeed, float[] nmPpAcc
     ) {}
 
     record BeatmapDictionaries(
-            String[] beatmapIds, String[] beatmapsetIds, String[] modNames, String[] statusNames,
-            Map<String, Integer> beatmapCodeById,
+            BeatmapIdIndex beatmapIdIndex, String[] beatmapsetIds, String[] modNames, String[] statusNames,
             String[] titles, String[] artists, String[] creators, String[] versions
     ) {}
 
     record NmPredictionColumns(
-            double[][] nmPredictions, boolean[] hasNmPrediction, boolean[] hasCompleteNmPrediction
+            float[] nmPredictions, boolean[] hasNmPrediction, boolean[] hasCompleteNmPrediction
     ) {}
 
-    static VariantTable fromSqlite(VariantColumns cols, BeatmapDictionaries dicts, NmPredictionColumns preds) {
-        int[] nmRows = buildNmRowIndex(
-                cols.rowCount(), dicts.beatmapIds().length, dicts.modNames(), cols.modCodes(), cols.beatmapCodes());
-        return new VariantTable(false, cols, dicts, preds, nmRows, null, null);
+    static VariantTable fromSqlite(
+            VariantColumns cols, BeatmapColumns bmCols, BeatmapDictionaries dicts, NmPredictionColumns preds
+    ) {
+        return new VariantTable(false, cols, bmCols, dicts, preds, null, null);
     }
 
     static VariantTable fromCache(
-            VariantColumns cols, BeatmapDictionaries dicts, NmPredictionColumns preds,
-            int[] nmRowByBeatmapCode, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling
+            VariantColumns cols, BeatmapColumns bmCols, BeatmapDictionaries dicts, NmPredictionColumns preds,
+            BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling
     ) {
-        return new VariantTable(true, cols, dicts, preds, nmRowByBeatmapCode, searchIndex, scaling);
+        return new VariantTable(true, cols, bmCols, dicts, preds, searchIndex, scaling);
     }
 
     private VariantTable(
-            boolean loadedFromCache, VariantColumns cols, BeatmapDictionaries dicts, NmPredictionColumns preds,
-            int[] nmRowByBeatmapCode, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling
+            boolean loadedFromCache, VariantColumns cols, BeatmapColumns bmCols, BeatmapDictionaries dicts,
+            NmPredictionColumns preds, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling
     ) {
         this.rowCount = cols.rowCount();
-        this.beatmapCount = dicts.beatmapIds().length;
+        this.beatmapCount = dicts.beatmapIdIndex().size();
         this.loadedFromCache = loadedFromCache;
 
-        this.variantIds = cols.variantIds();
+        this.variantIdsInt = cols.variantIdsInt();
+        this.variantIdsLong = cols.variantIdsLong();
         this.beatmapCodes = cols.beatmapCodes();
-        this.beatmapsetCodes = cols.beatmapsetCodes();
         this.modCodes = cols.modCodes();
-        this.statusCodes = cols.statusCodes();
-        this.year = cols.year();
-        this.hpDrain = cols.hpDrain();
-        this.circleSize = cols.circleSize();
-        this.od = cols.od();
-        this.ar = cols.ar();
         this.starRating = cols.starRating();
-        this.maxCombo = cols.maxCombo();
-        this.bpm = cols.bpm();
-        this.lengthSeconds = cols.lengthSeconds();
-        this.objectCount = cols.objectCount();
         this.pp = cols.pp();
-        this.ppAim = cols.ppAim();
-        this.ppSpeed = cols.ppSpeed();
-        this.ppAcc = cols.ppAcc();
-        this.ppFlashlight = cols.ppFlashlight();
 
-        this.beatmapIds = dicts.beatmapIds();
+        this.beatmapsetCodes = bmCols.beatmapsetCodes();
+        this.statusCodes = bmCols.statusCodes();
+        this.year = bmCols.year();
+        this.maxCombo = bmCols.maxCombo();
+        this.objectCount = bmCols.objectCount();
+        this.nmRowByBeatmapCode = bmCols.nmRowByBeatmapCode();
+        this.nmPpAim = bmCols.nmPpAim();
+        this.nmPpSpeed = bmCols.nmPpSpeed();
+        this.nmPpAcc = bmCols.nmPpAcc();
+
+        this.modFlags = ModStatFormulas.buildModFlags(dicts.modNames());
+        this.derivedStatMask = cols.derivedStatMask();
+        this.baseHpDrain = cols.baseHpDrain();
+        this.baseCircleSize = cols.baseCircleSize();
+        this.baseOd = cols.baseOd();
+        this.baseAr = cols.baseAr();
+        this.baseBpm = cols.baseBpm();
+        this.baseLengthSeconds = cols.baseLengthSeconds();
+        this.explicitHpDrain = cols.explicitHpDrain();
+        this.explicitCircleSize = cols.explicitCircleSize();
+        this.explicitOd = cols.explicitOd();
+        this.explicitAr = cols.explicitAr();
+        this.explicitBpm = cols.explicitBpm();
+        this.explicitLengthSeconds = cols.explicitLengthSeconds();
+
+        this.coldPpSeg = cols.coldPpSeg();
+        this.heapPpAim = cols.heapPpAim();
+        this.heapPpSpeed = cols.heapPpSpeed();
+        this.heapPpAcc = cols.heapPpAcc();
+        this.heapPpFlashlight = cols.heapPpFlashlight();
+
+        this.beatmapIdIndex = dicts.beatmapIdIndex();
         this.beatmapsetIds = dicts.beatmapsetIds();
         this.modNames = dicts.modNames();
         this.statusNames = dicts.statusNames();
-        this.beatmapCodeById = dicts.beatmapCodeById();
         this.titles = dicts.titles();
         this.artists = dicts.artists();
         this.creators = dicts.creators();
@@ -122,24 +171,37 @@ public final class VariantTable {
         this.nmPredictions = preds.nmPredictions();
         this.hasNmPrediction = preds.hasNmPrediction();
         this.hasCompleteNmPrediction = preds.hasCompleteNmPrediction();
-        this.nmRowByBeatmapCode = nmRowByBeatmapCode;
         this.searchIndex = searchIndex;
         this.referenceScaling = scaling;
     }
 
-    private static int[] buildNmRowIndex(int rowCount, int beatmapCount, String[] modNames, byte[] modCodes, int[] beatmapCodes) {
-        int[] nmRows = new int[beatmapCount];
-        Arrays.fill(nmRows, -1);
-        int nmModCode = Arrays.asList(modNames).indexOf("NM");
-        if (nmModCode >= 0) {
-            byte nmByte = (byte) nmModCode;
-            for (int row = 0; row < rowCount; row++) {
-                if (modCodes[row] == nmByte) {
-                    nmRows[beatmapCodes[row]] = row;
-                }
-            }
+    /** Switches cold pp columns from heap arrays to a read-only mmap slice after saving {@code .jcache}. */
+    void attachColdPpSegment(MemorySegment segment) {
+        this.coldPpSeg = segment;
+        this.heapPpAim = null;
+        this.heapPpSpeed = null;
+        this.heapPpAcc = null;
+        this.heapPpFlashlight = null;
+    }
+
+    /** Copies one cold pp column into a newly allocated array (used only when writing {@code .jcache}). */
+    float[] copyColdPpColumn(int columnIdx) {
+        float[] heap = switch (columnIdx) {
+            case 0 -> heapPpAim;
+            case 1 -> heapPpSpeed;
+            case 2 -> heapPpAcc;
+            case 3 -> heapPpFlashlight;
+            default -> throw new IllegalArgumentException("Invalid cold pp column: " + columnIdx);
+        };
+        if (heap != null) {
+            return heap;
         }
-        return nmRows;
+        float[] out = new float[rowCount];
+        if (rowCount > 0) {
+            long byteOffset = (long) columnIdx * rowCount * Float.BYTES;
+            MemorySegment.copy(coldPpSeg, ValueLayout.JAVA_FLOAT_UNALIGNED, byteOffset, out, 0, rowCount);
+        }
+        return out;
     }
 
     /**
@@ -290,6 +352,21 @@ public final class VariantTable {
         return cached;
     }
 
+    /** @return catalog variant ID for {@code row} */
+    public long variantId(int row) {
+        return variantIdsInt != null ? variantIdsInt[row] : variantIdsLong[row];
+    }
+
+    /** @return dense beatmap code in {@code [0, beatmapCount)}, or {@code -1} if absent */
+    public int beatmapCode(String beatmapId) {
+        return beatmapIdIndex.codeOf(beatmapId);
+    }
+
+    /** @return numeric osu! beatmap ID string for dense code {@code bmCode} */
+    public String beatmapId(int bmCode) {
+        return beatmapIdIndex.idAt(bmCode);
+    }
+
     /**
      * Checks whether {@code beatmapId} exists in this catalog.
      *
@@ -297,7 +374,101 @@ public final class VariantTable {
      * @return {@code true} if the beatmap is present
      */
     public boolean hasBeatmap(String beatmapId) {
-        return beatmapCodeById.containsKey(beatmapId);
+        return beatmapCode(beatmapId) >= 0;
+    }
+
+    /** @return precomputed mod-flag bitmask ({@link ModStatFormulas}) for {@code modCode} */
+    public byte modFlag(int modCode) {
+        return modFlags[modCode];
+    }
+
+    /** @return mod-adjusted HP drain for {@code row} */
+    public float hpDrain(int row) {
+        return hpDrain(row, beatmapCodes[row], modFlags[Byte.toUnsignedInt(modCodes[row])]);
+    }
+
+    /** @return mod-adjusted HP drain using pre-fetched {@code bmCode} and {@code modFlag} */
+    public float hpDrain(int row, int bmCode, byte modFlag) {
+        return explicitHpDrain != null ? explicitHpDrain[row] : ModStatFormulas.applyHp(baseHpDrain[bmCode], modFlag);
+    }
+
+    /** @return mod-adjusted circle size (CS) for {@code row} */
+    public float circleSize(int row) {
+        return circleSize(row, beatmapCodes[row], modFlags[Byte.toUnsignedInt(modCodes[row])]);
+    }
+
+    /** @return mod-adjusted circle size (CS) using pre-fetched {@code bmCode} and {@code modFlag} */
+    public float circleSize(int row, int bmCode, byte modFlag) {
+        return explicitCircleSize != null ? explicitCircleSize[row] : ModStatFormulas.applyCs(baseCircleSize[bmCode], modFlag);
+    }
+
+    /** @return mod-adjusted overall difficulty (OD) for {@code row} */
+    public float od(int row) {
+        return od(row, beatmapCodes[row], modFlags[Byte.toUnsignedInt(modCodes[row])]);
+    }
+
+    /** @return mod-adjusted overall difficulty (OD) using pre-fetched {@code bmCode} and {@code modFlag} */
+    public float od(int row, int bmCode, byte modFlag) {
+        return explicitOd != null ? explicitOd[row] : ModStatFormulas.applyOd(baseOd[bmCode], modFlag);
+    }
+
+    /** @return mod-adjusted approach rate (AR) for {@code row} */
+    public float ar(int row) {
+        return ar(row, beatmapCodes[row], modFlags[Byte.toUnsignedInt(modCodes[row])]);
+    }
+
+    /** @return mod-adjusted approach rate (AR) using pre-fetched {@code bmCode} and {@code modFlag} */
+    public float ar(int row, int bmCode, byte modFlag) {
+        return explicitAr != null ? explicitAr[row] : ModStatFormulas.applyAr(baseAr[bmCode], modFlag);
+    }
+
+    /** @return mod-adjusted BPM for {@code row} */
+    public float bpm(int row) {
+        return bpm(row, beatmapCodes[row], modFlags[Byte.toUnsignedInt(modCodes[row])]);
+    }
+
+    /** @return mod-adjusted BPM using pre-fetched {@code bmCode} and {@code modFlag} */
+    public float bpm(int row, int bmCode, byte modFlag) {
+        return explicitBpm != null ? explicitBpm[row] : ModStatFormulas.applyBpm(baseBpm[bmCode], modFlag);
+    }
+
+    /** @return mod-adjusted length in seconds for {@code row} */
+    public float lengthSeconds(int row) {
+        return lengthSeconds(row, beatmapCodes[row], modFlags[Byte.toUnsignedInt(modCodes[row])]);
+    }
+
+    /** @return mod-adjusted length in seconds using pre-fetched {@code bmCode} and {@code modFlag} */
+    public float lengthSeconds(int row, int bmCode, byte modFlag) {
+        return explicitLengthSeconds != null ? explicitLengthSeconds[row] : ModStatFormulas.applyLength(baseLengthSeconds[bmCode], modFlag);
+    }
+
+    /** @return mod-adjusted SS aim pp for {@code row} */
+    public float ppAim(int row) {
+        MemorySegment seg = coldPpSeg;
+        return seg != null ? seg.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, row) : heapPpAim[row];
+    }
+
+    /** @return mod-adjusted SS speed pp for {@code row} */
+    public float ppSpeed(int row) {
+        MemorySegment seg = coldPpSeg;
+        return seg != null ? seg.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, (long) rowCount + row) : heapPpSpeed[row];
+    }
+
+    /** @return mod-adjusted SS accuracy pp for {@code row} */
+    public float ppAcc(int row) {
+        MemorySegment seg = coldPpSeg;
+        return seg != null ? seg.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, 2L * rowCount + row) : heapPpAcc[row];
+    }
+
+    /** @return mod-adjusted SS flashlight pp for {@code row} */
+    public float ppFlashlight(int row) {
+        MemorySegment seg = coldPpSeg;
+        return seg != null ? seg.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, 3L * rowCount + row) : heapPpFlashlight[row];
+    }
+
+    /** @return precomputed NM classifier probability for {@code bmCode} and category index {@code 0..4} */
+    public float nmPrediction(int bmCode, int idx) {
+        return nmPredictions[bmCode * NM_COUNT + idx];
     }
 
     /**
@@ -308,12 +479,28 @@ public final class VariantTable {
      */
     public VariantIdentity findVariant(long variantId) {
         // Catalogs loaded in rowid order normally have monotonic variantIds; fall back to linear scan if unsorted.
-        int idx = Arrays.binarySearch(variantIds, variantId);
+        if (variantIdsInt != null) {
+            if (variantId < 0 || variantId > Integer.MAX_VALUE) {
+                return null;
+            }
+            int target = (int) variantId;
+            int idx = Arrays.binarySearch(variantIdsInt, target);
+            if (idx >= 0) {
+                return identityAt(idx);
+            }
+            for (int row = 0; row < rowCount; row++) {
+                if (variantIdsInt[row] == target) {
+                    return identityAt(row);
+                }
+            }
+            return null;
+        }
+        int idx = Arrays.binarySearch(variantIdsLong, variantId);
         if (idx >= 0) {
             return identityAt(idx);
         }
         for (int row = 0; row < rowCount; row++) {
-            if (variantIds[row] == variantId) {
+            if (variantIdsLong[row] == variantId) {
                 return identityAt(row);
             }
         }
@@ -321,7 +508,7 @@ public final class VariantTable {
     }
 
     private VariantIdentity identityAt(int row) {
-        return new VariantIdentity(beatmapIds[beatmapCodes[row]], modNames[Byte.toUnsignedInt(modCodes[row])]);
+        return new VariantIdentity(beatmapId(beatmapCodes[row]), modNames[Byte.toUnsignedInt(modCodes[row])]);
     }
 
     /**
@@ -340,8 +527,8 @@ public final class VariantTable {
      * @throws NoPredictionException if the beatmap exists in the catalog but lacks complete NM1-NM5 probabilities
      */
     public BotClassifyResponse classifyBeatmap(String beatmapId) {
-        Integer code = beatmapCodeById.get(beatmapId);
-        if (code == null || nmRowByBeatmapCode[code] < 0) {
+        int code = beatmapCode(beatmapId);
+        if (code < 0 || nmRowByBeatmapCode[code] < 0) {
             return null;
         }
         if (!hasCompleteNmPrediction[code]) {
@@ -349,14 +536,14 @@ public final class VariantTable {
         }
         int nmRow = nmRowByBeatmapCode[code];
         Map<String, Double> predictions = new LinkedHashMap<>();
-        for (int i = 0; i < Mods.NM_LABELS.size(); i++) {
-            predictions.put(Mods.NM_LABELS.get(i), nmPredictions[code][i]);
+        for (int i = 0; i < NM_COUNT; i++) {
+            predictions.put(Mods.NM_LABELS.get(i), (double) nmPrediction(code, i));
         }
-        String setId = beatmapsetIds[beatmapsetCodes[nmRow]];
+        String setId = beatmapsetIds[beatmapsetCodes[code]];
         return new BotClassifyResponse(
                 beatmapId, setId.isEmpty() ? null : setId,
                 nonNull(titles[code]), nonNull(artists[code]), nonNull(creators[code]), nonNull(versions[code]),
-                statusNames[Byte.toUnsignedInt(statusCodes[nmRow])], starRating[nmRow], predictions
+                statusNames[Byte.toUnsignedInt(statusCodes[code])], starRating[nmRow], predictions
         );
     }
 
@@ -380,22 +567,23 @@ public final class VariantTable {
      * @return feature value, or {@link Double#NaN} when null or unrecognized
      */
     public double featureAsDouble(int row, String feature) {
+        int bmCode = beatmapCodes[row];
         return switch (feature) {
             case "star_rating" -> starRating[row];
-            case "bpm" -> bpm[row];
-            case "length_seconds" -> lengthSeconds[row];
-            case "object_count" -> objectCount[row];
-            case "ar" -> ar[row];
-            case "od" -> od[row];
-            case "circle_size" -> circleSize[row];
-            case "hp_drain" -> hpDrain[row];
-            case "max_combo" -> maxCombo[row] == NULL_INT ? Double.NaN : maxCombo[row];
-            case "year" -> year[row];
+            case "bpm" -> bpm(row);
+            case "length_seconds" -> lengthSeconds(row);
+            case "object_count" -> objectCount[bmCode];
+            case "ar" -> ar(row);
+            case "od" -> od(row);
+            case "circle_size" -> circleSize(row);
+            case "hp_drain" -> hpDrain(row);
+            case "max_combo" -> maxCombo[bmCode] == NULL_INT ? Double.NaN : maxCombo[bmCode];
+            case "year" -> year[bmCode];
             case "pp" -> pp[row];
-            case "pp_aim" -> ppAim[row];
-            case "pp_speed" -> ppSpeed[row];
-            case "pp_acc" -> ppAcc[row];
-            case "pp_flashlight" -> ppFlashlight[row];
+            case "pp_aim" -> ppAim(row);
+            case "pp_speed" -> ppSpeed(row);
+            case "pp_acc" -> ppAcc(row);
+            case "pp_flashlight" -> ppFlashlight(row);
             default -> Double.NaN;
         };
     }
@@ -413,15 +601,18 @@ public final class VariantTable {
      */
     public Recommendation materialize(int row, double contentSim, double modPref, double diffScore, double classScore, double finalScore) {
         int bmCode = beatmapCodes[row];
+        int modCode = Byte.toUnsignedInt(modCodes[row]);
+        byte flag = modFlags[modCode];
         return new Recommendation(
-                beatmapIds[bmCode], beatmapsetIds[beatmapsetCodes[row]], variantIds[row],
+                beatmapId(bmCode), beatmapsetIds[beatmapsetCodes[bmCode]], variantId(row),
                 nonNull(titles[bmCode]), nonNull(artists[bmCode]), nonNull(creators[bmCode]), nonNull(versions[bmCode]),
-                statusNames[Byte.toUnsignedInt(statusCodes[row])], modNames[Byte.toUnsignedInt(modCodes[row])],
-                hpDrain[row], circleSize[row], od[row], ar[row], starRating[row],
-                maxCombo[row] == NULL_INT ? null : maxCombo[row], nullableDouble(bpm[row]),
-                /* minBpm */ null, /* maxBpm */ null, lengthSeconds[row], objectCount[row],
-                nullableDouble(pp[row]), nullableDouble(ppAim[row]), nullableDouble(ppSpeed[row]),
-                nullableDouble(ppAcc[row]), nullableDouble(ppFlashlight[row]),
+                statusNames[Byte.toUnsignedInt(statusCodes[bmCode])], modNames[modCode],
+                hpDrain(row, bmCode, flag), circleSize(row, bmCode, flag), od(row, bmCode, flag), ar(row, bmCode, flag),
+                starRating[row], maxCombo[bmCode] == NULL_INT ? null : maxCombo[bmCode],
+                nullableDouble(bpm(row, bmCode, flag)), /* minBpm */ null, /* maxBpm */ null,
+                lengthSeconds(row, bmCode, flag), objectCount[bmCode],
+                nullableDouble(pp[row]), nullableDouble(ppAim(row)), nullableDouble(ppSpeed(row)),
+                nullableDouble(ppAcc(row)), nullableDouble(ppFlashlight(row)),
                 contentSim, modPref, diffScore, classScore, finalScore
         );
     }

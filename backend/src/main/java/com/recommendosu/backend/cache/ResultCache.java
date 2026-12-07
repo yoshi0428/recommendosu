@@ -4,23 +4,28 @@ import com.recommendosu.backend.core.BeatmapSearchIndex;
 import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.shared.dto.Recommendation;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
 
 /**
- * In-memory result cache (30-minute idle TTL, 1 cached result per owner, plus atomic
- * per-result caching of the most recent filtered search query and 0-based positions).
+ * In-memory result cache (30-minute idle TTL, 1 cached result per owner, global LRU row cap,
+ * periodic background eviction, and per-result caching of the most recent filtered search query).
  */
 @Service
 public class ResultCache {
     /** Default sliding idle TTL before cached recommendation results are evicted (30 minutes). */
     public static final long RESULT_TTL_NANOS = Duration.ofMinutes(30).toNanos();
+    /** Default global cap across all cached results (~48 MB at 24 bytes/row) to bound heap under multi-user load. */
+    public static final int DEFAULT_MAX_TOTAL_ROWS = 2_000_000;
+    private static final long EVICT_INTERVAL_MS = 120_000L;
 
     private record CachedSearch(String query, VariantTable.VariantRows rows, int[] positions) {}
 
@@ -46,14 +51,17 @@ public class ResultCache {
      */
     public record PageResult(int totalCount, List<Recommendation> recommendations, List<Integer> positions) {}
 
-    private final Map<String, CachedResult> results = new HashMap<>();
+    // Access-order LinkedHashMap keeps the least recently used entries at the front for O(1) LRU eviction.
+    private final Map<String, CachedResult> results = new LinkedHashMap<>(16, 0.75f, true);
     private final long ttlNanos;
     private final LongSupplier clockNanos;
+    private final int maxTotalRows;
+    private long totalCachedRows = 0;
 
-    /** Creates a cache with the default 30-minute idle TTL using {@link System#nanoTime()}. */
+    /** Creates a cache with the default 30-minute idle TTL and 2M-row global cap using {@link System#nanoTime()}. */
     @Autowired
     public ResultCache() {
-        this(RESULT_TTL_NANOS, System::nanoTime);
+        this(RESULT_TTL_NANOS, System::nanoTime, DEFAULT_MAX_TOTAL_ROWS);
     }
 
     /**
@@ -63,13 +71,26 @@ public class ResultCache {
      * @param clockNanos monotonic nanosecond clock supplier
      */
     public ResultCache(long ttlNanos, LongSupplier clockNanos) {
+        this(ttlNanos, clockNanos, DEFAULT_MAX_TOTAL_ROWS);
+    }
+
+    /**
+     * Creates a cache with a custom TTL, monotonic clock, and global row cap.
+     *
+     * @param ttlNanos idle expiration duration in nanoseconds
+     * @param clockNanos monotonic nanosecond clock supplier
+     * @param maxTotalRows maximum combined rows retained across all owners before LRU eviction
+     */
+    public ResultCache(long ttlNanos, LongSupplier clockNanos, int maxTotalRows) {
         this.ttlNanos = ttlNanos;
         this.clockNanos = clockNanos;
+        this.maxTotalRows = maxTotalRows;
     }
 
     /**
      * Stores a ranked recommendation result for {@code ownerKey}, replacing any previous entry
-     * owned by that same key to bound heap usage to one active result set per user.
+     * owned by that same key and evicting least-recently-used entries if needed to stay within
+     * {@code maxTotalRows}.
      *
      * @param recommendationId unique recommendation run identifier
      * @param ownerKey namespace-scoped owner key (e.g. player ID or {@code "discord:<id>"})
@@ -78,13 +99,28 @@ public class ResultCache {
     public synchronized void store(String recommendationId, String ownerKey, VariantTable.VariantRows rows) {
         long now = clockNanos.getAsLong();
         evictExpired(now);
-        results.entrySet().removeIf(e -> e.getValue().ownerKey.equals(ownerKey));
+        Iterator<Map.Entry<String, CachedResult>> it = results.entrySet().iterator();
+        while (it.hasNext()) {
+            CachedResult existing = it.next().getValue();
+            if (existing.ownerKey.equals(ownerKey)) {
+                totalCachedRows -= existing.rows.size();
+                it.remove();
+            }
+        }
+        // Evict least-recently-used entries so multi-user traffic stays within budget while still allowing a single wide query.
+        int incomingRows = rows.size();
+        Iterator<Map.Entry<String, CachedResult>> lru = results.entrySet().iterator();
+        while (totalCachedRows + incomingRows > maxTotalRows && lru.hasNext()) {
+            totalCachedRows -= lru.next().getValue().rows.size();
+            lru.remove();
+        }
         results.put(recommendationId, new CachedResult(ownerKey, rows, now));
+        totalCachedRows += incomingRows;
     }
 
     /**
      * Returns a paginated slice of a cached recommendation run, optionally filtered by a fuzzy search query.
-     * Refreshes the entry's sliding TTL on access.
+     * Refreshes the entry's sliding TTL and LRU position on access.
      *
      * @param recommendationId cached recommendation run identifier
      * @param ownerKey caller's owner key (must match the stored owner)
@@ -133,6 +169,12 @@ public class ResultCache {
         );
     }
 
+    /** Periodically purges expired entries so idle servers release cached result arrays promptly. */
+    @Scheduled(fixedDelay = EVICT_INTERVAL_MS)
+    public synchronized void evictExpiredScheduled() {
+        evictExpired(clockNanos.getAsLong());
+    }
+
     private static List<Integer> slicePositions(int[] positions, int offset, int limit) {
         if (positions == null) {
             return null;
@@ -146,6 +188,13 @@ public class ResultCache {
     }
 
     private void evictExpired(long now) {
-        results.entrySet().removeIf(e -> (now - e.getValue().lastAccessNanos) > ttlNanos);
+        Iterator<Map.Entry<String, CachedResult>> it = results.entrySet().iterator();
+        while (it.hasNext()) {
+            CachedResult entry = it.next().getValue();
+            if ((now - entry.lastAccessNanos) > ttlNanos) {
+                totalCachedRows -= entry.rows.size();
+                it.remove();
+            }
+        }
     }
 }

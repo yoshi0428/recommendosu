@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/recommendosu.iml" filepath="$PROJECT_DIR$/.idea/recommendosu.iml" />
+      <module fileurl="file://$PROJECT_DIR$/recommendosu-parent.iml" filepath="$PROJECT_DIR$/recommendosu-parent.iml" />
     </modules>
   </component>
 </project>

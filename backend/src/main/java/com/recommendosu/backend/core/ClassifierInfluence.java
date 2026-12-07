@@ -41,17 +41,16 @@ public final class ClassifierInfluence {
             if (score.isFail() || score.beatmapId() == null) {
                 continue;
             }
-            Integer code = table.beatmapCodeById.get(score.beatmapId());
+            int code = table.beatmapCode(score.beatmapId());
             // Preference estimation requires all 5 NM probabilities so partial rows do not skew shares.
-            if (code == null || !table.hasCompleteNmPrediction[code]) {
+            if (code < 0 || !table.hasCompleteNmPrediction[code]) {
                 continue;
             }
             double weight = AbilityMath.getAbilityScoreWeight(
                     score.source(), score.pp(), score.createdAt(),
                     recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight);
-            double[] probs = table.nmPredictions[code];
             for (int i = 0; i < NM_COUNT; i++) {
-                totals[i] += weight * probs[i];
+                totals[i] += weight * table.nmPrediction(code, i);
             }
         }
 
@@ -92,12 +91,14 @@ public final class ClassifierInfluence {
         if (maxPref <= 0.0) {
             return scores;
         }
+        float[] preds = table.nmPredictions;
         for (int bm = 0; bm < table.beatmapCount; bm++) {
             if (!table.hasNmPrediction[bm]) {
                 continue;
             }
-            double[] p = table.nmPredictions[bm];
-            double dot = p[0] * weights[0] + p[1] * weights[1] + p[2] * weights[2] + p[3] * weights[3] + p[4] * weights[4];
+            int base = bm * NM_COUNT;
+            double dot = preds[base] * weights[0] + preds[base + 1] * weights[1] + preds[base + 2] * weights[2]
+                    + preds[base + 3] * weights[3] + preds[base + 4] * weights[4];
             scores[bm] = Math.clamp(dot / maxPref, 0.0, 1.0);
         }
         return scores;

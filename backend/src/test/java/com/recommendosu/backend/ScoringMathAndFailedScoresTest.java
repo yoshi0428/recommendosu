@@ -71,8 +71,8 @@ class ScoringMathAndFailedScoresTest {
             VariantTable table = db.loadTable();
 
             double[] scores = ClassifierInfluence.calculateClassifierScores(table, Map.of("NM1", 0.05, "NM2", 0.80, "NM3", 0.05, "NM4", 0.05, "NM5", 0.05));
-            assertTrue(scores[table.beatmapCodeById.get("10")] > scores[table.beatmapCodeById.get("11")]);
-            assertEquals(0.0, scores[table.beatmapCodeById.get("12")], 1e-9);
+            assertTrue(scores[table.beatmapCode("10")] > scores[table.beatmapCode("11")]);
+            assertEquals(0.0, scores[table.beatmapCode("12")], 1e-9);
         }
     }
 

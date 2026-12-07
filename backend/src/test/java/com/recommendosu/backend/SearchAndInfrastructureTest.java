@@ -48,13 +48,13 @@ class SearchAndInfrastructureTest {
             VariantTable table = db.loadTable();
 
             BeatmapSearchIndex idx = table.searchIndex();
-            assertTrue(idx.matchMask("etude")[table.beatmapCodeById.get("2")]);
-            assertFalse(idx.matchMask("etude")[table.beatmapCodeById.get("1")]);
-            assertTrue(idx.matchMask("freedm")[table.beatmapCodeById.get("1")]);
-            assertTrue(idx.matchMask("freedomdive")[table.beatmapCodeById.get("1")]);
-            assertTrue(idx.matchMask("ra")[table.beatmapCodeById.get("3")]);
+            assertTrue(idx.matchMask("etude")[table.beatmapCode("2")]);
+            assertFalse(idx.matchMask("etude")[table.beatmapCode("1")]);
+            assertTrue(idx.matchMask("freedm")[table.beatmapCode("1")]);
+            assertTrue(idx.matchMask("freedomdive")[table.beatmapCode("1")]);
+            assertTrue(idx.matchMask("ra")[table.beatmapCode("3")]);
             boolean[] multi = idx.matchMask("raise sword");
-            assertTrue(multi[table.beatmapCodeById.get("3")] && !multi[table.beatmapCodeById.get("1")]);
+            assertTrue(multi[table.beatmapCode("3")] && !multi[table.beatmapCode("1")]);
 
             float[] scores = {0.9f, 0.8f, 0.7f};
             var vr = new VariantTable.VariantRows(table, new int[]{0, 1, 2}, scores, scores, scores, scores, scores);
@@ -92,7 +92,20 @@ class SearchAndInfrastructureTest {
             assertEquals(0, cache.getPage("r2", "100", null, 0, 5).totalCount());
 
             nowNanos.addAndGet(11_000_000_000L);
+            cache.evictExpiredScheduled();
             assertNull(cache.getPage("r2", "100", null, 0, 5));
+
+            // Global LRU row cap evicts oldest owners while keeping recently accessed ones.
+            ResultCache bounded = new ResultCache(10_000_000_000L, nowNanos::get, 6);
+            var threeRows = new VariantTable.VariantRows(table, new int[]{0, 1, 2},
+                    new float[]{0.9f, 0.8f, 0.7f}, new float[]{0f, 0f, 0f}, new float[]{0f, 0f, 0f}, new float[]{0f, 0f, 0f}, new float[]{0.9f, 0.8f, 0.7f});
+            bounded.store("u1", "owner1", threeRows);
+            bounded.store("u2", "owner2", threeRows);
+            assertNotNull(bounded.getPage("u1", "owner1", null, 0, 1)); // touches u1 so u2 becomes LRU
+            bounded.store("u3", "owner3", threeRows); // 6 + 3 > 6 -> evicts u2
+            assertNotNull(bounded.getPage("u1", "owner1", null, 0, 1));
+            assertNull(bounded.getPage("u2", "owner2", null, 0, 1));
+            assertNotNull(bounded.getPage("u3", "owner3", null, 0, 1));
         }
     }
 

@@ -45,9 +45,25 @@ public final class VariantRanking {
         void accept(int chunkIdx, int start, int end);
     }
 
+    private enum StatColumn {
+        STAR_RATING, BPM, PP, AR, OD, LENGTH_SECONDS, CIRCLE_SIZE;
+
+        float read(VariantTable table, int row, int bmCode, byte modFlag) {
+            return switch (this) {
+                case STAR_RATING -> table.starRating[row];
+                case BPM -> table.bpm(row, bmCode, modFlag);
+                case PP -> table.pp[row];
+                case AR -> table.ar(row, bmCode, modFlag);
+                case OD -> table.od(row, bmCode, modFlag);
+                case LENGTH_SECONDS -> table.lengthSeconds(row, bmCode, modFlag);
+                case CIRCLE_SIZE -> table.circleSize(row, bmCode, modFlag);
+            };
+        }
+    }
+
     private record StarWindow(Double minStars, Double maxStars) {}
-    private record FloatFilter(float[] col, boolean hasMin, double min, boolean hasMax, double max) {}
-    private record DifficultyParams(boolean hasAny, float[] means, float[] invStds, float[] weights, boolean[] active, float[][] cols) {}
+    private record FloatFilter(StatColumn col, boolean hasMin, double min, boolean hasMax, double max) {}
+    private record DifficultyParams(boolean hasAny, float[] means, float[] invStds, float[] weights, boolean[] active) {}
 
     /**
      * Catalog-matched mod variant joined with a player's non-failed score for ability profiling.
@@ -100,8 +116,8 @@ public final class VariantRanking {
         for (ScoreRepository.PlayerScore score : playerScores) {
             if (!score.isFail() && score.beatmapId() != null) {
                 nonFail.add(score);
-                Integer code = table.beatmapCodeById.get(score.beatmapId());
-                if (code != null) {
+                int code = table.beatmapCode(score.beatmapId());
+                if (code >= 0) {
                     wantedCodes.add(code);
                 }
             }
@@ -122,10 +138,10 @@ public final class VariantRanking {
             if (!wantedMask[bmCode]) {
                 continue;
             }
-            String bmId = table.beatmapIds[bmCode];
+            String bmId = table.beatmapId(bmCode);
             String canonical = Mods.canonicalizeMods(table.modNames[Byte.toUnsignedInt(table.modCodes[r])]);
             byKey.putIfAbsent(new VariantKey(bmId, canonical), new VariantStats(
-                    table.variantIds[r], bmId, canonical, table.starRating[r], table.ar[r], table.od[r], table.bpm[r]));
+                    table.variantId(r), bmId, canonical, table.starRating[r], table.ar(r), table.od(r), table.bpm(r)));
         }
 
         ContentSimilarity.checkCancelled(cancelled);
@@ -261,8 +277,8 @@ public final class VariantRanking {
                 ? ClassifierInfluence.calculateClassifierScores(table, categoryPreferences)
                 : new double[table.beatmapCount];
 
-        DifficultyParams diff = extractDifficultyParams(table, difficultyProfile, settings);
-        FloatFilter[] activeFilters = buildActiveFloatFilters(table, settings, starWindow);
+        DifficultyParams diff = extractDifficultyParams(difficultyProfile, settings);
+        FloatFilter[] activeFilters = buildActiveFloatFilters(settings, starWindow);
 
         VariantTable.VariantRows matched = filterAndScoreCandidates(
                 table, similarityByBm, allowedMod, allowedStatus, activeFilters,
@@ -317,9 +333,7 @@ public final class VariantRanking {
         return new StarWindow(minStars, maxStars);
     }
 
-    private static DifficultyParams extractDifficultyParams(
-            VariantTable table, Map<String, Double> profile, RecommendationSettings s
-    ) {
+    private static DifficultyParams extractDifficultyParams(Map<String, Double> profile, RecommendationSettings s) {
         int n = DIFF_KEYS.length;
         float[] means = new float[n], invStds = new float[n], weights = new float[n];
         boolean[] active = new boolean[n];
@@ -337,21 +351,18 @@ public final class VariantRanking {
                 }
             }
         }
-        return new DifficultyParams(any, means, invStds, weights, active,
-                new float[][]{table.starRating, table.ar, table.od, table.bpm});
+        return new DifficultyParams(any, means, invStds, weights, active);
     }
 
-    private static FloatFilter[] buildActiveFloatFilters(
-            VariantTable table, RecommendationSettings s, StarWindow starWindow
-    ) {
+    private static FloatFilter[] buildActiveFloatFilters(RecommendationSettings s, StarWindow starWindow) {
         List<FloatFilter> filters = new ArrayList<>(7);
-        addFloatFilter(filters, table.starRating, starWindow.minStars(), starWindow.maxStars());
-        addFloatFilter(filters, table.bpm, s.minBpm, s.maxBpm);
-        addFloatFilter(filters, table.pp, s.minPp, s.maxPp);
-        addFloatFilter(filters, table.ar, s.minAr, s.maxAr);
-        addFloatFilter(filters, table.od, s.minOd, s.maxOd);
-        addFloatFilter(filters, table.lengthSeconds, s.minLength, s.maxLength);
-        addFloatFilter(filters, table.circleSize, s.minCs, s.maxCs);
+        addFloatFilter(filters, StatColumn.STAR_RATING, starWindow.minStars(), starWindow.maxStars());
+        addFloatFilter(filters, StatColumn.BPM, s.minBpm, s.maxBpm);
+        addFloatFilter(filters, StatColumn.PP, s.minPp, s.maxPp);
+        addFloatFilter(filters, StatColumn.AR, s.minAr, s.maxAr);
+        addFloatFilter(filters, StatColumn.OD, s.minOd, s.maxOd);
+        addFloatFilter(filters, StatColumn.LENGTH_SECONDS, s.minLength, s.maxLength);
+        addFloatFilter(filters, StatColumn.CIRCLE_SIZE, s.minCs, s.maxCs);
         return filters.toArray(FloatFilter[]::new);
     }
 
@@ -381,14 +392,15 @@ public final class VariantRanking {
                     continue;
                 }
                 int modCode = Byte.toUnsignedInt(table.modCodes[r]);
-                if (!allowedMod[modCode] || !allowedStatus[Byte.toUnsignedInt(table.statusCodes[r])]) {
+                if (!allowedMod[modCode] || !allowedStatus[Byte.toUnsignedInt(table.statusCodes[bmCode])]) {
                     continue;
                 }
-                if (!matchesFilters(table, r, activeFilters,
+                byte modFlag = table.modFlag(modCode);
+                if (!matchesFilters(table, r, bmCode, modFlag, activeFilters,
                         hasMinCombo, minCombo, hasMaxCombo, maxCombo, hasMinYear, minYear, hasMaxYear, maxYear)) {
                     continue;
                 }
-                double diffScore = computeDifficultyScore(diff, r);
+                double diffScore = computeDifficultyScore(table, diff, r, bmCode, modFlag);
                 double modScore = modScoreByCode[modCode], classScore = classScoreByBm[bmCode];
                 double finalScore = wContent * contentSim + wMod * modScore + wDiff * diffScore + wClass * classScore;
                 buf.add(r, (float) contentSim, (float) modScore, (float) diffScore, (float) classScore, (float) finalScore);
@@ -400,25 +412,25 @@ public final class VariantRanking {
     }
 
     private static boolean matchesFilters(
-            VariantTable table, int row, FloatFilter[] filters,
+            VariantTable table, int row, int bmCode, byte modFlag, FloatFilter[] filters,
             boolean hasMinCombo, double minCombo, boolean hasMaxCombo, double maxCombo,
             boolean hasMinYear, int minYear, boolean hasMaxYear, int maxYear
     ) {
         for (FloatFilter f : filters) {
-            float v = f.col[row];
+            float v = f.col.read(table, row, bmCode, modFlag);
             // Negated comparisons intentionally reject Float.NaN (do not simplify to `<` or `>`).
             if ((f.hasMin && !(v >= f.min)) || (f.hasMax && !(v <= f.max))) {
                 return false;
             }
         }
         if (hasMinCombo || hasMaxCombo) {
-            int combo = table.maxCombo[row];
+            int combo = table.maxCombo[bmCode];
             if (combo == VariantTable.NULL_INT || (hasMinCombo && combo < minCombo) || (hasMaxCombo && combo > maxCombo)) {
                 return false;
             }
         }
         if (hasMinYear || hasMaxYear) {
-            short year = table.year[row];
+            short year = table.year[bmCode];
             if ((hasMinYear && year < minYear) || (hasMaxYear && year > maxYear)) {
                 return false;
             }
@@ -426,20 +438,41 @@ public final class VariantRanking {
         return true;
     }
 
-    private static double computeDifficultyScore(DifficultyParams diff, int row) {
+    private static double computeDifficultyScore(VariantTable table, DifficultyParams diff, int row, int bmCode, byte modFlag) {
         if (!diff.hasAny) {
             return NEUTRAL_DIFF_SCORE;
         }
         float weightedSqSum = 0f, totalWeight = 0f;
-        for (int f = 0; f < diff.active.length; f++) {
-            if (!diff.active[f]) {
-                continue;
-            }
-            float val = diff.cols[f][row];
+        if (diff.active[0]) {
+            float val = table.starRating[row];
             if (Float.isFinite(val)) {
-                float z = (val - diff.means[f]) * diff.invStds[f];
-                weightedSqSum += (z * z) * diff.weights[f];
-                totalWeight += diff.weights[f];
+                float z = (val - diff.means[0]) * diff.invStds[0];
+                weightedSqSum += (z * z) * diff.weights[0];
+                totalWeight += diff.weights[0];
+            }
+        }
+        if (diff.active[1]) {
+            float val = table.ar(row, bmCode, modFlag);
+            if (Float.isFinite(val)) {
+                float z = (val - diff.means[1]) * diff.invStds[1];
+                weightedSqSum += (z * z) * diff.weights[1];
+                totalWeight += diff.weights[1];
+            }
+        }
+        if (diff.active[2]) {
+            float val = table.od(row, bmCode, modFlag);
+            if (Float.isFinite(val)) {
+                float z = (val - diff.means[2]) * diff.invStds[2];
+                weightedSqSum += (z * z) * diff.weights[2];
+                totalWeight += diff.weights[2];
+            }
+        }
+        if (diff.active[3]) {
+            float val = table.bpm(row, bmCode, modFlag);
+            if (Float.isFinite(val)) {
+                float z = (val - diff.means[3]) * diff.invStds[3];
+                weightedSqSum += (z * z) * diff.weights[3];
+                totalWeight += diff.weights[3];
             }
         }
         return totalWeight > 0f ? (float) Math.exp(-0.5f * (weightedSqSum / totalWeight)) : NEUTRAL_DIFF_SCORE;
@@ -479,6 +512,8 @@ public final class VariantRanking {
             System.arraycopy(b.diff, 0, diff, off, b.count);
             System.arraycopy(b.classifier, 0, classifier, off, b.count);
             System.arraycopy(b.finalScore, 0, finalScore, off, b.count);
+            // Release chunk buffer immediately so GC can reclaim it before sorting and gathering.
+            bufs[c] = null;
         });
         return new VariantTable.VariantRows(table, rows, content, mod, diff, classifier, finalScore);
     }
@@ -606,7 +641,7 @@ public final class VariantRanking {
         return Integer.compare(a, b);
     }
 
-    private static void addFloatFilter(List<FloatFilter> out, float[] col, Double min, Double max) {
+    private static void addFloatFilter(List<FloatFilter> out, StatColumn col, Double min, Double max) {
         boolean hasMin = min != null && Double.isFinite(min), hasMax = max != null && Double.isFinite(max);
         if (hasMin || hasMax) {
             out.add(new FloatFilter(col, hasMin, hasMin ? min : 0.0, hasMax, hasMax ? max : 0.0));
@@ -632,7 +667,7 @@ public final class VariantRanking {
 
         void add(int row, float c, float m, float d, float cl, float f) {
             if (count == rows.length) {
-                int cap = Math.min(maxCap, rows.length << 1);
+                int cap = Math.min(maxCap, rows.length + Math.max(16, rows.length >>> 1));
                 rows = Arrays.copyOf(rows, cap);
                 content = Arrays.copyOf(content, cap);
                 mod = Arrays.copyOf(mod, cap);

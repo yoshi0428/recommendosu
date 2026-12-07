@@ -16,7 +16,7 @@ WORKDIR /app
 
 COPY --from=build /src/backend/target/backend.jar /app/backend.jar
 
-ENV JAVA_OPTS="--enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx1536m"
+ENV JAVA_OPTS="--enable-native-access=ALL-UNNAMED -XX:+UseG1GC -XX:+UseCompactObjectHeaders -Xms64m -Xmx512m -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 -XX:G1PeriodicGCInterval=60000 -XX:-G1PeriodicGCInvokesConcurrent"
 EXPOSE 8000
 
 CMD ["sh", "-c", "exec java $JAVA_OPTS -jar /app/backend.jar"]

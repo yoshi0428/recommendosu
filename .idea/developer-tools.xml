@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="DeveloperToolsToolWindowSettingsV1" lastSelectedContentNodeId="ascii-art" pluginVersion="9.1.0">
+    <developerToolsConfigurations>
+      <developerToolConfiguration developerToolId="ascii-art" id="6e7d0702-14af-41b2-aaf4-78a81963658b" name="Workbench">
+        <properties>
+          <property key="textInput" type="INPUT" value="kotlin.String|Ciers" />
+        </properties>
+      </developerToolConfiguration>
+    </developerToolsConfigurations>
+  </component>
+</project>

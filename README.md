@@ -13,7 +13,7 @@ The catalog database (`recommender.db`) stores each map as NM plus 19 mod combin
 
 The live backend (`backend/`) is a **Java 25 + Spring Boot 3.5** service with Virtual Threads, and the Discord bot (`bot/`) is a stateless **Java 25 + JDA 5** client sharing DTOs and mod constants through `shared/`. Because the recommender applies your difficulty range and filters first, a typical request only scores around 96,000–210,000 variants.
 
-At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~258 MB) using Java 25 `FileChannel.map` and `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.08–0.25s (and rebuilding automatically whenever `recommender.db`'s size, mtime, or inode changes). On my PC, a typical request takes around **60 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes around **195 ms**. Those times exclude osu! API calls (see [osu! API usage](#osu-api-usage)). The frontend loads the first 1,000 recommendations right away and fetches the rest as you scroll.
+At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~126 MB) using Java 25 `FileChannel.map` and `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.05–0.09s into ~106 MiB of live heap (and rebuilding automatically whenever `recommender.db`'s size, mtime, or inode changes). On my PC, a typical request takes around **60–65 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes around **210 ms**. Those times exclude osu! API calls (see [osu! API usage](#osu-api-usage)). The frontend loads the first 1,000 recommendations right away and fetches the rest as you scroll.
 
 For more details, see:
 - [docs/SCORING_MATH.md](docs/SCORING_MATH.md) for the exact symbolic scoring, similarity, difficulty-profile, and classifier equations.
@@ -98,7 +98,7 @@ The Maven multi-module build (`pom.xml`) has three modules:
 - `backend/`: **Spring Boot 3.5** backend (`RecommendOsuApplication.java`) serving `/docs` (Swagger UI), `/openapi.json` (OpenAPI 3 spec), `/health`, `/api/v1/changelog`, `/api/v1/auth/*`, `/api/v1/recommend*`, `/api/v1/feedback`, and `/api/v1/bot/*`:
   - `config/{RecommendOsuProperties,BackendBeansConfig,WebMvcConfig,OpenApiConfig}.java` and `src/main/resources/application.yml`.
   - `web/{SystemController,AuthController,RecommendController,BotController,AuthenticatedPlayer,CurrentPlayer,ApiHttpException,GlobalExceptionHandler}.java`.
-  - `core/{VariantTable,VariantTableLoader,VariantTableCache,BeatmapSearchIndex,ContentSimilarity,VariantRanking,AbilityMath,ClassifierInfluence,ModPreferences,RecommenderService,ScoreCollector,PlayedMapsSyncWorker,FeedbackService}.java`.
+  - `core/{VariantTable,VariantTableLoader,VariantTableCache,ModStatFormulas,BeatmapIdIndex,BeatmapSearchIndex,ContentSimilarity,VariantRanking,AbilityMath,ClassifierInfluence,ModPreferences,RecommenderService,ScoreCollector,PlayedMapsSyncWorker,FeedbackService}.java`.
   - `store/{SqliteStore,ScoreRepository,PlayedBeatmapRepository,SessionTokenRepository,FeedbackRepository,DiscordLinkRepository}.java`, `auth/OsuOAuthService.java`, `osu/{OsuApiClient,OsuApiClientFactory,RateLimiter}.java`, `cache/ResultCache.java`, `changelog/ChangelogService.java`.
   - `BenchmarkRunner.java`: Offline 3.10M-variant benchmark against `recommender.db` + `app.db` (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 - `bot/`: Stateless **JDA 5** Discord bot (`RecommendOsuBot.java`, `BackendClient.java`, `BotOptions.java`, `BotHelp.java`, `BotChangelog.java`) providing `/rec`, `/link`, `/unlink`, `/classify`, `/changelog`, and `/help`.
@@ -108,11 +108,11 @@ The Maven multi-module build (`pom.xml`) has three modules:
 mvn package
 
 # Run the Spring Boot backend locally
-java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx1536m \
+java --enable-native-access=ALL-UNNAMED -XX:+UseG1GC -XX:+UseCompactObjectHeaders -Xms64m -Xmx512m \
   -jar backend/target/backend.jar
 
 # Pre-build the binary sidecar catalog cache (<db>.jcache) offline
-java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx2g \
+java --enable-native-access=ALL-UNNAMED -XX:+UseG1GC -XX:+UseCompactObjectHeaders -Xms64m -Xmx512m \
   -Dloader.main=com.recommendosu.backend.core.VariantTable \
   -cp backend/target/backend.jar \
   org.springframework.boot.loader.launch.PropertiesLauncher \
