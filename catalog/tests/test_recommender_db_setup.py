@@ -82,11 +82,13 @@ def test_schema_separation(tmp_path):
     assert _tables(app_db) == EXPECTED_APP_TABLES
     assert EXPECTED_CATALOG_TABLES.isdisjoint(EXPECTED_APP_TABLES)
     assert {
-        "idx_scores_player",
+        "idx_feedback_checked_created",
+        "idx_feedback_played_created",
         "idx_scores_beatmap",
         "idx_scores_player_beatmap",
         "idx_scores_player_created",
     }.issubset(indexes)
+    assert "idx_scores_player" not in indexes
 
 
 def test_populate_creates_separate_catalog_and_app_dbs(tmp_path, monkeypatch):
