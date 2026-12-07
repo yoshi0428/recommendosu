@@ -39,8 +39,10 @@ recommendosu:
 
 springdoc:
   api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
     path: /openapi.json
   swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
     path: /docs
     tags-sorter: alpha
     operations-sorter: method
