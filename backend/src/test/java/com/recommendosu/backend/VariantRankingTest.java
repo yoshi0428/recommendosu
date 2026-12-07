@@ -175,8 +175,8 @@ class VariantRankingTest {
             db.addBeatmap(11, 5.0, 180.0);
             VariantTable table = db.loadTable();
             double[] sim = new double[table.beatmapCount];
-            sim[table.beatmapCode("10")] = 0.5;
-            sim[table.beatmapCode("11")] = 0.9;
+            sim[table.beatmapCodeById.get("10")] = 0.5;
+            sim[table.beatmapCodeById.get("11")] = 0.9;
 
             RecommendationSettings s = nmSettings(cfg ->
                     cfg.recommendationConfig = new RecommendationConfig(
@@ -211,8 +211,8 @@ class VariantRankingTest {
         double[] sim = new double[table.beatmapCount];
         Arrays.fill(sim, Double.NaN);
         beatmapIds.forEach(id -> {
-            int code = table.beatmapCode(id);
-            if (code >= 0) sim[code] = 0.8;
+            Integer code = table.beatmapCodeById.get(id);
+            if (code != null) sim[code] = 0.8;
         });
         return sim;
     }

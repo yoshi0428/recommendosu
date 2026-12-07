@@ -17,5 +17,5 @@ WORKDIR /app
 COPY --from=build /src/bot/target/lib /app/lib
 COPY --from=build /src/bot/target/bot-*.jar /app/bot.jar
 
-ENV JAVA_OPTS="-XX:+UseSerialGC -XX:+UseCompactObjectHeaders -Xms16m -Xmx128m -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30"
+ENV JAVA_OPTS="-XX:+UseSerialGC -Xms64m -Xmx256m"
 CMD ["sh", "-c", "exec java $JAVA_OPTS -jar /app/bot.jar"]

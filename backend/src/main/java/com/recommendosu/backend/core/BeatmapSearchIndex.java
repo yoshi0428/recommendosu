@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -25,7 +24,7 @@ import java.util.regex.Pattern;
 
 /**
  * Approximate string search index over beatmap metadata (title, artist, creator, version)
- * backed by length-sorted Compressed Sparse Row (CSR) postings and 64-bit character-mask pruning.
+ * backed by Compressed Sparse Row (CSR) postings and 64-bit character-mask pruning.
  */
 public final class BeatmapSearchIndex {
     private static final Logger log = LoggerFactory.getLogger(BeatmapSearchIndex.class);
@@ -38,12 +37,12 @@ public final class BeatmapSearchIndex {
     private static final int RAW_FALLBACK_MIN_LEN = 3, SPACELESS_FALLBACK_MIN_LEN = 5;
 
     private final int numBeatmaps, maxWordLen;
-    // Shared references to VariantTable's interned metadata arrays for the rare zero-word-match fallback.
-    private final String[] titles, artists, creators, versions;
-    // Vocabulary sorted by word length so length buckets are contiguous slices [lenOffsets[len], lenOffsets[len + 1]).
-    private final String[] words;
+    private final String[] texts, words;
     private final long[] wordMasks;
-    private final int[] lenOffsets, postingOffsets, allPostings;
+    private final int[] postingOffsets, allPostings;
+    private final WordEntry[][] wordsByLen;
+
+    private record WordEntry(String word, long mask, int wordId) {}
 
     /**
      * Builds an inverted CSR search index across all beatmap metadata columns.
@@ -57,79 +56,87 @@ public final class BeatmapSearchIndex {
     public BeatmapSearchIndex(int numBeatmaps, String[] titles, String[] artists, String[] creators, String[] versions) {
         long startNs = System.nanoTime();
         this.numBeatmaps = numBeatmaps;
-        this.titles = titles;
-        this.artists = artists;
-        this.creators = creators;
-        this.versions = versions;
+        this.texts = new String[numBeatmaps];
 
         Map<String, IntList> postings = new HashMap<>(Math.max(16, numBeatmaps / 3));
-        StringBuilder combined = new StringBuilder(128);
         for (int code = 0; code < numBeatmaps; code++) {
-            String normalized = buildNormalizedText(combined, code);
+            StringBuilder combined = new StringBuilder();
+            appendPart(combined, titles[code]);
+            appendPart(combined, artists[code]);
+            appendPart(combined, creators[code]);
+            appendPart(combined, versions[code]);
+            String normalized = normalizeText(combined.toString());
+            texts[code] = normalized;
             for (String token : extractIndexTokens(normalized)) {
                 postings.computeIfAbsent(token, k -> new IntList()).add(code);
             }
         }
 
-        int wordCount = postings.size();
-        String[] wordArr = postings.keySet().toArray(String[]::new);
-        Arrays.sort(wordArr, Comparator.comparingInt(String::length));
-
-        int maxLen = wordCount == 0 ? 0 : wordArr[wordCount - 1].length();
+        int wordCount = postings.size(), maxLen = 0, totalPostings = 0, idx = 0;
+        String[] wordArr = new String[wordCount];
         long[] maskArr = new long[wordCount];
-        int[] lOffsets = new int[maxLen + 2];
-        int[] pOffsets = new int[wordCount + 1];
-        int totalPostings = 0;
-        for (int i = 0; i < wordCount; i++) {
-            String word = wordArr[i];
-            maskArr[i] = charMask(word);
-            lOffsets[word.length() + 1]++;
-            pOffsets[i] = totalPostings;
-            totalPostings += postings.get(word).size;
+        int[] offsets = new int[wordCount + 1];
+        for (Map.Entry<String, IntList> e : postings.entrySet()) {
+            String word = e.getKey();
+            wordArr[idx] = word;
+            maskArr[idx] = charMask(word);
+            offsets[idx++] = totalPostings;
+            totalPostings += e.getValue().size;
+            maxLen = Math.max(maxLen, word.length());
         }
-        for (int len = 1; len <= maxLen + 1; len++) {
-            lOffsets[len] += lOffsets[len - 1];
-        }
-        pOffsets[wordCount] = totalPostings;
+        offsets[wordCount] = totalPostings;
 
         int[] flatPostings = new int[totalPostings];
         for (int i = 0; i < wordCount; i++) {
             IntList list = postings.get(wordArr[i]);
-            System.arraycopy(list.data, 0, flatPostings, pOffsets[i], list.size);
+            System.arraycopy(list.data, 0, flatPostings, offsets[i], list.size);
         }
 
         this.words = wordArr;
         this.wordMasks = maskArr;
-        this.lenOffsets = lOffsets;
-        this.postingOffsets = pOffsets;
+        this.postingOffsets = offsets;
         this.allPostings = flatPostings;
         this.maxWordLen = maxLen;
+        this.wordsByLen = buildWordsByLen(wordArr, maskArr, maxLen);
 
         log.info("Built beatmap search index ({} beatmaps, {} words) in {}s",
                 numBeatmaps, wordCount, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
     }
 
     private BeatmapSearchIndex(
-            int numBeatmaps, int maxWordLen,
-            String[] titles, String[] artists, String[] creators, String[] versions,
-            String[] words, long[] wordMasks, int[] lenOffsets, int[] postingOffsets, int[] allPostings
+            int numBeatmaps, String[] texts, String[] words, long[] wordMasks,
+            int[] postingOffsets, int[] allPostings, int maxWordLen
     ) {
         this.numBeatmaps = numBeatmaps;
-        this.maxWordLen = maxWordLen;
-        this.titles = titles;
-        this.artists = artists;
-        this.creators = creators;
-        this.versions = versions;
+        this.texts = texts;
         this.words = words;
         this.wordMasks = wordMasks;
-        this.lenOffsets = lenOffsets;
         this.postingOffsets = postingOffsets;
         this.allPostings = allPostings;
+        this.maxWordLen = maxWordLen;
+        this.wordsByLen = buildWordsByLen(words, wordMasks, maxWordLen);
     }
 
     /** @return number of unique indexed vocabulary words */
     public int wordCount() {
         return words.length;
+    }
+
+    private static WordEntry[][] buildWordsByLen(String[] words, long[] masks, int maxLen) {
+        int[] counts = new int[maxLen + 1];
+        for (String w : words) {
+            counts[w.length()]++;
+        }
+        WordEntry[][] buckets = new WordEntry[maxLen + 1][];
+        for (int len = 0; len <= maxLen; len++) {
+            buckets[len] = new WordEntry[counts[len]];
+        }
+        int[] cursor = new int[maxLen + 1];
+        for (int i = 0; i < words.length; i++) {
+            int len = words[i].length();
+            buckets[len][cursor[len]++] = new WordEntry(words[i], masks[i], i);
+        }
+        return buckets;
     }
 
     /**
@@ -141,10 +148,10 @@ public final class BeatmapSearchIndex {
     public void writeTo(DataOutputStream out) throws IOException {
         out.writeInt(numBeatmaps);
         out.writeInt(maxWordLen);
+        writeStringArray(out, texts);
         out.writeInt(words.length);
         writeStringArray(out, words);
         writeLongs(out, wordMasks);
-        writeInts(out, lenOffsets);
         writeInts(out, postingOffsets);
         out.writeInt(allPostings.length);
         writeInts(out, allPostings);
@@ -154,39 +161,31 @@ public final class BeatmapSearchIndex {
      * Deserializes a search index previously written by {@link #writeTo(DataOutputStream)}.
      *
      * @param in source binary input stream
-     * @param titles shared per-beatmap titles array from {@link VariantTable}
-     * @param artists shared per-beatmap artists array from {@link VariantTable}
-     * @param creators shared per-beatmap creators array from {@link VariantTable}
-     * @param versions shared per-beatmap versions array from {@link VariantTable}
      * @return reconstructed {@link BeatmapSearchIndex}
      * @throws IOException if the stream is truncated or unreadable
      */
-    public static BeatmapSearchIndex readFrom(
-            DataInputStream in, String[] titles, String[] artists, String[] creators, String[] versions
-    ) throws IOException {
+    public static BeatmapSearchIndex readFrom(DataInputStream in) throws IOException {
         long startNs = System.nanoTime();
         int numBeatmaps = in.readInt(), maxWordLen = in.readInt();
+        String[] texts = readStringArray(in, numBeatmaps);
         int wordCount = in.readInt();
         String[] words = readStringArray(in, wordCount);
         long[] wordMasks = readLongs(in, wordCount);
-        int[] lenOffsets = readInts(in, maxWordLen + 2);
         int[] postingOffsets = readInts(in, wordCount + 1);
         int[] allPostings = readInts(in, in.readInt());
-        var index = new BeatmapSearchIndex(
-                numBeatmaps, maxWordLen, titles, artists, creators, versions,
-                words, wordMasks, lenOffsets, postingOffsets, allPostings);
+        var index = new BeatmapSearchIndex(numBeatmaps, texts, words, wordMasks, postingOffsets, allPostings, maxWordLen);
         log.info("Loaded beatmap search index from cache ({} beatmaps, {} words) in {}s",
                 numBeatmaps, wordCount, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
         return index;
     }
 
-    static void writeInts(DataOutputStream out, int[] a) throws IOException {
+    private static void writeInts(DataOutputStream out, int[] a) throws IOException {
         ByteBuffer buf = ByteBuffer.allocate(a.length * Integer.BYTES).order(ByteOrder.nativeOrder());
         buf.asIntBuffer().put(a);
         out.write(buf.array());
     }
 
-    static int[] readInts(DataInputStream in, int n) throws IOException {
+    private static int[] readInts(DataInputStream in, int n) throws IOException {
         int[] a = new int[n];
         ByteBuffer.wrap(readExactly(in, n * Integer.BYTES)).order(ByteOrder.nativeOrder()).asIntBuffer().get(a);
         return a;
@@ -245,23 +244,6 @@ public final class BeatmapSearchIndex {
         return out;
     }
 
-    static String[] readInternedStringArray(DataInputStream in, int count, Map<String, String> pool) throws IOException {
-        int[] lengths = readInts(in, count);
-        byte[] blob = readExactly(in, in.readInt());
-        String[] out = new String[count];
-        for (int i = 0, pos = 0; i < count; i++) {
-            int len = lengths[i];
-            if (len == 0) {
-                out[i] = "";
-            } else {
-                String s = new String(blob, pos, len, StandardCharsets.UTF_8);
-                out[i] = pool.computeIfAbsent(s, k -> k);
-                pos += len;
-            }
-        }
-        return out;
-    }
-
     /**
      * Lowercases text and strips diacritics via NFKD decomposition so accented characters match ASCII queries.
      *
@@ -271,21 +253,6 @@ public final class BeatmapSearchIndex {
     public static String normalizeText(String text) {
         if (text == null || text.isEmpty()) {
             return "";
-        }
-        int len = text.length();
-        boolean allAscii = true, hasUpper = false;
-        for (int i = 0; i < len; i++) {
-            char c = text.charAt(i);
-            if (c >= 128) {
-                allAscii = false;
-                break;
-            }
-            if (c >= 'A' && c <= 'Z') {
-                hasUpper = true;
-            }
-        }
-        if (allAscii) {
-            return hasUpper ? text.toLowerCase(Locale.ROOT) : text;
         }
         String decomposed = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFKD);
         StringBuilder sb = new StringBuilder(decomposed.length());
@@ -548,17 +515,19 @@ public final class BeatmapSearchIndex {
 
         if (tokenLen <= SHORT_PREFIX_MAX_LEN) {
             // 1-2 char queries only match prefixes to avoid matching almost the entire catalog via substrings.
-            int start = tokenLen <= maxWordLen ? lenOffsets[tokenLen] : words.length;
-            for (int wid = start; wid < words.length; wid++) {
-                if (words[wid].startsWith(token)) {
-                    wordIds.add(wid);
+            for (int len = tokenLen; len <= maxWordLen; len++) {
+                for (WordEntry e : wordsByLen[len]) {
+                    if (e.word.startsWith(token)) {
+                        wordIds.add(e.wordId);
+                    }
                 }
             }
         } else {
-            int start = tokenLen <= maxWordLen ? lenOffsets[tokenLen] : words.length;
-            for (int wid = start; wid < words.length; wid++) {
-                if ((tokenMask & ~wordMasks[wid]) == 0L && words[wid].contains(token)) {
-                    wordIds.add(wid);
+            for (int len = tokenLen; len <= maxWordLen; len++) {
+                for (WordEntry e : wordsByLen[len]) {
+                    if ((tokenMask & ~e.mask) == 0L && e.word.contains(token)) {
+                        wordIds.add(e.wordId);
+                    }
                 }
             }
             int maxDist = maxEditsForToken(tokenLen);
@@ -577,9 +546,8 @@ public final class BeatmapSearchIndex {
         // Fall back to full-text (and spaceless for >= 5 chars) scan when a query spans word boundaries (e.g. "freedomdive").
         if (wordIds.size == 0 && tokenLen >= RAW_FALLBACK_MIN_LEN) {
             boolean checkSpaceless = tokenLen >= SPACELESS_FALLBACK_MIN_LEN;
-            StringBuilder combined = new StringBuilder(128);
             for (int bm = 0; bm < numBeatmaps; bm++) {
-                String text = buildNormalizedText(combined, bm);
+                String text = texts[bm];
                 if (text.contains(token) || (checkSpaceless && text.replace(" ", "").contains(token))) {
                     mask[bm] = true;
                 }
@@ -592,36 +560,25 @@ public final class BeatmapSearchIndex {
         int minLen = Math.max(1, tokenLen - maxDist), maxLen = Math.min(maxWordLen, tokenLen + maxDist);
         int[] scratch = maxDist > 1 ? new int[(maxLen + 1) * 3] : null;
         for (int len = minLen; len <= maxLen; len++) {
-            for (int wid = lenOffsets[len], end = lenOffsets[len + 1]; wid < end; wid++) {
-                long wm = wordMasks[wid];
+            for (WordEntry e : wordsByLen[len]) {
                 // Each missing unique character requires at least 1 edit in either direction.
-                if (Long.bitCount(tokenMask & ~wm) <= maxDist
-                        && Long.bitCount(wm & ~tokenMask) <= maxDist
-                        && damerauWithin(token, tokenLen, words[wid], len, maxDist, scratch)) {
-                    outWordIds.add(wid);
+                if (Long.bitCount(tokenMask & ~e.mask) <= maxDist
+                        && Long.bitCount(e.mask & ~tokenMask) <= maxDist
+                        && damerauWithin(token, tokenLen, e.word, len, maxDist, scratch)) {
+                    outWordIds.add(e.wordId);
                 }
             }
         }
         // Prefix-fuzzy match against longer words (<= 1 edit in leading tokenLen or tokenLen+1 chars).
-        int longerStart = (tokenLen + maxDist + 1) <= maxWordLen ? lenOffsets[tokenLen + maxDist + 1] : words.length;
-        for (int wid = longerStart; wid < words.length; wid++) {
-            if (Long.bitCount(tokenMask & ~wordMasks[wid]) <= 1) {
-                String word = words[wid];
-                if (damerauWithin(token, tokenLen, word, tokenLen, 1, null)
-                        || damerauWithin(token, tokenLen, word, tokenLen + 1, 1, null)) {
-                    outWordIds.add(wid);
+        for (int len = tokenLen + maxDist + 1; len <= maxWordLen; len++) {
+            for (WordEntry e : wordsByLen[len]) {
+                if (Long.bitCount(tokenMask & ~e.mask) <= 1
+                        && (damerauWithin(token, tokenLen, e.word, tokenLen, 1, null)
+                        || damerauWithin(token, tokenLen, e.word, tokenLen + 1, 1, null))) {
+                    outWordIds.add(e.wordId);
                 }
             }
         }
-    }
-
-    private String buildNormalizedText(StringBuilder sb, int bmCode) {
-        sb.setLength(0);
-        appendPart(sb, titles[bmCode]);
-        appendPart(sb, artists[bmCode]);
-        appendPart(sb, creators[bmCode]);
-        appendPart(sb, versions[bmCode]);
-        return normalizeText(sb.toString());
     }
 
     private static String cleanPiece(String piece) {
