@@ -80,13 +80,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          # osu-tools-py requires .NET and local .osu files not present in CI;
-          # catalog/tests/test_star_calculator.py skips cleanly without it.
-          grep -v '^osu-tools-py' requirements.txt | pip install -r /dev/stdin
-          pip install pytest
+          pip install -r requirements-dev.txt
 
       - name: Run pytest
-        run: python -m pytest
+        # test_star_calculator.py requires local .osu files in catalog/data/ and boots .NET in its module fixture.
+        run: python -m pytest --ignore=catalog/tests/test_star_calculator.py
 
   deploy:
     name: Deploy to Production VPS
