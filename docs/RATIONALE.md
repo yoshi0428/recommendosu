@@ -1,10 +1,10 @@
 # Tech Stack Rationale
 
-This document explains the main tech choices behind the live application: why the backend and Discord bot moved from Python + FastAPI to Java 25 + Spring Boot 3.5, and why the frontend uses React, Bootstrap, and TanStack.
+This document explains the main tech choices behind the live application: why the backend and Discord bot moved from Python + FastAPI to Java 25 + Spring Boot 4, and why the frontend uses React, Bootstrap, and TanStack.
 
 ## Backend: Java + Spring Boot over Python + FastAPI
 
-FastAPI got this project up and running pretty fast, and for a while it made total sense since the classifier and database scripts were already in Python. Eventually though, I hit the point where most of my optimization work in the backend was just fighting Python's runtime instead of actually improving the recommender. I was already familiar with Java and Spring Boot from before—even though it's been a while since I last worked with Spring Boot, picking Java itself back up was fine since it was the first programming language I learned. Here's why I moved the live backend (and the Discord bot) to Java 25 + Spring Boot 3.5.
+FastAPI got this project up and running pretty fast, and for a while it made total sense since the classifier and database scripts were already in Python. Eventually though, I hit the point where most of my optimization work in the backend was just fighting Python's runtime instead of actually improving the recommender. I was already familiar with Java and Spring Boot from before—even though it's been a while since I last worked with Spring Boot, picking Java itself back up was fine since it was the first programming language I learned. Here's why I moved the live backend (and the Discord bot) to Java 25 + Spring Boot 4.
 
 ### Hitting the speed ceiling in Python
 
@@ -28,7 +28,7 @@ In Python, keeping the 3.10M variants in NumPy arrays and pickles meant the side
 
 Before the rewrite, the FastAPI backend and the Python Discord bot duplicated mod constants, scoring defaults, and API payload fields, so mismatches only showed up at runtime or through contract tests.
 
-With the Maven multi-module layout (`shared/`, `backend/`, `bot/`), the Spring Boot backend and the JDA 5 Discord bot both compile against the exact same DTOs, `Mods`, and `ScoringDefaults` in `shared/`. If I rename a field or change a default, the compiler catches it immediately across both services.
+With the Maven multi-module layout (`shared/`, `backend/`, `bot/`), the Spring Boot backend and the JDA 6 Discord bot both compile against the exact same DTOs, `Mods`, and `ScoringDefaults` in `shared/`. If I rename a field or change a default, the compiler catches it immediately across both services.
 
 ### Structure as the backend grew
 

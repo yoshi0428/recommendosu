@@ -11,7 +11,7 @@ The recommender pulls your top plays and recent plays using your osu! API token,
 
 The catalog database (`recommender.db`) stores each map as NM plus 19 mod combinations (~3.1 million variants total) and is opened strictly read-only at runtime. All mutable state (player scores, full play history, OAuth sessions and tokens, feedback events, and Discord `/link` records) lives in a separate small SQLite database (`app.db`, configured via `APP_DB_PATH`).
 
-The live backend (`backend/`) is a **Java 25 + Spring Boot 3.5** service with Virtual Threads, and the Discord bot (`bot/`) is a stateless **Java 25 + JDA 5** client sharing DTOs and mod constants through `shared/`. Because the recommender applies your difficulty range and filters first, a typical request only scores around 96,000–210,000 variants.
+The live backend (`backend/`) is a **Java 25 + Spring Boot 4.2** service with Virtual Threads, and the Discord bot (`bot/`) is a stateless **Java 25 + JDA 6** client sharing DTOs and mod constants through `shared/`. Because the recommender applies your difficulty range and filters first, a typical request only scores around 96,000–210,000 variants.
 
 At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~258 MB) using Java 25 `FileChannel.map` and `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.08–0.25s (and rebuilding automatically whenever `recommender.db`'s size, mtime, or inode changes). On my PC, a typical request takes around **60 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes around **195 ms**. Those times exclude osu! API calls (see [osu! API usage](#osu-api-usage)). The frontend loads the first 1,000 recommendations right away and fetches the rest as you scroll.
 
@@ -66,9 +66,9 @@ You can download the `.osu` files, the classifier database, and the recommender 
 ### Live Backend & Discord Bot (Java 25 + Maven)
 
 - **JDK 25** (OpenJDK / Eclipse Temurin 25) and **Maven 3.9+**.
-- **Spring Boot 3.5.7** (`spring-boot-starter-web`, Virtual Threads, Jackson, Logback).
-- **sqlite-jdbc 3.49.1.0**.
-- **JDA 5.3.2** (Discord bot, excluding `opus-java`).
+- **Spring Boot 4.2.0** (`spring-boot-starter-webmvc`, Virtual Threads, Jackson 3, Logback).
+- **sqlite-jdbc 3.55.0.0**.
+- **JDA 6.8.0** (Discord bot, excluding `opus-java`).
 
 ### Offline Classifier & Catalog DB Setup (Python)
 
@@ -94,17 +94,35 @@ Run all commands below from the repository root. Each subsection notes which fol
 
 The Maven multi-module build (`pom.xml`) has three modules:
 
-- `shared/`: Shared REST DTOs (`dto/*.java`), scoring defaults (`ScoringDefaults.java`), Jackson config (`JsonSupport.java`), and osu! mod constants/canonicalizer (`Mods.java`), compiled into both `backend` and `bot`.
-- `backend/`: **Spring Boot 3.5** backend (`RecommendOsuApplication.java`) serving `/docs` (Swagger UI), `/openapi.json` (OpenAPI 3 spec), `/health`, `/api/v1/changelog`, `/api/v1/auth/*`, `/api/v1/recommend*`, `/api/v1/feedback`, and `/api/v1/bot/*`:
-  - `config/{RecommendOsuProperties,BackendBeansConfig,WebMvcConfig,OpenApiConfig}.java` and `src/main/resources/application.yml`.
-  - `web/{SystemController,AuthController,RecommendController,BotController,AuthenticatedPlayer,CurrentPlayer,ApiHttpException,GlobalExceptionHandler}.java`.
-  - `core/{VariantTable,VariantTableLoader,VariantTableCache,BeatmapSearchIndex,ContentSimilarity,VariantRanking,AbilityMath,ClassifierInfluence,ModPreferences,RecommenderService,ScoreCollector,PlayedMapsSyncWorker,FeedbackService}.java`.
-  - `store/{SqliteStore,ScoreRepository,PlayedBeatmapRepository,SessionTokenRepository,FeedbackRepository,DiscordLinkRepository}.java`, `auth/OsuOAuthService.java`, `osu/{OsuApiClient,OsuApiClientFactory,RateLimiter}.java`, `cache/ResultCache.java`, `changelog/ChangelogService.java`.
-  - `BenchmarkRunner.java`: Offline 3.10M-variant benchmark against `recommender.db` + `app.db` (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
-- `bot/`: Stateless **JDA 5** Discord bot (`RecommendOsuBot.java`, `BackendClient.java`, `BotOptions.java`, `BotHelp.java`, `BotChangelog.java`) providing `/rec`, `/link`, `/unlink`, `/classify`, `/changelog`, and `/help`.
+```text
+shared/src/main/java/com/recommendosu/shared/
+├── dto/                  # Shared REST DTOs compiled into both backend and bot
+├── JsonSupport.java      # Shared Jackson 3 ObjectMapper
+├── Mods.java             # osu! mod constants and canonicalizer
+└── ScoringDefaults.java  # Default scoring weights and bounds
+
+backend/src/main/java/com/recommendosu/backend/
+├── RecommendOsuApplication.java  # Spring Boot 4.2 entry point
+├── BenchmarkRunner.java          # Offline 3.10M-variant CLI benchmark
+├── config/               # Properties, Spring beans, WebMvc, OpenAPI (/docs, /openapi.json)
+├── web/                  # REST controllers (/health, /api/v1/*), session auth, error handling
+├── core/                 # VariantTable, .jcache mmap cache, CSR search, similarity, ranking, feedback
+├── store/                # SqliteStore + repositories for scores, played maps, sessions, feedback, links
+├── auth/                 # osu! OAuth token lifecycle
+├── osu/                  # Rate-limited osu! API v2 client
+├── cache/                # Per-owner in-memory pagination/search result cache
+└── changelog/            # Live changelog.json loader
+
+bot/src/main/java/com/recommendosu/bot/
+├── RecommendOsuBot.java  # Stateless JDA 6 Discord bot (/rec, /link, /unlink, /classify, /changelog, /help)
+├── BackendClient.java    # HTTP client calling /api/v1/bot/*
+├── BotOptions.java       # Slash-command option parsing and embed formatting
+├── BotHelp.java          # /help embed builder
+└── BotChangelog.java     # /changelog embed builder
+```
 
 ```bash
-# Build shared, backend, and bot (and run all JUnit 5 tests)
+# Build shared, backend, and bot (and run all JUnit 6 tests)
 mvn package
 
 # Run the Spring Boot backend locally
@@ -121,18 +139,28 @@ java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx2g \
 
 ### Beatmap Classifier
 
-Paths in this subsection are inside `classifier/`.
+```text
+classifier/
+├── core/
+│   ├── features.py         # Single-pass .osu + variant feature extraction (297 features)
+│   ├── model.py            # 5-fold XGBoost + SmallMLP training, blending, and .npz export
+│   ├── inference.py        # CPU-only inference (NumPy + XGBoost, no PyTorch needed)
+│   └── training_data.py    # Tournament slot label loading
+├── dot_osu_extract/
+│   ├── osucollector_scraper.py  # Scrapes tournament-slot collections from osu!collector
+│   └── downloader_backoff.py    # Downloads .osu files from osu.direct with exponential backoff
+├── db_setup/
+│   └── populate.py         # Builds curated_collection.db and expanded_collection.db in one pass
+├── train_classifier.py     # Trains the 50/50 XGBoost + SmallMLP ensemble -> models/classifier/
+├── classify_beatmap.py     # CLI to print predicted NM1-NM5 probabilities for beatmap IDs
+└── model_evaluation.ipynb  # Evaluation & error-analysis notebook (PR/ROC, calibration, mistakes)
+```
 
-- `dot_osu_extract/downloader_backoff.py`: Downloads `.osu` files from osu.direct for the beatmap IDs in a `.txt` file (or an entire folder of `.txt` files), backing off exponentially when a download fails. Each list writes into its own subfolder under `outputs/` (`tournament/NM1.txt` -> `outputs/tournament/NM1/`, `general/aim.txt` -> `outputs/general/aim/`, `expanded_collection/NM1.txt` -> `outputs/expanded_collection/NM1/`) so lists never clobber each other.
-- `dot_osu_extract/osucollector_scraper.py`: Scrapes the tournament-slot collections from osu!collector into `dot_osu_extract/expanded_collection/<SLOT>.txt` and saves the raw collection JSON plus a manifest under `dot_osu_extract/outputs/expanded_collection_cache/`. To grab the `.osu` files, run `downloader_backoff.py expanded_collection`, place them in `data/expanded/` (and curated maps in `data/curated/`), and run `python -m classifier.db_setup.populate`.
-- `db_setup/populate.py`: Builds both classifier databases in one deduplicated pass (`curated_collection.db` from `data/curated/<SLOT>/` with multi-slot maps cleaned out, and `expanded_collection.db` from `data/expanded/<SLOT>/` with multi-slot maps kept). Identical `.osu` files shared across folders are only parsed and difficulty-calculated once. Run `python -m classifier.db_setup.populate`, or pass `--db` and `--data-dir` (plus optional `--keep-multicategory`) for a single custom database.
-- `train_classifier.py`: Trains the single-pass 50/50 XGBoost + SmallMLP ensemble and saves it to `models/classifier/` (`python -m classifier.train_classifier`). By default it reads `expanded_collection.db` (`data/expanded/`) and appends any NM1–NM5 maps that only exist in `curated_collection.db` (`data/curated/`), customizable via `--db`, `--osu-dir`, `--extra-db`, `--no-extra-db`, `--out`, `--mlp-weight`, and `--device`.
-  - A single pass over each `.osu` file extracts rhythm-snap histograms, stream/burst/slider run lengths, slider curvature and SV dynamics, conditional jump/stream/slider-exit geometry, and windowed density/velocity peaks, combined with non-duplicated NM/HD/HR/DT stats and cross-mod ratios.
-  - Each fold trains one joint `XGBClassifier` (`multi_strategy="multi_output_tree"`) and one small 2-layer MLP (`297→256→128→5`, `LayerNorm + SiLU + EMA`, exported to portable `.npz` weights) that output an independent probability per slot (NM1–NM5).
-  - The 5 folds use `GroupKFold` so all difficulties of a beatmapset stay in the same fold. Inference averages the 5 fold blends on CPU with pure NumPy + XGBoost (no PyTorch needed).
-- `classify_beatmap.py`: Prints predicted slot probabilities for any beatmap IDs you pass in.
-- `model_evaluation.ipynb`: Evaluation and error-analysis notebook (confusion matrices, calibration/PR/ROC curves, stratified accuracy, feature importances, and top confident mistakes).
-- `core/inference.py`, `core/features.py`, `core/model.py`, `core/training_data.py`: Shared feature extraction, model training/blending, and label-loading code used by both `classify_beatmap.py` and `precompute_nm1-5.py`.
+Key pipeline notes (paths relative to `classifier/`):
+
+- **Data collection:** `osucollector_scraper.py` writes slot ID lists to `dot_osu_extract/expanded_collection/<SLOT>.txt` and caches raw JSON under `dot_osu_extract/outputs/expanded_collection_cache/`. Run `downloader_backoff.py expanded_collection`, place `.osu` files under `data/expanded/` (and curated maps in `data/curated/`), then run `python -m classifier.db_setup.populate`.
+- **Database build:** `db_setup/populate.py` deduplicates identical `.osu` files across folders, runs `clean_multicategory_maps.sql` on `curated_collection.db`, and keeps multi-slot maps in `expanded_collection.db` (override with `--keep-curated-multicategory` / `--clean-expanded-multicategory`, or inspect with `view_multicategory_maps.sql`).
+- **Training (`python -m classifier.train_classifier`):** Reads `expanded_collection.db` + any NM1–NM5 maps unique to `curated_collection.db` (customizable via `--db`, `--osu-dir`, `--extra-db`, `--no-extra-db`, `--out`, `--mlp-weight`, `--device`). Each of the 5 `GroupKFold` folds (grouped by beatmapset) trains one joint `XGBClassifier` (`multi_strategy="multi_output_tree"`) and one 2-layer MLP (`297→256→128→5`, `LayerNorm + SiLU + EMA`, exported to portable `.npz` weights).
 
 #### The classifier pipeline
 
@@ -151,16 +179,16 @@ flowchart TD
 
 Training and inference call the exact same `extract_features()` function with no dataset-wide normalization constants, so there is no training/serving skew. `classifier/tests/test_classifier_features.py` checks that features match identically between the classifier database and the recommender database.
 
-After `populate.py` finishes, it runs `clean_multicategory_maps.sql` on `curated_collection.db` while leaving multi-slot maps intact in `expanded_collection.db` (override with `--keep-curated-multicategory` or `--clean-expanded-multicategory`). You can inspect multi-slot maps in either database with `view_multicategory_maps.sql` in DB Browser for SQLite.
-
 ### Catalog Data & Setup Scripts
 
-Paths in this subsection and the next are inside `catalog/`.
-
-- `db_setup/populate.py`: Builds the split databases—populates the immutable catalog (`--db`, default `dummy.db`, holding `beatmaps`, `beatmap_variants`, `variant_predictions`, `classifier_prediction_status`) and initializes the mutable runtime database (`--app-db`, default `app.db`, holding `scores`, `played_beatmaps`, `sessions`, `oauth_tokens`, `feedback_events`, `discord_links`; pass `--no-app-db` to skip).
-- `db_setup/beatmap_id_resolution.py`: Resolves the real beatmap ID of each `.osu` file before `populate.py` inserts it.
-- `db_setup/precompute_nm1-5.py`: Runs the classifier on every NM variant in the catalog database (configured by `DB_PATH`, default `dummy.db`) and stores the NM1–NM5 probabilities.
-- `changelog.json`: Powers `/changelog` on both the website and the Discord bot (newest entry first, format `{"date": "2026-11-01", "title": "...", "changes": ["...", "..."]}`). `ChangelogService` reads it on each request from the mounted `catalog/` volume, so edits show up immediately without restarting the backend.
+```text
+catalog/
+├── db_setup/
+│   ├── populate.py               # Builds immutable catalog DB (--db) and initializes mutable app.db (--app-db)
+│   ├── beatmap_id_resolution.py  # Resolves ambiguous/missing BeatmapIDs via CSV, seed DB, or osu! API
+│   └── precompute_nm1-5.py       # Runs the NM1-NM5 classifier over all NM variants in the catalog DB
+└── changelog.json                # Live /changelog entries for website & bot (reloaded on each request)
+```
 
 ### Rebuilding the recommender database
 
@@ -205,13 +233,15 @@ Run the frontend through Docker Compose—see [Docker Commands](#docker-commands
 
 Every module keeps its own tests right next to its code:
 
-- **Spring Boot backend** (`backend/src/test/java/`): JUnit 5 + `@SpringBootTest`.
-- **JDA Discord bot** (`bot/src/test/java/`): JUnit 5.
-- **React frontend** (`frontend/tests/`): Vitest.
-- **Offline Python classifier & DB setup** (`classifier/tests/` and `catalog/tests/`): pytest (`pytest.ini` discovers both).
+| Module | Test Directory | Framework |
+|---|---|---|
+| **Spring Boot backend** | `backend/src/test/java/` | JUnit 6 + `@SpringBootTest` |
+| **JDA Discord bot** | `bot/src/test/java/` | JUnit 6 |
+| **React frontend** | `frontend/tests/` | Vitest |
+| **Python classifier & catalog** | `classifier/tests/`, `catalog/tests/` | pytest (`pytest.ini`) |
 
 ```bash
-# Java backend (57 tests) + Discord bot (16 tests), from the repo root
+# Java backend (56 tests) + Discord bot (12 tests), from the repo root
 mvn test
 
 # Offline Python classifier & DB setup tests, from the repo root
