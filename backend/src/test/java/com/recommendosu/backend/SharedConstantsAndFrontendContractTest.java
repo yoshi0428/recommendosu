@@ -1,6 +1,6 @@
 package com.recommendosu.backend;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.Mods;
 import com.recommendosu.shared.ScoringDefaults;
@@ -90,7 +90,7 @@ class SharedConstantsAndFrontendContractTest {
         }
 
         // Scalar defaults match
-        assertEquals(backendDefaults.beatmapStatus, jsDefaults.get("beatmap_status").asText());
+        assertEquals(backendDefaults.beatmapStatus, jsDefaults.get("beatmap_status").asString());
         assertEquals(backendDefaults.topWeight, jsDefaults.get("top_weight").asDouble(), 1e-9);
         assertEquals(backendDefaults.recentWeight, jsDefaults.get("recent_weight").asDouble(), 1e-9);
         assertEquals(backendDefaults.ppWeight, jsDefaults.get("pp_weight").asDouble(), 1e-9);

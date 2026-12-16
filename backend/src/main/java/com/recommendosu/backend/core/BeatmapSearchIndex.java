@@ -2,6 +2,7 @@ package com.recommendosu.backend.core;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.NonNull;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -29,17 +30,25 @@ import java.util.regex.Pattern;
 public final class BeatmapSearchIndex {
     private static final Logger log = LoggerFactory.getLogger(BeatmapSearchIndex.class);
 
-    private static final String OUTER_PUNCTUATION = "()[]{}.,!?:;\"'~`\u201c\u201d\u2018\u2019";
+    private static final String OUTER_PUNCTUATION = "()[]{}.,!?:;\"'~`“”‘’";
     private static final Pattern WORD_SUBTOKEN_RE = Pattern.compile("[\\p{L}\\p{N}]+");
     // 64-bit mask layout: 0..25 = 'a'..'z', 26..35 = '0'..'9', 36..63 = hashed other chars.
-    private static final int DIGIT_BIT_OFFSET = 26, OTHER_BIT_OFFSET = 36, OTHER_BIT_BUCKETS = 28;
-    private static final int SHORT_PREFIX_MAX_LEN = 2, EXACT_ONLY_MAX_LEN = 3, ONE_EDIT_MAX_LEN = 6;
-    private static final int RAW_FALLBACK_MIN_LEN = 3, SPACELESS_FALLBACK_MIN_LEN = 5;
+    private static final int DIGIT_BIT_OFFSET = 26;
+    private static final int OTHER_BIT_OFFSET = 36;
+    private static final int OTHER_BIT_BUCKETS = 28;
+    private static final int SHORT_PREFIX_MAX_LEN = 2;
+    private static final int EXACT_ONLY_MAX_LEN = 3;
+    private static final int ONE_EDIT_MAX_LEN = 6;
+    private static final int RAW_FALLBACK_MIN_LEN = 3;
+    private static final int SPACELESS_FALLBACK_MIN_LEN = 5;
 
-    private final int numBeatmaps, maxWordLen;
-    private final String[] texts, words;
+    private final int numBeatmaps;
+    private final int maxWordLen;
+    private final String[] texts;
+    private final String[] words;
     private final long[] wordMasks;
-    private final int[] postingOffsets, allPostings;
+    private final int[] postingOffsets;
+    private final int[] allPostings;
     private final WordEntry[][] wordsByLen;
 
     private record WordEntry(String word, long mask, int wordId) {}
@@ -58,7 +67,7 @@ public final class BeatmapSearchIndex {
         this.numBeatmaps = numBeatmaps;
         this.texts = new String[numBeatmaps];
 
-        Map<String, IntList> postings = new HashMap<>(Math.max(16, numBeatmaps / 3));
+        Map<String, IntList> postings = HashMap.newHashMap(Math.max(16, numBeatmaps / 3));
         for (int code = 0; code < numBeatmaps; code++) {
             StringBuilder combined = new StringBuilder();
             appendPart(combined, titles[code]);
@@ -68,11 +77,14 @@ public final class BeatmapSearchIndex {
             String normalized = normalizeText(combined.toString());
             texts[code] = normalized;
             for (String token : extractIndexTokens(normalized)) {
-                postings.computeIfAbsent(token, k -> new IntList()).add(code);
+                postings.computeIfAbsent(token, _ -> new IntList()).add(code);
             }
         }
 
-        int wordCount = postings.size(), maxLen = 0, totalPostings = 0, idx = 0;
+        int wordCount = postings.size();
+        int maxLen = 0;
+        int totalPostings = 0;
+        int idx = 0;
         String[] wordArr = new String[wordCount];
         long[] maskArr = new long[wordCount];
         int[] offsets = new int[wordCount + 1];
@@ -99,8 +111,10 @@ public final class BeatmapSearchIndex {
         this.maxWordLen = maxLen;
         this.wordsByLen = buildWordsByLen(wordArr, maskArr, maxLen);
 
-        log.info("Built beatmap search index ({} beatmaps, {} words) in {}s",
-                numBeatmaps, wordCount, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+        if (log.isInfoEnabled()) {
+            log.info("Built beatmap search index ({} beatmaps, {} words) in {}s",
+                    numBeatmaps, wordCount, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+        }
     }
 
     private BeatmapSearchIndex(
@@ -166,7 +180,8 @@ public final class BeatmapSearchIndex {
      */
     public static BeatmapSearchIndex readFrom(DataInputStream in) throws IOException {
         long startNs = System.nanoTime();
-        int numBeatmaps = in.readInt(), maxWordLen = in.readInt();
+        int numBeatmaps = in.readInt();
+        int maxWordLen = in.readInt();
         String[] texts = readStringArray(in, numBeatmaps);
         int wordCount = in.readInt();
         String[] words = readStringArray(in, wordCount);
@@ -174,8 +189,10 @@ public final class BeatmapSearchIndex {
         int[] postingOffsets = readInts(in, wordCount + 1);
         int[] allPostings = readInts(in, in.readInt());
         var index = new BeatmapSearchIndex(numBeatmaps, texts, words, wordMasks, postingOffsets, allPostings, maxWordLen);
-        log.info("Loaded beatmap search index from cache ({} beatmaps, {} words) in {}s",
-                numBeatmaps, wordCount, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+        if (log.isInfoEnabled()) {
+            log.info("Loaded beatmap search index from cache ({} beatmaps, {} words) in {}s",
+                    numBeatmaps, wordCount, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+        }
         return index;
     }
 
@@ -236,7 +253,8 @@ public final class BeatmapSearchIndex {
         int[] lengths = readInts(in, count);
         byte[] blob = readExactly(in, in.readInt());
         String[] out = new String[count];
-        for (int i = 0, pos = 0; i < count; i++) {
+        int pos = 0;
+        for (int i = 0; i < count; i++) {
             int len = lengths[i];
             out[i] = len == 0 ? "" : new String(blob, pos, len, StandardCharsets.UTF_8);
             pos += len;
@@ -343,7 +361,10 @@ public final class BeatmapSearchIndex {
      * @return allowed edit budget ({@code 0}, {@code 1}, or {@code 2})
      */
     public static int maxEditsForToken(int length) {
-        return length <= EXACT_ONLY_MAX_LEN ? 0 : (length <= ONE_EDIT_MAX_LEN ? 1 : 2);
+        if (length <= EXACT_ONLY_MAX_LEN) {
+            return 0;
+        }
+        return length <= ONE_EDIT_MAX_LEN ? 1 : 2;
     }
 
     /**
@@ -376,27 +397,12 @@ public final class BeatmapSearchIndex {
 
     private static boolean damerauWithinOne(String a, int aLen, String b, int bLen) {
         if (aLen == bLen) {
-            int firstDiff = -1, secondDiff = -1;
-            for (int i = 0; i < aLen; i++) {
-                if (a.charAt(i) != b.charAt(i)) {
-                    if (firstDiff < 0) {
-                        firstDiff = i;
-                    } else if (secondDiff < 0) {
-                        secondDiff = i;
-                    } else {
-                        return false;
-                    }
-                }
-            }
-            if (secondDiff < 0) {
-                return firstDiff >= 0;
-            }
-            return secondDiff == firstDiff + 1
-                    && a.charAt(firstDiff) == b.charAt(secondDiff)
-                    && a.charAt(secondDiff) == b.charAt(firstDiff);
+            return damerauWithinOneSameLength(a, b, aLen);
         }
-        String shorter = aLen < bLen ? a : b, longer = aLen < bLen ? b : a;
-        int shorterLen = Math.min(aLen, bLen), i = 0;
+        String shorter = aLen < bLen ? a : b;
+        String longer = aLen < bLen ? b : a;
+        int shorterLen = Math.min(aLen, bLen);
+        int i = 0;
         while (i < shorterLen && shorter.charAt(i) == longer.charAt(i)) {
             i++;
         }
@@ -406,15 +412,42 @@ public final class BeatmapSearchIndex {
         return i == shorterLen;
     }
 
+    private static boolean damerauWithinOneSameLength(String a, String b, int len) {
+        int firstDiff = -1;
+        int secondDiff = -1;
+        for (int i = 0; i < len; i++) {
+            if (a.charAt(i) != b.charAt(i)) {
+                if (firstDiff < 0) {
+                    firstDiff = i;
+                } else if (secondDiff < 0) {
+                    secondDiff = i;
+                } else {
+                    return false;
+                }
+            }
+        }
+        if (secondDiff < 0) {
+            return firstDiff >= 0;
+        }
+        return secondDiff == firstDiff + 1
+                && a.charAt(firstDiff) == b.charAt(secondDiff)
+                && a.charAt(secondDiff) == b.charAt(firstDiff);
+    }
+
     /** Banded 3-row rolling DP; requires {@code scratch.length >= (bLen + 1) * 3}. */
     private static boolean damerauWithinBanded(String a, int aLen, String b, int bLen, int maxDist, int[] scratch) {
-        int stride = bLen + 1, prev2 = 0, prev = stride, curr = stride * 2, sentinel = maxDist + 1;
+        int stride = bLen + 1;
+        int prev2 = 0;
+        int prev = stride;
+        int curr = stride * 2;
+        int sentinel = maxDist + 1;
         for (int j = 0; j <= bLen; j++) {
             scratch[prev + j] = j;
         }
         for (int i = 1; i <= aLen; i++) {
             char charA = a.charAt(i - 1);
-            int bandStart = Math.max(1, i - maxDist), bandEnd = Math.min(bLen, i + maxDist);
+            int bandStart = Math.max(1, i - maxDist);
+            int bandEnd = Math.min(bLen, i + maxDist);
             Arrays.fill(scratch, curr, curr + stride, sentinel);
             if (bandStart == 1) {
                 scratch[curr] = i;
@@ -460,7 +493,8 @@ public final class BeatmapSearchIndex {
             boolean[] tokenMask = matchToken(token);
             boolean any = false;
             for (int i = 0; i < numBeatmaps; i++) {
-                if ((mask[i] &= tokenMask[i])) {
+                mask[i] &= tokenMask[i];
+                if (mask[i]) {
                     any = true;
                 }
             }
@@ -477,7 +511,25 @@ public final class BeatmapSearchIndex {
      * @param rows matching recommendation rows in their original relative order
      * @param positions original 0-based indices into the unfiltered input, or {@code null} when the query was blank
      */
-    public record FilterResult(VariantTable.VariantRows rows, int[] positions) {}
+    public record FilterResult(VariantTable.VariantRows rows, int[] positions) {
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof FilterResult(var otherRows, var otherPositions)
+                    && java.util.Objects.equals(rows, otherRows)
+                    && Arrays.equals(positions, otherPositions);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * java.util.Objects.hashCode(rows) + Arrays.hashCode(positions);
+        }
+
+        @Override
+        @NonNull
+        public String toString() {
+            return "FilterResult[rows=" + rows + ", positions=" + Arrays.toString(positions) + "]";
+        }
+    }
 
     /**
      * Filters ranked recommendation rows against {@code query} while preserving original rank order and positions.
@@ -492,7 +544,8 @@ public final class BeatmapSearchIndex {
             return new FilterResult(input, null);
         }
         boolean[] bmMask = matchMask(tokens);
-        int[] bmCodes = input.table().beatmapCodes, rows = input.rows();
+        int[] bmCodes = input.table().beatmapCodes;
+        int[] rows = input.rows();
         int[] matchedPositions = new int[rows.length];
         int count = 0;
         for (int pos = 0; pos < rows.length; pos++) {
@@ -515,49 +568,67 @@ public final class BeatmapSearchIndex {
 
         if (tokenLen <= SHORT_PREFIX_MAX_LEN) {
             // 1-2 char queries only match prefixes to avoid matching almost the entire catalog via substrings.
-            for (int len = tokenLen; len <= maxWordLen; len++) {
-                for (WordEntry e : wordsByLen[len]) {
-                    if (e.word.startsWith(token)) {
-                        wordIds.add(e.wordId);
-                    }
-                }
-            }
+            collectPrefixMatches(token, tokenLen, wordIds);
         } else {
-            for (int len = tokenLen; len <= maxWordLen; len++) {
-                for (WordEntry e : wordsByLen[len]) {
-                    if ((tokenMask & ~e.mask) == 0L && e.word.contains(token)) {
-                        wordIds.add(e.wordId);
-                    }
-                }
-            }
+            collectSubstringMatches(token, tokenLen, tokenMask, wordIds);
             int maxDist = maxEditsForToken(tokenLen);
             if (maxDist > 0) {
                 collectFuzzyMatches(token, tokenLen, tokenMask, maxDist, wordIds);
             }
         }
 
-        for (int i = 0; i < wordIds.size; i++) {
-            int wid = wordIds.data[i];
-            for (int p = postingOffsets[wid], end = postingOffsets[wid + 1]; p < end; p++) {
-                mask[allPostings[p]] = true;
-            }
-        }
+        markPostings(wordIds, mask);
 
         // Fall back to full-text (and spaceless for >= 5 chars) scan when a query spans word boundaries (e.g. "freedomdive").
         if (wordIds.size == 0 && tokenLen >= RAW_FALLBACK_MIN_LEN) {
-            boolean checkSpaceless = tokenLen >= SPACELESS_FALLBACK_MIN_LEN;
-            for (int bm = 0; bm < numBeatmaps; bm++) {
-                String text = texts[bm];
-                if (text.contains(token) || (checkSpaceless && text.replace(" ", "").contains(token))) {
-                    mask[bm] = true;
-                }
-            }
+            applyRawFallback(token, tokenLen, mask);
         }
         return mask;
     }
 
+    private void collectPrefixMatches(String token, int tokenLen, IntList outWordIds) {
+        for (int len = tokenLen; len <= maxWordLen; len++) {
+            for (WordEntry e : wordsByLen[len]) {
+                if (e.word.startsWith(token)) {
+                    outWordIds.add(e.wordId);
+                }
+            }
+        }
+    }
+
+    private void collectSubstringMatches(String token, int tokenLen, long tokenMask, IntList outWordIds) {
+        for (int len = tokenLen; len <= maxWordLen; len++) {
+            for (WordEntry e : wordsByLen[len]) {
+                if ((tokenMask & ~e.mask) == 0L && e.word.contains(token)) {
+                    outWordIds.add(e.wordId);
+                }
+            }
+        }
+    }
+
+    private void markPostings(IntList wordIds, boolean[] mask) {
+        for (int i = 0; i < wordIds.size; i++) {
+            int wid = wordIds.data[i];
+            int end = postingOffsets[wid + 1];
+            for (int p = postingOffsets[wid]; p < end; p++) {
+                mask[allPostings[p]] = true;
+            }
+        }
+    }
+
+    private void applyRawFallback(String token, int tokenLen, boolean[] mask) {
+        boolean checkSpaceless = tokenLen >= SPACELESS_FALLBACK_MIN_LEN;
+        for (int bm = 0; bm < numBeatmaps; bm++) {
+            String text = texts[bm];
+            if (text.contains(token) || (checkSpaceless && text.replace(" ", "").contains(token))) {
+                mask[bm] = true;
+            }
+        }
+    }
+
     private void collectFuzzyMatches(String token, int tokenLen, long tokenMask, int maxDist, IntList outWordIds) {
-        int minLen = Math.max(1, tokenLen - maxDist), maxLen = Math.min(maxWordLen, tokenLen + maxDist);
+        int minLen = Math.max(1, tokenLen - maxDist);
+        int maxLen = Math.min(maxWordLen, tokenLen + maxDist);
         int[] scratch = maxDist > 1 ? new int[(maxLen + 1) * 3] : null;
         for (int len = minLen; len <= maxLen; len++) {
             for (WordEntry e : wordsByLen[len]) {
@@ -569,6 +640,10 @@ public final class BeatmapSearchIndex {
                 }
             }
         }
+        collectPrefixFuzzyMatches(token, tokenLen, tokenMask, maxDist, outWordIds);
+    }
+
+    private void collectPrefixFuzzyMatches(String token, int tokenLen, long tokenMask, int maxDist, IntList outWordIds) {
         // Prefix-fuzzy match against longer words (<= 1 edit in leading tokenLen or tokenLen+1 chars).
         for (int len = tokenLen + maxDist + 1; len <= maxWordLen; len++) {
             for (WordEntry e : wordsByLen[len]) {
@@ -582,7 +657,8 @@ public final class BeatmapSearchIndex {
     }
 
     private static String cleanPiece(String piece) {
-        int start = 0, end = piece.length();
+        int start = 0;
+        int end = piece.length();
         while (start < end && OUTER_PUNCTUATION.indexOf(piece.charAt(start)) >= 0) {
             start++;
         }

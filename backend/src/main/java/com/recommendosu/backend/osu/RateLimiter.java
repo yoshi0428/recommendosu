@@ -18,10 +18,13 @@ public final class RateLimiter {
     );
 
     private final int burst;
-    private final double intervalSeconds, backgroundIdleSeconds;
+    private final double intervalSeconds;
+    private final double backgroundIdleSeconds;
     private final DoubleSupplier clock;
     private final DoubleConsumer sleeper;
-    private double tokens, updatedSec, lastForegroundSec = Double.NEGATIVE_INFINITY;
+    private double tokens;
+    private double updatedSec;
+    private double lastForegroundSec = Double.NEGATIVE_INFINITY;
 
     /**
      * Creates a rate limiter backed by {@link System#nanoTime()} and {@link Thread#sleep(long)}.

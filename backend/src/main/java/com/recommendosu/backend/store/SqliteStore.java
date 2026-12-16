@@ -93,8 +93,9 @@ public final class SqliteStore {
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("PRAGMA journal_mode=WAL");
                 for (String ddl : SCHEMA_DDL) {
-                    stmt.executeUpdate(ddl);
+                    stmt.addBatch(ddl);
                 }
+                stmt.executeBatch();
             }
         });
     }
@@ -261,20 +262,28 @@ public final class SqliteStore {
     public <T> T inTransaction(SqlCallback<T> work) {
         try (Connection conn = connect(false)) {
             conn.setAutoCommit(false);
-            try {
-                T result = work.apply(conn);
-                conn.commit();
-                return result;
-            } catch (Throwable failure) {
-                try {
-                    conn.rollback();
-                } catch (SQLException rollbackEx) {
-                    failure.addSuppressed(rollbackEx);
-                }
-                throw failure;
-            }
+            return executeTransaction(conn, work);
         } catch (SQLException e) {
             throw new StoreException("SQLite transaction failed", e);
+        }
+    }
+
+    private static <T> T executeTransaction(Connection conn, SqlCallback<T> work) throws SQLException {
+        try {
+            T result = work.apply(conn);
+            conn.commit();
+            return result;
+        } catch (Exception failure) {
+            rollbackQuietly(conn, failure);
+            throw failure;
+        }
+    }
+
+    private static void rollbackQuietly(Connection conn, Exception failure) {
+        try {
+            conn.rollback();
+        } catch (SQLException rollbackEx) {
+            failure.addSuppressed(rollbackEx);
         }
     }
 

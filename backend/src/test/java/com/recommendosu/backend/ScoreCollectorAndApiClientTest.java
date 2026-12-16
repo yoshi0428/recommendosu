@@ -1,8 +1,7 @@
 package com.recommendosu.backend;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.core.ScoreCollector;
-import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.RateLimiter;
 import com.recommendosu.backend.store.ScoreRepository;
@@ -53,8 +52,10 @@ class ScoreCollectorAndApiClientTest {
         assertEquals("", rec2.mods());
         assertNull(rec2.pp());
 
-        assertThrows(IllegalArgumentException.class, () -> ScoreCollector.normalizeScore(json("{\"id\":1,\"beatmap\":{\"id\":10}}"), "top"));
-        assertThrows(IllegalArgumentException.class, () -> ScoreCollector.normalizeScore(json("{\"id\":1,\"user_id\":10}"), "top"));
+        JsonNode missingUser = json("{\"id\":1,\"beatmap\":{\"id\":10}}");
+        JsonNode missingBeatmap = json("{\"id\":1,\"user_id\":10}");
+        assertThrows(IllegalArgumentException.class, () -> ScoreCollector.normalizeScore(missingUser, "top"));
+        assertThrows(IllegalArgumentException.class, () -> ScoreCollector.normalizeScore(missingBeatmap, "top"));
     }
 
     @Test
@@ -79,7 +80,7 @@ class ScoreCollectorAndApiClientTest {
     @Test
     void fetchPaginatedRequestsRemainderAndStopsOnShortPage() {
         List<Map<String, String>> seenParams = new ArrayList<>();
-        OsuApiClient api = fakeApi(false, (ep, params) -> {
+        OsuApiClient api = fakeApi(false, (_, params) -> {
             seenParams.add(params);
             int limit = Integer.parseInt(params.get("limit")), offset = Integer.parseInt(params.get("offset"));
             int count = offset == 0 ? limit : Math.min(limit, 25);
@@ -158,7 +159,7 @@ class ScoreCollectorAndApiClientTest {
         try (TestCatalogBuilder db = new TestCatalogBuilder(tempDir)) {
             db.addBeatmap(100, 5.0, 180.0);
             ScoreCollector collector = new ScoreCollector(db.scores, db.loadTable());
-            OsuApiClient api = fakeApi(false, (endpoint, params) -> {
+            OsuApiClient api = fakeApi(false, (endpoint, _) -> {
                 if (endpoint.contains("/999/")) {
                     throw new OsuApiClient.OsuApiNotFoundException("404");
                 }

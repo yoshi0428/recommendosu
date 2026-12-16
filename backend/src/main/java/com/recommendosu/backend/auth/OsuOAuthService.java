@@ -1,6 +1,6 @@
 package com.recommendosu.backend.auth;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.store.SessionTokenRepository;
@@ -36,6 +36,8 @@ public class OsuOAuthService {
     private static final long DEFAULT_TOKEN_TTL_SECONDS = 3600L;
     private static final Duration TOKEN_REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final int HTTP_BAD_GATEWAY = 502;
+    private static final String PARAM_GRANT_TYPE = "grant_type";
+    private static final String PARAM_REFRESH_TOKEN = "refresh_token";
 
     private record CachedAppToken(String token, Instant expiresAt) {
         boolean isValidAt(Instant now) {
@@ -119,7 +121,7 @@ public class OsuOAuthService {
     public TokenPayload exchangeCodeForToken(String code) {
         requireOAuthConfig();
         return parseTokenPayload(requestToken(Map.of(
-                "code", code, "grant_type", "authorization_code", "redirect_uri", config.osuRedirectUri())), "");
+                "code", code, PARAM_GRANT_TYPE, "authorization_code", "redirect_uri", config.osuRedirectUri())), "");
     }
 
     /**
@@ -132,7 +134,7 @@ public class OsuOAuthService {
      */
     public TokenPayload refreshAccessToken(String refreshToken) {
         requireOAuthConfig();
-        return parseTokenPayload(requestToken(Map.of("refresh_token", refreshToken, "grant_type", "refresh_token")), refreshToken);
+        return parseTokenPayload(requestToken(Map.of(PARAM_REFRESH_TOKEN, refreshToken, PARAM_GRANT_TYPE, PARAM_REFRESH_TOKEN)), refreshToken);
     }
 
     /**
@@ -184,7 +186,7 @@ public class OsuOAuthService {
             if (!config.hasClientCredentials()) {
                 throw new IllegalStateException("Missing OSU_CLIENT_ID or OSU_CLIENT_SECRET");
             }
-            TokenPayload payload = parseTokenPayload(requestToken(Map.of("grant_type", "client_credentials", "scope", "public")), "");
+            TokenPayload payload = parseTokenPayload(requestToken(Map.of(PARAM_GRANT_TYPE, "client_credentials", "scope", "public")), "");
             cachedAppToken = new CachedAppToken(payload.accessToken(), now.plus(payload.expiresIn()).minus(TOKEN_EXPIRY_BUFFER));
             log.info("Authenticated with osu! API (client credentials).");
         }
@@ -211,7 +213,9 @@ public class OsuOAuthService {
         try {
             HttpResponse<String> response = OsuApiClient.SHARED_HTTP.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.error("Token request failed ({}): {}", response.statusCode(), response.body());
+                if (log.isErrorEnabled()) {
+                    log.error("Token request failed ({}): {}", response.statusCode(), response.body());
+                }
                 throw new OsuApiClient.OsuApiException(response.statusCode(), "Failed to communicate with osu!.");
             }
             return JsonSupport.MAPPER.readTree(response.body());
@@ -227,9 +231,9 @@ public class OsuOAuthService {
         if (json == null || !json.hasNonNull("access_token")) {
             throw new OsuApiClient.OsuApiException(HTTP_BAD_GATEWAY, "osu! token response missing access_token");
         }
-        String refresh = json.hasNonNull("refresh_token") ? json.get("refresh_token").asText() : fallbackRefresh;
+        String refresh = json.hasNonNull(PARAM_REFRESH_TOKEN) ? json.get(PARAM_REFRESH_TOKEN).asString() : fallbackRefresh;
         long expiresIn = json.hasNonNull("expires_in") ? json.get("expires_in").asLong() : DEFAULT_TOKEN_TTL_SECONDS;
-        return new TokenPayload(json.get("access_token").asText(), refresh, Duration.ofSeconds(expiresIn));
+        return new TokenPayload(json.get("access_token").asString(), refresh, Duration.ofSeconds(expiresIn));
     }
 
     private void requireOAuthConfig() {

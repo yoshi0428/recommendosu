@@ -10,6 +10,22 @@ import java.util.List;
 /** Persistence for normalized player osu! scores ({@code scores} table in {@code app.db}). */
 @Repository
 public class ScoreRepository {
+    private static final String UPSERT_SCORES_SQL = """
+            INSERT INTO scores (
+                score_id, player_id, beatmap_id, status, score, max_combo,
+                accuracy, pp, rank, mods, created_at, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(score_id) DO UPDATE SET
+                status = excluded.status, score = excluded.score, max_combo = excluded.max_combo,
+                accuracy = excluded.accuracy, pp = excluded.pp, rank = excluded.rank,
+                mods = excluded.mods, created_at = excluded.created_at,
+                source = CASE
+                    WHEN scores.source = excluded.source THEN scores.source
+                    WHEN scores.source IS NULL OR scores.source = '' THEN excluded.source
+                    WHEN excluded.source IS NULL OR excluded.source = '' THEN scores.source
+                    ELSE 'top,recent'
+                END""";
+
     private final SqliteStore store;
 
     /**
@@ -75,7 +91,9 @@ public class ScoreRepository {
     }
 
     private static PlayerScore mapPlayerScore(ResultSet rs) throws SQLException {
-        String beatmapId = rs.getString(1), mods = rs.getString(2), source = rs.getString(3);
+        String beatmapId = rs.getString(1);
+        String mods = rs.getString(2);
+        String source = rs.getString(3);
         double rawPp = rs.getDouble(4);
         Double pp = rs.wasNull() ? null : rawPp;
         return new PlayerScore(beatmapId, mods, source, pp, rs.getString(5), rs.getString(6));
@@ -93,21 +111,7 @@ public class ScoreRepository {
             return;
         }
         store.inTransaction(conn -> {
-            try (PreparedStatement ps = conn.prepareStatement("""
-                    INSERT INTO scores (
-                        score_id, player_id, beatmap_id, status, score, max_combo,
-                        accuracy, pp, rank, mods, created_at, source
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(score_id) DO UPDATE SET
-                        status = excluded.status, score = excluded.score, max_combo = excluded.max_combo,
-                        accuracy = excluded.accuracy, pp = excluded.pp, rank = excluded.rank,
-                        mods = excluded.mods, created_at = excluded.created_at,
-                        source = CASE
-                            WHEN scores.source = excluded.source THEN scores.source
-                            WHEN scores.source IS NULL OR scores.source = '' THEN excluded.source
-                            WHEN excluded.source IS NULL OR excluded.source = '' THEN scores.source
-                            ELSE 'top,recent'
-                        END""")) {
+            try (PreparedStatement ps = conn.prepareStatement(UPSERT_SCORES_SQL)) {
                 for (ScoreRecord r : records) {
                     SqliteStore.bindArgs(ps, r.scoreId(), r.playerId(), r.beatmapId(), r.status(),
                             r.score(), r.maxCombo(), r.accuracy(), r.pp(), r.rank(), r.mods(), r.createdAt(), r.source());

@@ -39,7 +39,7 @@ class FeedbackAndPlayedMapsTest {
     void feedbackLogPlayWindowFailedPlayAndCheckPlays() throws Exception {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
             VariantTable table = db.loadTable();
-            OsuApiClient api = fakeApi(true, (endpoint, params) -> {
+            OsuApiClient api = fakeApi(true, (_, params) -> {
                 if (!"0".equals(params.getOrDefault("offset", "0"))) {
                     return json("[]");
                 }
@@ -53,8 +53,10 @@ class FeedbackAndPlayedMapsTest {
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> api);
             long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
 
-            assertThrows(NoSuchElementException.class, () -> fb.logEvent(100L, new FeedbackEvent("open", "rec1", 999999L, 0, 100L, 0.8)));
-            assertThrows(IllegalArgumentException.class, () -> fb.logEvent(100L, new FeedbackEvent("bogus", "rec1", variant10Nm, 0, 100L, 0.8)));
+            FeedbackEvent missingVariant = new FeedbackEvent("open", "rec1", 999999L, 0, 100L, 0.8);
+            FeedbackEvent bogusEvent = new FeedbackEvent("bogus", "rec1", variant10Nm, 0, 100L, 0.8);
+            assertThrows(NoSuchElementException.class, () -> fb.logEvent(100L, missingVariant));
+            assertThrows(IllegalArgumentException.class, () -> fb.logEvent(100L, bogusEvent));
 
             fb.logEvent(100L, new FeedbackEvent("open", "rec1", variant10Nm, 0, 100L, 0.85));
             Instant now = Instant.now();
@@ -78,7 +80,7 @@ class FeedbackAndPlayedMapsTest {
     void feedbackFailedFetchDoesNotStopCheckPlays() throws Exception {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
             VariantTable table = db.loadTable();
-            OsuApiClient failingApi = fakeApi(true, (ep, params) -> { throw new OsuApiClient.OsuApiException(502, "boom"); });
+            OsuApiClient failingApi = fakeApi(true, (_, _) -> { throw new OsuApiClient.OsuApiException(502, "boom"); });
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> failingApi);
             long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
             fb.logEvent(100L, new FeedbackEvent("preview", "rec1", variant10Nm, 0, 100L, 0.8));
@@ -96,7 +98,7 @@ class FeedbackAndPlayedMapsTest {
         PlayedBeatmapRepository playedRepo = new PlayedBeatmapRepository(store);
 
         AtomicInteger calls = new AtomicInteger(0);
-        OsuApiClient api = fakeApi(true, (ep, params) -> {
+        OsuApiClient api = fakeApi(true, (_, params) -> {
             calls.incrementAndGet();
             if (Integer.parseInt(params.getOrDefault("offset", "0")) == 0) {
                 String items = IntStream.range(0, 100)
@@ -130,7 +132,7 @@ class FeedbackAndPlayedMapsTest {
         store.initialize();
         CountDownLatch done = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger(0);
-        OsuApiClient api = fakeApi(true, (endpoint, params) -> {
+        OsuApiClient api = fakeApi(true, (endpoint, _) -> {
             calls.incrementAndGet();
             if (endpoint.contains("/1/")) {
                 throw new OsuApiClient.OsuApiNotFoundException("missing");

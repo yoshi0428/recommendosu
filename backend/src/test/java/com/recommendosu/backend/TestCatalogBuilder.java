@@ -1,6 +1,6 @@
 package com.recommendosu.backend;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.RateLimiter;
@@ -74,12 +74,12 @@ public final class TestCatalogBuilder implements AutoCloseable {
         }
     }
 
-    public String addBeatmap(int id, double stars, double bpm) throws SQLException {
-        return addBeatmap(String.valueOf(id), stars, bpm, 9.0, 8.0, 4.0, "ranked", 2020,
+    public void addBeatmap(int id, double stars, double bpm) throws SQLException {
+        addBeatmap(String.valueOf(id), stars, bpm, 9.0, 8.0, 4.0, "ranked", 2020,
                 DEFAULT_MODS, new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, null, 120.0);
     }
 
-    public String addBeatmap(
+    public void addBeatmap(
             String beatmapId, double stars, Double bpm, double ar, double od, double cs,
             String status, int year, List<String> mods, double[] predictions, String title, double lengthSeconds
     ) throws SQLException {
@@ -89,50 +89,50 @@ public final class TestCatalogBuilder implements AutoCloseable {
             ps.executeUpdate();
         }
 
-        for (String mod : mods) {
-            ModEffect eff = MOD_EFFECTS.getOrDefault(mod, new ModEffect(1.0, 1.0, ""));
-            double vAr = switch (eff.kind()) {
-                case "hr" -> Math.min(10.0, ar * 1.4);
-                case "dt" -> Math.min(11.0, ar + 1.3);
-                case "ez" -> ar * 0.5;
-                default -> ar;
-            };
-            double vOd = switch (eff.kind()) {
-                case "hr" -> Math.min(10.0, od * 1.4);
-                case "dt" -> Math.min(11.0, od + 1.5);
-                case "ez" -> od * 0.5;
-                default -> od;
-            };
-            double vStars = stars * eff.starMult(), vPp = 20.0 * vStars * vStars;
-            Double vBpm = bpm == null ? null : bpm * eff.clock();
+        try (PreparedStatement insertVariant = conn.prepareStatement("""
+                        INSERT INTO beatmap_variants (
+                            beatmap_id, beatmapset_id, mods, year, status, hp_drain, circle_size, od, ar, star_rating,
+                            max_combo, bpm, length_seconds, object_count, pp, pp_aim, pp_speed, pp_acc, pp_flashlight
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        Statement.RETURN_GENERATED_KEYS);
+             PreparedStatement insertPrediction = conn.prepareStatement(
+                        "INSERT INTO variant_predictions VALUES (?, ?, ?, ?, ?, ?)")) {
+            for (String mod : mods) {
+                ModEffect eff = MOD_EFFECTS.getOrDefault(mod, new ModEffect(1.0, 1.0, ""));
+                double vAr = switch (eff.kind()) {
+                    case "hr" -> Math.min(10.0, ar * 1.4);
+                    case "dt" -> Math.min(11.0, ar + 1.3);
+                    case "ez" -> ar * 0.5;
+                    default -> ar;
+                };
+                double vOd = switch (eff.kind()) {
+                    case "hr" -> Math.min(10.0, od * 1.4);
+                    case "dt" -> Math.min(11.0, od + 1.5);
+                    case "ez" -> od * 0.5;
+                    default -> od;
+                };
+                double vStars = stars * eff.starMult();
+                double vPp = 20.0 * vStars * vStars;
+                Double vBpm = bpm == null ? null : bpm * eff.clock();
 
-            long variantId;
-            try (PreparedStatement ps = conn.prepareStatement("""
-                    INSERT INTO beatmap_variants (
-                        beatmap_id, beatmapset_id, mods, year, status, hp_drain, circle_size, od, ar, star_rating,
-                        max_combo, bpm, length_seconds, object_count, pp, pp_aim, pp_speed, pp_acc, pp_flashlight
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    Statement.RETURN_GENERATED_KEYS)) {
-                bind(ps, beatmapId, setId, mod, year, status, 5.0, cs, vOd, vAr, vStars,
+                long variantId;
+                bind(insertVariant, beatmapId, setId, mod, year, status, 5.0, cs, vOd, vAr, vStars,
                         700, vBpm, lengthSeconds / eff.clock(), 500, vPp, vPp * 0.45, vPp * 0.35, vPp * 0.20, 0.0);
-                ps.executeUpdate();
-                try (ResultSet keys = ps.getGeneratedKeys()) {
+                insertVariant.executeUpdate();
+                try (ResultSet keys = insertVariant.getGeneratedKeys()) {
                     keys.next();
                     variantId = keys.getLong(1);
                 }
-            }
-            if ("NM".equals(mod) && predictions != null) {
-                try (PreparedStatement ps = conn.prepareStatement("INSERT INTO variant_predictions VALUES (?, ?, ?, ?, ?, ?)")) {
-                    ps.setLong(1, variantId);
+                if ("NM".equals(mod) && predictions != null) {
+                    insertPrediction.setLong(1, variantId);
                     for (int i = 0; i < 5; i++) {
-                        if (Double.isNaN(predictions[i])) ps.setNull(i + 2, Types.REAL);
-                        else ps.setDouble(i + 2, predictions[i]);
+                        if (Double.isNaN(predictions[i])) insertPrediction.setNull(i + 2, Types.REAL);
+                        else insertPrediction.setDouble(i + 2, predictions[i]);
                     }
-                    ps.executeUpdate();
+                    insertPrediction.executeUpdate();
                 }
             }
         }
-        return beatmapId;
     }
 
     public void addScore(long playerId, String beatmapId, String mods, String source, Double pp, String createdAt, String rank) {
@@ -169,7 +169,7 @@ public final class TestCatalogBuilder implements AutoCloseable {
     }
 
     public static OsuApiClient fakeApi(boolean lowPriority, BiFunction<String, Map<String, String>, JsonNode> handler) {
-        return new OsuApiClient("tok", lowPriority, new RateLimiter(10, 0.0, 0.0), OsuApiClient.API_BASE, s -> {}) {
+        return new OsuApiClient("tok", lowPriority, new RateLimiter(10, 0.0, 0.0), OsuApiClient.API_BASE, _ -> {}) {
             @Override
             public JsonNode get(String endpoint, Map<String, String> params) {
                 return handler.apply(endpoint, params);
@@ -178,11 +178,7 @@ public final class TestCatalogBuilder implements AutoCloseable {
     }
 
     public static JsonNode json(String raw) {
-        try {
-            return JsonSupport.MAPPER.readTree(raw);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+        return JsonSupport.MAPPER.readTree(raw);
     }
 
     public static void respondJson(HttpExchange ex, int status, String body) throws IOException {

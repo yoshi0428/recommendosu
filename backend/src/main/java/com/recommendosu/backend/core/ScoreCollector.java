@@ -1,6 +1,6 @@
 package com.recommendosu.backend.core;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.store.ScoreRepository;
 import org.slf4j.Logger;
@@ -53,7 +53,8 @@ public class ScoreCollector {
     }
 
     private void markRefreshed(long playerId) {
-        long now = System.nanoTime(), ttl = SCORE_REFRESH_INTERVAL.toNanos();
+        long now = System.nanoTime();
+        long ttl = SCORE_REFRESH_INTERVAL.toNanos();
         lastRefreshedNanos.put(playerId, now);
         lastRefreshedNanos.entrySet().removeIf(e -> (now - e.getValue()) >= ttl);
     }
@@ -115,7 +116,7 @@ public class ScoreCollector {
                     "limit", String.valueOf(pageSize), "offset", String.valueOf(fetched.size()),
                     "include_fails", "1", "mode", "osu"));
             if (page == null || !page.isArray()) {
-                break;
+                return fetched;
             }
             page.forEach(fetched::add);
             if (page.size() < pageSize) {
@@ -155,13 +156,15 @@ public class ScoreCollector {
                     modsJoined.append(',');
                 }
                 JsonNode m = modsNode.get(i);
-                modsJoined.append(m.isObject() && m.has("acronym") ? m.get("acronym").asText() : m.asText());
+                modsJoined.append(m.isObject() && m.has("acronym") ? m.get("acronym").asString() : m.asString());
             }
         }
 
         return new ScoreRepository.ScoreRecord(
-                score.get("id").asText(), playerId, beatmap.get("id").asText(),
-                textOrNull(beatmap, "status"), longOrNull(score, "score"), intOrNull(score, "max_combo"),
+                score.get("id").asString(), playerId, beatmap.get("id").asString(),
+                textOrNull(beatmap, "status"),
+                score.hasNonNull("score") ? score.get("score").asLong() : null,
+                score.hasNonNull("max_combo") ? score.get("max_combo").asInt() : null,
                 doubleOrNull(score, "accuracy"), doubleOrNull(score, "pp"), textOrNull(score, "rank"),
                 modsJoined.toString(), textOrNull(score, "created_at"), source);
     }
@@ -210,22 +213,18 @@ public class ScoreCollector {
      *
      * @param api osu! API v2 client
      * @param playerId osu! numeric user ID
-     * @return count of catalog-matched score records upserted
      * @throws PlayerNotFoundException if osu! returns HTTP 404
      * @throws OsuApiClient.OsuApiException on upstream API errors
      */
-    public int updatePlayerScores(OsuApiClient api, long playerId) {
+    public void updatePlayerScores(OsuApiClient api, long playerId) {
         FetchedScores fetched = fetchPlayerScores(api, playerId, DEFAULT_LIMIT);
         int stored = storePlayerScores(fetched.topScores(), fetched.recentScores());
         markRefreshed(playerId);
         log.info("Player {}: {} top scores, {} recent scores, {} records processed.",
                 playerId, fetched.topScores().size(), fetched.recentScores().size(), stored);
-        return stored;
     }
 
-    private static String textOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asText() : null; }
-    private static Long longOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asLong() : null; }
-    private static Integer intOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asInt() : null; }
+    private static String textOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asString() : null; }
     private static Double doubleOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asDouble() : null; }
 
     /** Raised when osu! API v2 returns HTTP 404 while fetching scores for a player ID. */

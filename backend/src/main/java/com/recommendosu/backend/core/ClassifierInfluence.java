@@ -38,10 +38,7 @@ public final class ClassifierInfluence {
         }
         double[] totals = new double[NM_COUNT];
         for (ScoreRepository.PlayerScore score : playerScores) {
-            if (score.isFail() || score.beatmapId() == null) {
-                continue;
-            }
-            Integer code = table.beatmapCodeById.get(score.beatmapId());
+            Integer code = (score.isFail() || score.beatmapId() == null) ? null : table.beatmapCodeById.get(score.beatmapId());
             // Preference estimation requires all 5 NM probabilities so partial rows do not skew shares.
             if (code == null || !table.hasCompleteNmPrediction[code]) {
                 continue;

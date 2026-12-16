@@ -115,15 +115,19 @@ final class VariantTableCache {
             }
 
             moveAtomically(tmp, target);
-            log.info("Saved binary catalog cache {} ({} MB) in {}s",
-                    target.getFileName(), Files.size(target) / (1024L * 1024L),
-                    String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+            if (log.isInfoEnabled()) {
+                log.info("Saved binary catalog cache {} ({} MB) in {}s",
+                        target.getFileName(), Files.size(target) / (1024L * 1024L),
+                        String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+            }
             return true;
         } catch (IOException e) {
             log.warn("Could not write catalog cache {}: {}", target, e.getMessage());
             try {
                 Files.deleteIfExists(tmp);
-            } catch (IOException ignored) {}
+            } catch (IOException _) {
+                // Best-effort cleanup of partially written temp file.
+            }
             return false;
         }
     }
@@ -151,7 +155,8 @@ final class VariantTableCache {
                     log.info("Catalog cache {} invalidated; rebuilding from SQLite.", cachePath.getFileName());
                     return null;
                 }
-                int rows = header.rowCount(), bms = header.beatmapCount();
+                int rows = header.rowCount();
+                int bms = header.beatmapCount();
                 long batch2Off = HEADER_BYTES + rows * BATCH1_ROW_BYTES;
                 long batch3Off = batch2Off + rows * BATCH2_ROW_BYTES;
                 long metaOff = batch3Off + bms * BATCH3_BM_BYTES;
@@ -162,8 +167,10 @@ final class VariantTableCache {
                 }
 
                 VariantTable table = readMappedTable(seg, rows, bms, batch2Off, batch3Off, metaOff, (int) header.metadataBytes());
-                log.info("Loaded {} variants ({} beatmaps) + search index from mmap binary cache in {}s",
-                        rows, bms, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+                if (log.isInfoEnabled()) {
+                    log.info("Loaded {} variants ({} beatmaps) + search index from mmap binary cache in {}s",
+                            rows, bms, String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+                }
                 return table;
             }
         } catch (Exception e) {
@@ -176,14 +183,28 @@ final class VariantTableCache {
             MemorySegment seg, int rows, int bms, long batch2Off, long batch3Off, long metaOff, int metaLen
     ) throws IOException {
         long[] variantIds = new long[rows];
-        int[] beatmapCodes = new int[rows], beatmapsetCodes = new int[rows], maxCombo = new int[rows], objectCount = new int[rows];
-        byte[] modCodes = new byte[rows], statusCodes = new byte[rows];
+        int[] beatmapCodes = new int[rows];
+        int[] beatmapsetCodes = new int[rows];
+        int[] maxCombo = new int[rows];
+        int[] objectCount = new int[rows];
+        byte[] modCodes = new byte[rows];
+        byte[] statusCodes = new byte[rows];
         short[] year = new short[rows];
-        float[] hpDrain = new float[rows], circleSize = new float[rows], od = new float[rows], ar = new float[rows];
-        float[] starRating = new float[rows], bpm = new float[rows], lengthSeconds = new float[rows];
-        float[] pp = new float[rows], ppAim = new float[rows], ppSpeed = new float[rows], ppAcc = new float[rows], ppFlashlight = new float[rows];
+        float[] hpDrain = new float[rows];
+        float[] circleSize = new float[rows];
+        float[] od = new float[rows];
+        float[] ar = new float[rows];
+        float[] starRating = new float[rows];
+        float[] bpm = new float[rows];
+        float[] lengthSeconds = new float[rows];
+        float[] pp = new float[rows];
+        float[] ppAim = new float[rows];
+        float[] ppSpeed = new float[rows];
+        float[] ppAcc = new float[rows];
+        float[] ppFlashlight = new float[rows];
         double[][] nmPreds = new double[bms][NM_COUNT];
-        boolean[] hasPred = new boolean[bms], hasComplete = new boolean[bms];
+        boolean[] hasPred = new boolean[bms];
+        boolean[] hasComplete = new boolean[bms];
         int[] nmRows = new int[bms];
 
         var batch1 = CompletableFuture.runAsync(() -> new SegmentCursor(seg, HEADER_BYTES)
@@ -221,7 +242,7 @@ final class VariantTableCache {
     private static void moveAtomically(Path source, Path target) throws IOException {
         try {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException atomicUnsupported) {
+        } catch (IOException _) {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
@@ -257,7 +278,9 @@ final class VariantTableCache {
 
     private static MetaPayload deserializeMetadata(byte[] metaBytes, int bms) throws IOException {
         try (var in = new DataInputStream(new BufferedInputStream(new ByteArrayInputStream(metaBytes), STREAM_BUFFER_BYTES))) {
-            int setCount = in.readInt(), modCount = in.readInt(), statusCount = in.readInt();
+            int setCount = in.readInt();
+            int modCount = in.readInt();
+            int statusCount = in.readInt();
             String[] beatmapIds = BeatmapSearchIndex.readStringArray(in, bms);
             String[] beatmapsetIds = BeatmapSearchIndex.readStringArray(in, setCount);
             String[] modNames = BeatmapSearchIndex.readStringArray(in, modCount);
@@ -276,7 +299,7 @@ final class VariantTableCache {
                 stds[i] = in.readDouble();
             }
             BeatmapSearchIndex searchIndex = BeatmapSearchIndex.readFrom(in);
-            Map<String, Integer> bmIdx = new HashMap<>(bms * 2);
+            Map<String, Integer> bmIdx = HashMap.newHashMap(bms);
             for (int i = 0; i < bms; i++) {
                 bmIdx.put(beatmapIds[i], i);
             }
@@ -297,7 +320,9 @@ final class VariantTableCache {
             if (Files.getAttribute(resolved, "unix:ino") instanceof Number n) {
                 inode = n.longValue();
             }
-        } catch (UnsupportedOperationException | IllegalArgumentException | IOException ignored) {}
+        } catch (UnsupportedOperationException | IllegalArgumentException | IOException _) {
+            // POSIX inode attribute is unavailable on this filesystem; fall back to 0.
+        }
         return new DbFingerprint(attrs.size(), mtimeNs, inode);
     }
 
@@ -350,7 +375,7 @@ final class VariantTableCache {
         private SegmentCursor copyTo(Object array, ValueLayout layout, int len) {
             if (len > 0) {
                 MemorySegment.copy(array, 0, seg, layout, off, len);
-                off += (long) len * layout.byteSize();
+                off += len * layout.byteSize();
             }
             return this;
         }
@@ -358,7 +383,7 @@ final class VariantTableCache {
         private SegmentCursor copyFrom(Object array, ValueLayout layout, int len) {
             if (len > 0) {
                 MemorySegment.copy(seg, layout, off, array, 0, len);
-                off += (long) len * layout.byteSize();
+                off += len * layout.byteSize();
             }
             return this;
         }

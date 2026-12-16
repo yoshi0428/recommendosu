@@ -18,7 +18,6 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
@@ -84,18 +83,16 @@ public class RecommendController {
             summary = "Generate recommendations",
             description = "Runs the recommendation pipeline for the target player (defaulting to the signed-in user), caches the full ranked list, and returns the first 1,000 results. Returns 204 if cancelled mid-flight."
     )
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Recommendations generated and cached"),
-            @ApiResponse(responseCode = "204", description = "Request was cancelled via /cancel before completion"),
-            @ApiResponse(responseCode = "400", description = "Missing X-Recommendation-Id header or invalid settings", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "401", description = "Missing/expired session or revoked osu! OAuth token", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Target osu! player not found", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Recommendations generated and cached")
+    @ApiResponse(responseCode = "204", description = "Request was cancelled via /cancel before completion")
+    @ApiResponse(responseCode = "400", description = "Missing X-Recommendation-Id header or invalid settings", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Missing/expired session or revoked osu! OAuth token", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Target osu! player not found", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PostMapping("/recommend")
     public ResponseEntity<RecommendationResponse> recommend(
-            @RequestBody(required = false) RecommendationSettings body,
             @CurrentPlayer AuthenticatedPlayer player,
+            @RequestBody(required = false) RecommendationSettings body,
             @Parameter(description = "Client-generated unique ID used for cancellation and pagination", required = true)
             @RequestHeader(name = HEADER_RECOMMENDATION_ID, required = false) String recommendationId
     ) {
@@ -113,13 +110,16 @@ public class RecommendController {
                     settings, player.sessionId(), player.playerId(), updateScoresOnline, cancelFlag,
                     Objects.equals(settings.playerId, player.playerId())
             );
-        } catch (ContentSimilarity.CancellationException cancelled) {
+        } catch (ContentSimilarity.CancellationException _) {
+            rows = null;
+        } finally {
+            recommenderService.removeCancellation(recommendationId);
+        }
+        if (rows == null) {
             return ResponseEntity.noContent()
                     .header(HEADER_RECOMMENDATION_CANCELLED, "true")
                     .header(HEADER_RECOMMENDATION_ID, recommendationId)
                     .build();
-        } finally {
-            recommenderService.removeCancellation(recommendationId);
         }
         resultCache.store(recommendationId, Long.toString(player.playerId()), rows);
         return ResponseEntity.ok(new RecommendationResponse(recommendationId, settings.playerId, rows.size(), 0, rows.slice(0, DEFAULT_PAGE_SIZE)));
@@ -140,12 +140,10 @@ public class RecommendController {
             summary = "Fetch cached recommendation page",
             description = "Returns a paginated slice of a cached recommendation run, optionally filtered by a fuzzy beatmap metadata search query."
     )
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Page returned"),
-            @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Recommendation expired or owned by another player", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "422", description = "Invalid offset, limit, or query exceeding 200 characters", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Page returned")
+    @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Recommendation expired or owned by another player", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "422", description = "Invalid offset, limit, or query exceeding 200 characters", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping("/recommend/{recommendationId}/page")
     public RecommendationPageResponse recommendPage(
             @Parameter(description = "Recommendation run ID") @PathVariable("recommendationId") String recommendationId,
@@ -156,7 +154,7 @@ public class RecommendController {
     ) {
         validatePageRequest(offset, limit, MAX_PAGE_SIZE);
         if (query != null && query.length() > MAX_SEARCH_QUERY_LENGTH) {
-            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_ENTITY, "Search query exceeds " + MAX_SEARCH_QUERY_LENGTH + " characters.");
+            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_CONTENT, "Search query exceeds " + MAX_SEARCH_QUERY_LENGTH + " characters.");
         }
         ResultCache.PageResult page = resultCache.getPage(recommendationId, Long.toString(playerId), query, offset, limit);
         if (page == null) {
@@ -173,14 +171,12 @@ public class RecommendController {
      * @return cancellation acknowledgement indicating whether an active request was found
      */
     @Operation(summary = "Cancel in-flight recommendation", description = "Marks an active recommendation request as cancelled so its scoring loop aborts early.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Cancellation status returned"),
-            @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Cancellation status returned")
+    @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PostMapping("/recommend/{recommendationId}/cancel")
     public CancelResponse cancel(
             @Parameter(description = "ID of the in-flight recommendation request") @PathVariable("recommendationId") String recommendationId,
-            @CurrentPlayer long playerId /* enforces session auth */
+            @CurrentPlayer @SuppressWarnings("unused") long playerId /* enforces session auth */
     ) {
         return new CancelResponse(recommendationId, recommenderService.cancel(recommendationId));
     }
@@ -194,24 +190,22 @@ public class RecommendController {
      * @return {@code 204 No Content} once stored
      */
     @Operation(summary = "Log implicit feedback", description = "Records a user interaction (details, preview, or open) with a recommended beatmap variant.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "204", description = "Feedback event recorded"),
-            @ApiResponse(responseCode = "400", description = "Invalid feedback payload", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Referenced variant_id does not exist in the catalog", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "204", description = "Feedback event recorded")
+    @ApiResponse(responseCode = "400", description = "Invalid feedback payload", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Referenced variant_id does not exist in the catalog", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PostMapping("/feedback")
-    public ResponseEntity<Void> feedback(@RequestBody FeedbackEvent event, @CurrentPlayer long playerId) {
+    public ResponseEntity<Void> feedback(@CurrentPlayer long playerId, @RequestBody FeedbackEvent event) {
         feedbackService.logEvent(playerId, event);
         return ResponseEntity.noContent().build();
     }
 
     static void validatePageRequest(int offset, int limit, int maxPageSize) {
         if (offset < 0) {
-            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_ENTITY, "offset must be >= 0");
+            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_CONTENT, "offset must be >= 0");
         }
         if (limit < 1 || limit > maxPageSize) {
-            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_ENTITY, "limit must be between 1 and " + maxPageSize);
+            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_CONTENT, "limit must be between 1 and " + maxPageSize);
         }
     }
 }

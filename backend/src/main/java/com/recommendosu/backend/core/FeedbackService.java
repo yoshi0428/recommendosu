@@ -1,6 +1,6 @@
 package com.recommendosu.backend.core;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
@@ -107,7 +107,8 @@ public class FeedbackService {
      */
     public void checkPlays(Instant now) {
         // Polling between 20h and 24h captures plays before osu!'s 24h /scores/recent endpoint expires them.
-        Instant windowStart = now.minus(RECENT_SCORES_WINDOW), windowEnd = now.minus(CHECK_DELAY);
+        Instant windowStart = now.minus(RECENT_SCORES_WINDOW);
+        Instant windowEnd = now.minus(CHECK_DELAY);
         List<Long> duePlayers = feedbackRepo.findDueFeedbackPlayers(windowStart, windowEnd);
         if (!duePlayers.isEmpty()) {
             OsuApiClient api = backgroundApiSupplier.get();

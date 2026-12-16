@@ -154,7 +154,7 @@ public class RecommenderService {
         }
         try {
             concurrency.acquire();
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             throw new ContentSimilarity.CancellationException();
         }
@@ -168,7 +168,7 @@ public class RecommenderService {
                         throw new IllegalStateException("OAuth service is not configured for score updates.");
                     }
                     // Use the user's OAuth token when fetching their own scores; use app credentials when querying another player.
-                    boolean queryingOwnAccount = sessionPlayerId != null && settings.playerId.equals(sessionPlayerId) && sessionId != null;
+                    boolean queryingOwnAccount = settings.playerId.equals(sessionPlayerId) && sessionId != null;
                     OsuApiClient api = queryingOwnAccount
                             ? apiClientFactory.forUserToken(oauthService.getAccessToken(sessionId))
                             : apiClientFactory.forApplication();

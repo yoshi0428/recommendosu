@@ -1,6 +1,6 @@
 package com.recommendosu.backend.web;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.auth.OsuOAuthService;
 import com.recommendosu.backend.config.OpenApiConfig;
 import com.recommendosu.backend.config.RecommendOsuProperties;
@@ -15,7 +15,6 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpHeaders;
@@ -90,11 +89,9 @@ public class AuthController {
      * @throws ApiHttpException with {@code 400 Bad Request} when parameters are missing, invalid, or expired
      */
     @Operation(summary = "Handle osu! OAuth2 callback", description = "Exchanges the authorization code for tokens, creates a 30-day HTTP-only session cookie, and redirects to '/'.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "302", description = "Authenticated; redirects to '/' with session_id cookie set"),
-            @ApiResponse(responseCode = "400", description = "OAuth error, missing code/state, or expired CSRF state", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "302", description = "Authenticated; redirects to '/' with session_id cookie set")
+    @ApiResponse(responseCode = "400", description = "OAuth error, missing code/state, or expired CSRF state", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping("/osu/callback")
     public ResponseEntity<Void> osuCallback(
             @Parameter(description = "Authorization code returned by osu!") @RequestParam(name = "code", required = false) String code,
@@ -136,10 +133,8 @@ public class AuthController {
      */
     @Operation(summary = "Get current player", description = "Returns the osu! user ID bound to the current session_id cookie.")
     @SecurityRequirement(name = OpenApiConfig.SECURITY_SESSION_COOKIE)
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Authenticated player ID returned"),
-            @ApiResponse(responseCode = "401", description = "Missing, invalid, or expired session cookie", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Authenticated player ID returned")
+    @ApiResponse(responseCode = "401", description = "Missing, invalid, or expired session cookie", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping("/me")
     public AuthMeResponse currentPlayer(@CurrentPlayer long playerId) {
         return new AuthMeResponse(playerId);

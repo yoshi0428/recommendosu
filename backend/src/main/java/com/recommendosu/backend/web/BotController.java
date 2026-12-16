@@ -1,6 +1,6 @@
 package com.recommendosu.backend.web;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.cache.ResultCache;
 import com.recommendosu.backend.config.OpenApiConfig;
 import com.recommendosu.backend.config.RecommendOsuProperties;
@@ -22,7 +22,6 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
@@ -86,12 +85,10 @@ public class BotController {
      * @throws ApiHttpException with {@code 404 Not Found} if no osu!standard player matches
      */
     @Operation(summary = "Look up osu! player by username", description = "Queries osu! API v2 using the application token to resolve a username to its numeric player ID.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Player found"),
-            @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "osu! player not found", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Player found")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "osu! player not found", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping("/players/{username}")
     public BotPlayerResponse player(
             @Parameter(description = "osu! username") @PathVariable("username") String username
@@ -99,8 +96,8 @@ public class BotController {
         try {
             JsonNode user = apiClientFactory.forApplication()
                     .get("/users/" + OsuApiClient.encode(username) + "/osu", Map.of("key", "username"));
-            return new BotPlayerResponse(user.get("id").asLong(), user.get("username").asText());
-        } catch (OsuApiClient.OsuApiNotFoundException exc) {
+            return new BotPlayerResponse(user.get("id").asLong(), user.get("username").asString());
+        } catch (OsuApiClient.OsuApiNotFoundException _) {
             throw new ApiHttpException(HttpStatus.NOT_FOUND, "osu! player '" + username + "' was not found.");
         }
     }
@@ -116,14 +113,12 @@ public class BotController {
      * @throws ApiHttpException with {@code 400 Bad Request} if {@code player_id} is missing, or {@code 422} if {@code X-Discord-User-Id} is missing/non-numeric
      */
     @Operation(summary = "Generate recommendations for Discord bot", description = "Runs recommendations for player_id, caches results isolated to X-Discord-User-Id, and returns the first 50 rows.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Recommendations generated and cached"),
-            @ApiResponse(responseCode = "400", description = "Missing player_id or invalid settings", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Target osu! player not found", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "422", description = "Missing or non-numeric X-Discord-User-Id header", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Recommendations generated and cached")
+    @ApiResponse(responseCode = "400", description = "Missing player_id or invalid settings", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Target osu! player not found", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "422", description = "Missing or non-numeric X-Discord-User-Id header", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "502", description = "Failed to communicate with osu!", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PostMapping("/recommend")
     public RecommendationResponse recommend(
             @RequestBody(required = false) RecommendationSettings body,
@@ -154,12 +149,10 @@ public class BotController {
      * @throws ApiHttpException with {@code 422} on invalid header/bounds, or {@code 404} if expired or owned by another Discord user
      */
     @Operation(summary = "Fetch cached bot recommendation page", description = "Returns a paginated slice (up to 100 rows) of a cached Discord bot recommendation run.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Page returned"),
-            @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Recommendations expired or owned by another Discord user", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "422", description = "Invalid X-Discord-User-Id header, offset, or limit", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Page returned")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Recommendations expired or owned by another Discord user", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "422", description = "Invalid X-Discord-User-Id header, offset, or limit", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping("/recommend/{recommendationId}/page")
     public RecommendationPageResponse recommendPage(
             @Parameter(description = "Recommendation run ID") @PathVariable("recommendationId") String recommendationId,
@@ -185,11 +178,9 @@ public class BotController {
      * @throws ApiHttpException with {@code 404 Not Found} if the beatmap is absent from the catalog or lacks complete predictions
      */
     @Operation(summary = "Classify beatmap", description = "Returns precomputed NM1-NM5 skill slot probabilities for a ranked or loved osu!standard beatmap.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Classification returned"),
-            @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Beatmap not found in catalog or has no classifier prediction", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Classification returned")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Beatmap not found in catalog or has no classifier prediction", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping("/classify/{beatmapId}")
     public BotClassifyResponse classify(
             @Parameter(description = "Numeric osu! beatmap ID") @PathVariable("beatmapId") String beatmapId
@@ -214,11 +205,9 @@ public class BotController {
      * @throws ApiHttpException with {@code 404 Not Found} when no link exists
      */
     @Operation(summary = "Get linked osu! account", description = "Returns the osu! account linked to a Discord user ID.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Linked account returned"),
-            @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Discord user has no linked osu! account", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Linked account returned")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Discord user has no linked osu! account", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping("/links/{discordUserId}")
     public BotPlayerResponse getLink(
             @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId
@@ -235,11 +224,9 @@ public class BotController {
      * @return stored player link
      */
     @Operation(summary = "Set linked osu! account", description = "Creates or updates the osu! account linked to a Discord user ID.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Link saved"),
-            @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "422", description = "Malformed request body", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Link saved")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "422", description = "Malformed request body", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PutMapping("/links/{discordUserId}")
     public BotPlayerResponse setLink(
             @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId,
@@ -255,10 +242,8 @@ public class BotController {
      * @return deletion result indicating whether a row existed
      */
     @Operation(summary = "Delete linked osu! account", description = "Removes the stored osu! link for a Discord user ID.")
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Deletion result returned"),
-            @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    })
+    @ApiResponse(responseCode = "200", description = "Deletion result returned")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @DeleteMapping("/links/{discordUserId}")
     public BotLinkDeleteResponse deleteLink(
             @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId
@@ -268,12 +253,12 @@ public class BotController {
 
     private static long parseDiscordUserId(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_ENTITY, "Missing X-Discord-User-Id header.");
+            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_CONTENT, "Missing X-Discord-User-Id header.");
         }
         try {
             return Long.parseLong(raw.trim());
-        } catch (NumberFormatException exc) {
-            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid X-Discord-User-Id header.");
+        } catch (NumberFormatException _) {
+            throw new ApiHttpException(HttpStatus.UNPROCESSABLE_CONTENT, "Invalid X-Discord-User-Id header.");
         }
     }
 }

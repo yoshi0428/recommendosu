@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
+import org.jspecify.annotations.NonNull;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
@@ -61,14 +62,15 @@ public class WebMvcConfig implements WebMvcConfigurer {
      * @param resolvers Spring MVC argument resolver list
      */
     @Override
-    public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+    public void addArgumentResolvers(@NonNull List<HandlerMethodArgumentResolver> resolvers) {
         resolvers.add(new CurrentPlayerArgumentResolver(sessionTokens));
     }
 
     private record BotApiKeyInterceptor(RecommendOsuProperties config) implements HandlerInterceptor {
         @Override
-        public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) {
-            String expected = config.botApiKey(), botKey = req.getHeader(BOT_KEY_HEADER);
+        public boolean preHandle(@NonNull HttpServletRequest req, @NonNull HttpServletResponse res, @NonNull Object handler) {
+            String expected = config.botApiKey();
+            String botKey = req.getHeader(BOT_KEY_HEADER);
             // Constant-time comparison avoids timing side-channels against the shared bot secret.
             if (expected == null || expected.isEmpty() || botKey == null
                     || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), botKey.getBytes(StandardCharsets.UTF_8))) {
@@ -80,7 +82,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     private record CurrentPlayerArgumentResolver(SessionTokenRepository sessionTokens) implements HandlerMethodArgumentResolver {
         @Override
-        public boolean supportsParameter(MethodParameter param) {
+        public boolean supportsParameter(@NonNull MethodParameter param) {
             Class<?> t = param.getParameterType();
             return param.hasParameterAnnotation(CurrentPlayer.class)
                     && (t == long.class || t == Long.class || t == AuthenticatedPlayer.class);
@@ -88,7 +90,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
         @Override
         public Object resolveArgument(
-                MethodParameter param, ModelAndViewContainer mav, NativeWebRequest webReq, WebDataBinderFactory binder
+                @NonNull MethodParameter param, ModelAndViewContainer mav, @NonNull NativeWebRequest webReq, WebDataBinderFactory binder
         ) {
             HttpServletRequest req = webReq.getNativeRequest(HttpServletRequest.class);
             Cookie cookie = req != null ? WebUtils.getCookie(req, SESSION_COOKIE_NAME) : null;

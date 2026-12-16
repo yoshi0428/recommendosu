@@ -49,8 +49,8 @@ public class PlayedBeatmapRepository {
         }
         return store.queryReadOnly(conn -> {
             try {
-                addColumn(conn, "SELECT beatmap_id FROM played_beatmaps WHERE player_id = ?", playerId, played);
-            } catch (SQLException ignored) {
+                addPlayedBeatmaps(conn, playerId, played);
+            } catch (SQLException _) {
                 // Table might be missing on legacy read-only DBs.
             }
             return played;
@@ -69,7 +69,7 @@ public class PlayedBeatmapRepository {
                     "SELECT synced_at FROM played_beatmaps_sync WHERE player_id = ?",
                     rs -> Instant.parse(rs.getString(1)),
                     playerId);
-        } catch (SqliteStore.StoreException ignored) {
+        } catch (SqliteStore.StoreException _) {
             // Treat missing table or unreadable sync metadata as never synced.
             return Optional.empty();
         }
@@ -101,8 +101,8 @@ public class PlayedBeatmapRepository {
         });
     }
 
-    private static void addColumn(Connection conn, String sql, long playerId, Set<String> out) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+    private static void addPlayedBeatmaps(Connection conn, long playerId, Set<String> out) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT beatmap_id FROM played_beatmaps WHERE player_id = ?")) {
             ps.setLong(1, playerId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {

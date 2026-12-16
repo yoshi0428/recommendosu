@@ -58,7 +58,7 @@ public final class ModPreferences {
             try {
                 String canonical = Mods.canonicalizeMods(score.mods());
                 preferences.merge(canonical, getScoreWeight(score.source(), score.pp(), topWeight, recentWeight, ppWeight), Double::sum);
-            } catch (IllegalArgumentException e) {
+            } catch (IllegalArgumentException _) {
                 log.warn("Ignoring unsupported mod combination '{}' for player {}", score.mods(), playerId);
             }
         }
@@ -76,7 +76,7 @@ public final class ModPreferences {
         if (rawPreferences.isEmpty()) {
             return Map.of();
         }
-        Map<String, Double> transformed = new HashMap<>(rawPreferences.size());
+        Map<String, Double> transformed = HashMap.newHashMap(rawPreferences.size());
         double maxPref = 0.0;
         for (Map.Entry<String, Double> entry : rawPreferences.entrySet()) {
             double v = Math.log1p(entry.getValue());
@@ -90,7 +90,7 @@ public final class ModPreferences {
         }
         final double maxLogPref = maxPref;
         transformed.entrySet().stream()
-                .sorted(Map.Entry.<String, Double>comparingByValue(Comparator.reverseOrder()))
+                .sorted(Map.Entry.comparingByValue(Comparator.reverseOrder()))
                 .forEach(entry -> normalized.put(entry.getKey(), entry.getValue() / maxLogPref));
         return normalized;
     }

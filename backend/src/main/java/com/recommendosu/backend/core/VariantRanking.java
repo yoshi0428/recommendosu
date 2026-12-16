@@ -35,8 +35,9 @@ public final class VariantRanking {
     private static final int CANCEL_CHECK_MASK = 16_383;
     private static final double PP_RANK_DECAY = 0.80;
     private static final double NEUTRAL_DIFF_SCORE = 0.5;
-    private static final String[] DIFF_KEYS = {"star_rating", "ar", "od", "bpm"};
-    private static final String[] PROFILE_FEATURES = {"star_rating", "ar", "od", "bpm", "pp"};
+    private static final String STAR_RATING = "star_rating";
+    private static final String[] DIFF_KEYS = {STAR_RATING, "ar", "od", "bpm"};
+    private static final String[] PROFILE_FEATURES = {STAR_RATING, "ar", "od", "bpm", "pp"};
 
     private VariantRanking() {}
 
@@ -46,8 +47,93 @@ public final class VariantRanking {
     }
 
     private record StarWindow(Double minStars, Double maxStars) {}
-    private record FloatFilter(float[] col, boolean hasMin, double min, boolean hasMax, double max) {}
-    private record DifficultyParams(boolean hasAny, float[] means, float[] invStds, float[] weights, boolean[] active, float[][] cols) {}
+
+    private static final class FloatFilter {
+        final float[] col;
+        final boolean hasMin;
+        final double min;
+        final boolean hasMax;
+        final double max;
+
+        FloatFilter(float[] col, boolean hasMin, double min, boolean hasMax, double max) {
+            this.col = col;
+            this.hasMin = hasMin;
+            this.min = min;
+            this.hasMax = hasMax;
+            this.max = max;
+        }
+    }
+
+    private static final class DifficultyParams {
+        final boolean hasAny;
+        final float[] means;
+        final float[] invStds;
+        final float[] weights;
+        final boolean[] active;
+        final float[][] cols;
+
+        DifficultyParams(boolean hasAny, float[] means, float[] invStds, float[] weights, boolean[] active, float[][] cols) {
+            this.hasAny = hasAny;
+            this.means = means;
+            this.invStds = invStds;
+            this.weights = weights;
+            this.active = active;
+            this.cols = cols;
+        }
+    }
+
+    private static final class CandidateFilters {
+        final boolean[] allowedMod;
+        final boolean[] allowedStatus;
+        final FloatFilter[] floatFilters;
+        final boolean hasMinCombo;
+        final double minCombo;
+        final boolean hasMaxCombo;
+        final double maxCombo;
+        final boolean hasMinYear;
+        final int minYear;
+        final boolean hasMaxYear;
+        final int maxYear;
+
+        CandidateFilters(boolean[] allowedMod, boolean[] allowedStatus, FloatFilter[] floatFilters, RecommendationSettings s) {
+            this.allowedMod = allowedMod;
+            this.allowedStatus = allowedStatus;
+            this.floatFilters = floatFilters;
+            this.hasMinCombo = s.minCombo != null;
+            this.minCombo = this.hasMinCombo ? s.minCombo : 0.0;
+            this.hasMaxCombo = s.maxCombo != null;
+            this.maxCombo = this.hasMaxCombo ? s.maxCombo : 0.0;
+            this.hasMinYear = s.minYear != null;
+            this.minYear = this.hasMinYear ? s.minYear : 0;
+            this.hasMaxYear = s.maxYear != null;
+            this.maxYear = this.hasMaxYear ? s.maxYear : 0;
+        }
+    }
+
+    private static final class ScoringInputs {
+        final double[] similarityByBm;
+        final double[] modScoreByCode;
+        final double[] classScoreByBm;
+        final DifficultyParams diff;
+        final double wContent;
+        final double wMod;
+        final double wDiff;
+        final double wClass;
+
+        ScoringInputs(
+                double[] similarityByBm, double[] modScoreByCode, double[] classScoreByBm,
+                DifficultyParams diff, RecommendationConfig cfg
+        ) {
+            this.similarityByBm = similarityByBm;
+            this.modScoreByCode = modScoreByCode;
+            this.classScoreByBm = classScoreByBm;
+            this.diff = diff;
+            this.wContent = cfg.weight("content");
+            this.wMod = cfg.weight("mod_preference");
+            this.wDiff = cfg.weight("difficulty");
+            this.wClass = cfg.weight("classifier");
+        }
+    }
 
     /**
      * Catalog-matched mod variant joined with a player's non-failed score for ability profiling.
@@ -70,7 +156,7 @@ public final class VariantRanking {
     ) {
         double featureValue(String feature) {
             return switch (feature) {
-                case "star_rating" -> starRating;
+                case STAR_RATING -> starRating;
                 case "ar" -> ar;
                 case "od" -> od;
                 case "bpm" -> bpm;
@@ -79,6 +165,9 @@ public final class VariantRanking {
             };
         }
     }
+
+    private record VariantKey(String beatmapId, String mods) {}
+    private record VariantStats(long id, String bmId, String mods, double sr, double ar, double od, double bpm) {}
 
     /**
      * Matches a player's non-failed scores against their exact mod variants in {@code table} so ability
@@ -110,13 +199,16 @@ public final class VariantRanking {
             return List.of();
         }
 
+        Map<VariantKey, VariantStats> byKey = indexWantedVariants(table, wantedCodes);
+        ContentSimilarity.checkCancelled(cancelled);
+        return matchPlayedVariants(nonFail, byKey, excludeRecentPlays);
+    }
+
+    private static Map<VariantKey, VariantStats> indexWantedVariants(VariantTable table, Set<Integer> wantedCodes) {
         boolean[] wantedMask = new boolean[table.beatmapCount];
         wantedCodes.forEach(c -> wantedMask[c] = true);
 
-        record VariantKey(String beatmapId, String mods) {}
-        record VariantStats(long id, String bmId, String mods, double sr, double ar, double od, double bpm) {}
-
-        Map<VariantKey, VariantStats> byKey = new HashMap<>(wantedCodes.size() * 4);
+        Map<VariantKey, VariantStats> byKey = HashMap.newHashMap(wantedCodes.size() * 4);
         for (int r = 0; r < table.rowCount; r++) {
             int bmCode = table.beatmapCodes[r];
             if (!wantedMask[bmCode]) {
@@ -127,14 +219,18 @@ public final class VariantRanking {
             byKey.putIfAbsent(new VariantKey(bmId, canonical), new VariantStats(
                     table.variantIds[r], bmId, canonical, table.starRating[r], table.ar[r], table.od[r], table.bpm[r]));
         }
+        return byKey;
+    }
 
-        ContentSimilarity.checkCancelled(cancelled);
+    private static List<PlayedVariant> matchPlayedVariants(
+            List<ScoreRepository.PlayerScore> nonFail, Map<VariantKey, VariantStats> byKey, boolean excludeRecentPlays
+    ) {
         List<PlayedVariant> out = new ArrayList<>(nonFail.size());
         for (ScoreRepository.PlayerScore score : nonFail) {
             String canonical;
             try {
                 canonical = Mods.canonicalizeMods(score.mods());
-            } catch (IllegalArgumentException e) {
+            } catch (IllegalArgumentException _) {
                 continue;
             }
             VariantStats v = byKey.get(new VariantKey(score.beatmapId(), canonical));
@@ -173,7 +269,7 @@ public final class VariantRanking {
 
         List<PlayedVariant> topPlays = variants.stream()
                 .filter(v -> AbilityMath.isTopSource(v.source()) && v.pp() != null && Double.isFinite(v.pp()))
-                .sorted(Comparator.comparingDouble((PlayedVariant v) -> v.pp()).reversed())
+                .sorted(Comparator.comparingDouble(PlayedVariant::pp).reversed())
                 .toList();
 
         double topPp = topPlays.isEmpty() ? 0.0 : topPlays.getFirst().pp();
@@ -182,42 +278,58 @@ public final class VariantRanking {
         for (String feature : PROFILE_FEATURES) {
             ContentSimilarity.checkCancelled(cancelled);
             List<PlayedVariant> sourceList = "pp".equals(feature) ? topPlays : variants;
-            List<Double> values = new ArrayList<>(sourceList.size());
-            List<Double> weights = new ArrayList<>(sourceList.size());
-
-            for (int i = 0; i < sourceList.size(); i++) {
-                if ((i & 1023) == 0) {
-                    ContentSimilarity.checkCancelled(cancelled);
-                }
-                PlayedVariant v = sourceList.get(i);
-                double val = v.featureValue(feature);
-                if (!Double.isFinite(val)) {
-                    continue;
-                }
-                double weight;
-                if ("pp".equals(feature)) {
-                    weight = Math.pow(PP_RANK_DECAY, i);
-                } else {
-                    weight = AbilityMath.getAbilityScoreWeight(v.source(), v.pp(), v.createdAt(),
-                            recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight);
-                    if ("star_rating".equals(feature)) {
-                        // Scale star-rating contributions by sqrt(pp / topPp) so low-pp passes do not drag down ability SR.
-                        if (v.pp() == null || !Double.isFinite(v.pp()) || topPp <= 0.0) {
-                            continue;
-                        }
-                        weight *= Math.sqrt(v.pp() / topPp);
-                    }
-                }
-                values.add(val);
-                weights.add(weight);
-            }
-            if (!values.isEmpty()) {
-                AbilityMath.MeanStd ms = AbilityMath.weightedMeanAndStd(values, weights);
+            AbilityMath.MeanStd ms = computeFeatureProfile(
+                    feature, sourceList, topPp, recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight, cancelled);
+            if (ms != null) {
                 profile.put(feature + "_mean", ms.mean());
                 profile.put(feature + "_std", ms.std());
             }
         }
         return profile;
+    }
+
+    private static AbilityMath.MeanStd computeFeatureProfile(
+            String feature, List<PlayedVariant> sourceList, double topPp,
+            double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight,
+            AtomicBoolean cancelled
+    ) {
+        List<Double> values = new ArrayList<>(sourceList.size());
+        List<Double> weights = new ArrayList<>(sourceList.size());
+
+        for (int i = 0; i < sourceList.size(); i++) {
+            if ((i & 1023) == 0) {
+                ContentSimilarity.checkCancelled(cancelled);
+            }
+            PlayedVariant v = sourceList.get(i);
+            double val = v.featureValue(feature);
+            double weight = Double.isFinite(val)
+                    ? computeFeatureWeight(feature, v, i, topPp, recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight)
+                    : Double.NaN;
+            if (Double.isFinite(weight)) {
+                values.add(val);
+                weights.add(weight);
+            }
+        }
+        return values.isEmpty() ? null : AbilityMath.weightedMeanAndStd(values, weights);
+    }
+
+    private static double computeFeatureWeight(
+            String feature, PlayedVariant v, int rankIndex, double topPp,
+            double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight
+    ) {
+        if ("pp".equals(feature)) {
+            return Math.pow(PP_RANK_DECAY, rankIndex);
+        }
+        double weight = AbilityMath.getAbilityScoreWeight(v.source(), v.pp(), v.createdAt(),
+                recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight);
+        if (STAR_RATING.equals(feature)) {
+            // Scale star-rating contributions by sqrt(pp / topPp) so low-pp passes do not drag down ability SR.
+            if (v.pp() == null || !Double.isFinite(v.pp()) || topPp <= 0.0) {
+                return Double.NaN;
+            }
+            weight *= Math.sqrt(v.pp() / topPp);
+        }
+        return weight;
     }
 
     /**
@@ -263,11 +375,10 @@ public final class VariantRanking {
 
         DifficultyParams diff = extractDifficultyParams(table, difficultyProfile, settings);
         FloatFilter[] activeFilters = buildActiveFloatFilters(table, settings, starWindow);
+        CandidateFilters filters = new CandidateFilters(allowedMod, allowedStatus, activeFilters, settings);
+        ScoringInputs scoring = new ScoringInputs(similarityByBm, modScoreByCode, classScoreByBm, diff, config);
 
-        VariantTable.VariantRows matched = filterAndScoreCandidates(
-                table, similarityByBm, allowedMod, allowedStatus, activeFilters,
-                settings, config, modScoreByCode, classScoreByBm, diff, cancelled
-        );
+        VariantTable.VariantRows matched = filterAndScoreCandidates(table, filters, scoring, cancelled);
         if (matched.size() == 0) {
             return matched;
         }
@@ -282,8 +393,10 @@ public final class VariantRanking {
         ContentSimilarity.checkCancelled(cancelled);
 
         VariantTable.VariantRows result = gatherTopRows(table, matched, packed, outLen);
-        log.info("Rank variants ({} matched -> {} returned): {}ms",
-                matched.size(), outLen, String.format(Locale.US, "%.1f", (System.nanoTime() - startNs) / 1e6));
+        if (log.isInfoEnabled()) {
+            log.info("Rank variants ({} matched -> {} returned): {}ms",
+                    matched.size(), outLen, String.format(Locale.US, "%.1f", (System.nanoTime() - startNs) / 1e6));
+        }
         return result;
     }
 
@@ -303,7 +416,8 @@ public final class VariantRanking {
 
     /** Explicit user star bounds > profile window (open upper bound if minPp is set) > unconstrained. */
     private static StarWindow resolveStarWindow(RecommendationSettings s, Map<String, Double> profile) {
-        Double mean = profile.get("star_rating_mean"), std = profile.get("star_rating_std");
+        Double mean = profile.get("star_rating_mean");
+        Double std = profile.get("star_rating_std");
         if (mean == null || std == null) {
             return new StarWindow(s.minStars, s.maxStars);
         }
@@ -321,19 +435,23 @@ public final class VariantRanking {
             VariantTable table, Map<String, Double> profile, RecommendationSettings s
     ) {
         int n = DIFF_KEYS.length;
-        float[] means = new float[n], invStds = new float[n], weights = new float[n];
+        float[] means = new float[n];
+        float[] invStds = new float[n];
+        float[] weights = new float[n];
         boolean[] active = new boolean[n];
         boolean any = false;
         if (!profile.isEmpty()) {
             for (int f = 0; f < n; f++) {
                 String key = DIFF_KEYS[f];
                 Double w = s.difficultyFeatureWeights.get(key);
-                Double m = profile.get(key + "_mean"), sd = profile.get(key + "_std");
+                Double m = profile.get(key + "_mean");
+                Double sd = profile.get(key + "_std");
                 if (w != null && m != null && sd != null && Double.isFinite(m) && Double.isFinite(sd)) {
                     means[f] = m.floatValue();
                     invStds[f] = (float) (1.0 / Math.max(sd, s.difficultyStdFloors.getOrDefault(key, 0.0)));
                     weights[f] = w.floatValue();
-                    active[f] = any = true;
+                    active[f] = true;
+                    any = true;
                 }
             }
         }
@@ -356,72 +474,68 @@ public final class VariantRanking {
     }
 
     private static VariantTable.VariantRows filterAndScoreCandidates(
-            VariantTable table, double[] similarityByBm, boolean[] allowedMod, boolean[] allowedStatus,
-            FloatFilter[] activeFilters, RecommendationSettings s, RecommendationConfig cfg,
-            double[] modScoreByCode, double[] classScoreByBm, DifficultyParams diff, AtomicBoolean cancelled
+            VariantTable table, CandidateFilters filters, ScoringInputs scoring, AtomicBoolean cancelled
     ) {
-        boolean hasMinCombo = s.minCombo != null, hasMaxCombo = s.maxCombo != null;
-        double minCombo = hasMinCombo ? s.minCombo : 0.0, maxCombo = hasMaxCombo ? s.maxCombo : 0.0;
-        boolean hasMinYear = s.minYear != null, hasMaxYear = s.maxYear != null;
-        int minYear = hasMinYear ? s.minYear : 0, maxYear = hasMaxYear ? s.maxYear : 0;
-        double wContent = cfg.weight("content"), wMod = cfg.weight("mod_preference");
-        double wDiff = cfg.weight("difficulty"), wClass = cfg.weight("classifier");
-
         int numChunks = chunkCountFor(table.rowCount);
         RowBuffer[] chunkBuffers = new RowBuffer[numChunks];
-        forEachChunk(table.rowCount, numChunks, (chunkIdx, start, end) -> {
-            RowBuffer buf = new RowBuffer(Math.min(end - start, 4096), end - start);
-            for (int r = start; r < end; r++) {
-                if ((r & CANCEL_CHECK_MASK) == 0 && ContentSimilarity.isCancelled(cancelled)) {
-                    return;
-                }
-                int bmCode = table.beatmapCodes[r];
-                double contentSim = similarityByBm[bmCode];
-                if (Double.isNaN(contentSim)) {
-                    continue;
-                }
-                int modCode = Byte.toUnsignedInt(table.modCodes[r]);
-                if (!allowedMod[modCode] || !allowedStatus[Byte.toUnsignedInt(table.statusCodes[r])]) {
-                    continue;
-                }
-                if (!matchesFilters(table, r, activeFilters,
-                        hasMinCombo, minCombo, hasMaxCombo, maxCombo, hasMinYear, minYear, hasMaxYear, maxYear)) {
-                    continue;
-                }
-                double diffScore = computeDifficultyScore(diff, r);
-                double modScore = modScoreByCode[modCode], classScore = classScoreByBm[bmCode];
-                double finalScore = wContent * contentSim + wMod * modScore + wDiff * diffScore + wClass * classScore;
-                buf.add(r, (float) contentSim, (float) modScore, (float) diffScore, (float) classScore, (float) finalScore);
-            }
-            chunkBuffers[chunkIdx] = buf;
-        });
+        forEachChunk(table.rowCount, numChunks, (chunkIdx, start, end) ->
+                chunkBuffers[chunkIdx] = scoreChunk(table, filters, scoring, start, end, cancelled));
         ContentSimilarity.checkCancelled(cancelled);
         return mergeChunkBuffers(table, chunkBuffers);
     }
 
-    private static boolean matchesFilters(
-            VariantTable table, int row, FloatFilter[] filters,
-            boolean hasMinCombo, double minCombo, boolean hasMaxCombo, double maxCombo,
-            boolean hasMinYear, int minYear, boolean hasMaxYear, int maxYear
+    private static RowBuffer scoreChunk(
+            VariantTable table, CandidateFilters filters, ScoringInputs scoring,
+            int start, int end, AtomicBoolean cancelled
     ) {
-        for (FloatFilter f : filters) {
+        RowBuffer buf = new RowBuffer(Math.min(end - start, 4096), end - start);
+        for (int r = start; r < end; r++) {
+            if ((r & CANCEL_CHECK_MASK) == 0 && ContentSimilarity.isCancelled(cancelled)) {
+                return buf;
+            }
+            int bmCode = table.beatmapCodes[r];
+            double contentSim = scoring.similarityByBm[bmCode];
+            int modCode = Byte.toUnsignedInt(table.modCodes[r]);
+            if (Double.isNaN(contentSim)
+                    || !filters.allowedMod[modCode]
+                    || !filters.allowedStatus[Byte.toUnsignedInt(table.statusCodes[r])]
+                    || !matchesFilters(table, r, filters)) {
+                continue;
+            }
+            double diffScore = computeDifficultyScore(scoring.diff, r);
+            double modScore = scoring.modScoreByCode[modCode];
+            double classScore = scoring.classScoreByBm[bmCode];
+            double finalScore = scoring.wContent * contentSim
+                    + scoring.wMod * modScore
+                    + scoring.wDiff * diffScore
+                    + scoring.wClass * classScore;
+            buf.add(r, (float) contentSim, (float) modScore, (float) diffScore, (float) classScore, (float) finalScore);
+        }
+        return buf;
+    }
+
+    private static boolean matchesFilters(VariantTable table, int row, CandidateFilters filters) {
+        for (FloatFilter f : filters.floatFilters) {
             float v = f.col[row];
-            // Negated comparisons intentionally reject Float.NaN (do not simplify to `<` or `>`).
-            if ((f.hasMin && !(v >= f.min)) || (f.hasMax && !(v <= f.max))) {
+            if (Float.isNaN(v) || (f.hasMin && v < f.min) || (f.hasMax && v > f.max)) {
                 return false;
             }
         }
-        if (hasMinCombo || hasMaxCombo) {
+        return matchesComboAndYear(table, row, filters);
+    }
+
+    private static boolean matchesComboAndYear(VariantTable table, int row, CandidateFilters filters) {
+        if (filters.hasMinCombo || filters.hasMaxCombo) {
             int combo = table.maxCombo[row];
-            if (combo == VariantTable.NULL_INT || (hasMinCombo && combo < minCombo) || (hasMaxCombo && combo > maxCombo)) {
+            if (combo == VariantTable.NULL_INT
+                    || (filters.hasMinCombo && combo < filters.minCombo)
+                    || (filters.hasMaxCombo && combo > filters.maxCombo)) {
                 return false;
             }
         }
-        if (hasMinYear || hasMaxYear) {
+        if (filters.hasMinYear || filters.hasMaxYear) {
             short year = table.year[row];
-            if ((hasMinYear && year < minYear) || (hasMaxYear && year > maxYear)) {
-                return false;
-            }
+            return (!filters.hasMinYear || year >= filters.minYear) && (!filters.hasMaxYear || year <= filters.maxYear);
         }
         return true;
     }
@@ -430,7 +544,8 @@ public final class VariantRanking {
         if (!diff.hasAny) {
             return NEUTRAL_DIFF_SCORE;
         }
-        float weightedSqSum = 0f, totalWeight = 0f;
+        float weightedSqSum = 0f;
+        float totalWeight = 0f;
         for (int f = 0; f < diff.active.length; f++) {
             if (!diff.active[f]) {
                 continue;
@@ -461,12 +576,14 @@ public final class VariantRanking {
         }
 
         int[] rows = new int[total];
-        float[] content = new float[total], mod = new float[total], diff = new float[total];
-        float[] classifier = new float[total], finalScore = new float[total];
-        IntStream stream = IntStream.range(0, bufs.length);
-        if (bufs.length > 1 && total >= PARALLEL_THRESHOLD) {
-            stream = stream.parallel();
-        }
+        float[] content = new float[total];
+        float[] mod = new float[total];
+        float[] diff = new float[total];
+        float[] classifier = new float[total];
+        float[] finalScore = new float[total];
+        IntStream stream = (bufs.length > 1 && total >= PARALLEL_THRESHOLD)
+                ? IntStream.range(0, bufs.length).parallel()
+                : IntStream.range(0, bufs.length);
         stream.forEach(c -> {
             RowBuffer b = bufs[c];
             if (b.count == 0) {
@@ -502,7 +619,7 @@ public final class VariantRanking {
 
     private static long[] sortMatchedIndices(float[] primaryKey, int count, AtomicBoolean cancelled) {
         long[] packed = new long[count];
-        forEachChunk(count, chunkCountFor(count), (chunkIdx, start, end) -> {
+        forEachChunk(count, chunkCountFor(count), (_, start, end) -> {
             for (int i = start; i < end; i++) {
                 // Pack order-preserving key bits into upper 32 bits and stable index into lower 32 bits for primitive parallelSort.
                 packed[i] = (((long) descendingFloatBits(primaryKey[i])) << 32) | (i & 0xFFFFFFFFL);
@@ -514,13 +631,20 @@ public final class VariantRanking {
     }
 
     private static VariantTable.VariantRows gatherTopRows(VariantTable table, VariantTable.VariantRows matched, long[] packed, int outLen) {
-        int[] outRows = new int[outLen], srcRows = matched.rows();
-        float[] outC = new float[outLen], outM = new float[outLen], outD = new float[outLen];
-        float[] outCl = new float[outLen], outF = new float[outLen];
-        float[] srcC = matched.contentScores(), srcM = matched.modScores(), srcD = matched.difficultyScores();
-        float[] srcCl = matched.classifierScores(), srcF = matched.finalScores();
+        int[] outRows = new int[outLen];
+        int[] srcRows = matched.rows();
+        float[] outC = new float[outLen];
+        float[] outM = new float[outLen];
+        float[] outD = new float[outLen];
+        float[] outCl = new float[outLen];
+        float[] outF = new float[outLen];
+        float[] srcC = matched.contentScores();
+        float[] srcM = matched.modScores();
+        float[] srcD = matched.difficultyScores();
+        float[] srcCl = matched.classifierScores();
+        float[] srcF = matched.finalScores();
 
-        forEachChunk(outLen, chunkCountFor(outLen), (chunkIdx, start, end) -> {
+        forEachChunk(outLen, chunkCountFor(outLen), (_, start, end) -> {
             for (int i = start; i < end; i++) {
                 int idx = (int) packed[i];
                 outRows[i] = srcRows[idx];
@@ -537,7 +661,7 @@ public final class VariantRanking {
     private static int chunkCountFor(int length) {
         return length < PARALLEL_THRESHOLD
                 ? 1
-                : Math.min(MAX_PARALLEL_CHUNKS, Math.max(2, Runtime.getRuntime().availableProcessors() * 2));
+                : Math.clamp(Runtime.getRuntime().availableProcessors() * 2L, 2, MAX_PARALLEL_CHUNKS);
     }
 
     private static void forEachChunk(int length, int numChunks, ChunkConsumer action) {
@@ -547,7 +671,8 @@ public final class VariantRanking {
         }
         int chunkSize = (length + numChunks - 1) / numChunks;
         IntStream.range(0, numChunks).parallel().forEach(chunkIdx -> {
-            int start = chunkIdx * chunkSize, end = Math.min(length, start + chunkSize);
+            int start = chunkIdx * chunkSize;
+            int end = Math.min(length, start + chunkSize);
             if (start < end) {
                 action.accept(chunkIdx, start, end);
             }
@@ -567,7 +692,8 @@ public final class VariantRanking {
     }
 
     private static void resolveSecondaryTies(long[] packed, int count, int outLen, float[][] keyArrays) {
-        for (int i = 0; i < outLen; ) {
+        int i = 0;
+        while (i < outLen) {
             long primaryKeyBits = packed[i] >>> 32;
             int runEnd = i + 1;
             while (runEnd < count && (packed[runEnd] >>> 32) == primaryKeyBits) {
@@ -591,8 +717,10 @@ public final class VariantRanking {
 
     private static int compareSecondaryKeys(int a, int b, float[][] keyArrays) {
         for (int k = 1; k < keyArrays.length; k++) {
-            float va = keyArrays[k][a], vb = keyArrays[k][b];
-            boolean aNaN = Float.isNaN(va), bNaN = Float.isNaN(vb);
+            float va = keyArrays[k][a];
+            float vb = keyArrays[k][b];
+            boolean aNaN = Float.isNaN(va);
+            boolean bNaN = Float.isNaN(vb);
             if (aNaN != bNaN) {
                 return aNaN ? 1 : -1;
             }
@@ -607,7 +735,8 @@ public final class VariantRanking {
     }
 
     private static void addFloatFilter(List<FloatFilter> out, float[] col, Double min, Double max) {
-        boolean hasMin = min != null && Double.isFinite(min), hasMax = max != null && Double.isFinite(max);
+        boolean hasMin = min != null && Double.isFinite(min);
+        boolean hasMax = max != null && Double.isFinite(max);
         if (hasMin || hasMax) {
             out.add(new FloatFilter(col, hasMin, hasMin ? min : 0.0, hasMax, hasMax ? max : 0.0));
         }
@@ -616,7 +745,11 @@ public final class VariantRanking {
     private static final class RowBuffer {
         final int maxCap;
         int[] rows;
-        float[] content, mod, diff, classifier, finalScore;
+        float[] content;
+        float[] mod;
+        float[] diff;
+        float[] classifier;
+        float[] finalScore;
         int count = 0;
 
         RowBuffer(int initialCap, int maxCap) {
@@ -663,36 +796,48 @@ public final class VariantRanking {
     }
 
     private static boolean[] buildModMask(String[] modNames, List<String> requestedMods, boolean exactMods, List<String> excludedMods) {
-        Set<String> requested = normalizedModSet(requestedMods), gameplayReq = new HashSet<>(requested);
+        Set<String> requested = normalizedModSet(requestedMods);
+        Set<String> gameplayReq = new HashSet<>(requested);
         gameplayReq.remove("NM");
-        Set<String> excluded = normalizedModSet(excludedMods), gameplayExcl = new HashSet<>(excluded);
+        Set<String> excluded = normalizedModSet(excludedMods);
+        Set<String> gameplayExcl = new HashSet<>(excluded);
         gameplayExcl.remove("NM");
 
         boolean[] mask = new boolean[modNames.length];
         for (int i = 0; i < modNames.length; i++) {
-            String mods = modNames[i];
-            if (mods == null) {
-                continue;
-            }
-            boolean isNm = "NM".equals(mods);
-            Set<String> variantMods = isNm ? Set.of() : new HashSet<>(Mods.parseModString(mods));
-            boolean allowed;
-            if (requested.isEmpty()) {
-                allowed = true;
-            } else if (exactMods) {
-                allowed = variantMods.equals(gameplayReq);
-            } else {
-                allowed = isNm ? requested.contains("NM") : gameplayReq.containsAll(variantMods);
-            }
-            if (allowed && isNm && excluded.contains("NM")) {
-                allowed = false;
-            }
-            if (allowed && !gameplayExcl.isEmpty() && variantMods.stream().anyMatch(gameplayExcl::contains)) {
-                allowed = false;
-            }
-            mask[i] = allowed;
+            mask[i] = isModAllowed(modNames[i], requested, gameplayReq, exactMods, excluded, gameplayExcl);
         }
         return mask;
+    }
+
+    private static boolean isModAllowed(
+            String mods, Set<String> requested, Set<String> gameplayReq,
+            boolean exactMods, Set<String> excluded, Set<String> gameplayExcl
+    ) {
+        if (mods == null) {
+            return false;
+        }
+        boolean isNm = "NM".equals(mods);
+        Set<String> variantMods = isNm ? Set.of() : new HashSet<>(Mods.parseModString(mods));
+        if (!matchesRequestedMods(isNm, variantMods, requested, gameplayReq, exactMods)) {
+            return false;
+        }
+        if (isNm && excluded.contains("NM")) {
+            return false;
+        }
+        return gameplayExcl.isEmpty() || variantMods.stream().noneMatch(gameplayExcl::contains);
+    }
+
+    private static boolean matchesRequestedMods(
+            boolean isNm, Set<String> variantMods, Set<String> requested, Set<String> gameplayReq, boolean exactMods
+    ) {
+        if (requested.isEmpty()) {
+            return true;
+        }
+        if (exactMods) {
+            return variantMods.equals(gameplayReq);
+        }
+        return isNm ? requested.contains("NM") : gameplayReq.containsAll(variantMods);
     }
 
     private static boolean[] buildStatusMask(String[] statusNames, String beatmapStatus) {
