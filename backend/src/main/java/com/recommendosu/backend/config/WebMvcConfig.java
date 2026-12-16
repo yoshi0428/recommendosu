@@ -1,9 +1,9 @@
 package com.recommendosu.backend.config;
 
-import com.recommendosu.backend.store.SessionTokenRepository;
-import com.recommendosu.backend.web.ApiHttpException;
-import com.recommendosu.backend.web.AuthenticatedPlayer;
-import com.recommendosu.backend.web.CurrentPlayer;
+import com.recommendosu.backend.repository.SessionTokenRepository;
+import com.recommendosu.backend.controller.ApiHttpException;
+import com.recommendosu.backend.controller.AuthenticatedPlayer;
+import com.recommendosu.backend.controller.CurrentPlayer;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

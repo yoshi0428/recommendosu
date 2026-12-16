@@ -1,6 +1,6 @@
 package com.recommendosu.backend.core;
 
-import com.recommendosu.backend.store.ScoreRepository;
+import com.recommendosu.backend.repository.ScoreRepository;
 import com.recommendosu.shared.Mods;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

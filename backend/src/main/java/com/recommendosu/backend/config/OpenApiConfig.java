@@ -1,6 +1,6 @@
 package com.recommendosu.backend.config;
 
-import com.recommendosu.backend.web.CurrentPlayer;
+import com.recommendosu.backend.controller.CurrentPlayer;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;

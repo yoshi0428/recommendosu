@@ -34,6 +34,18 @@ With the Maven multi-module layout (`shared/`, `backend/`, `bot/`), the Spring B
 
 FastAPI is great when an app is small, and Pydantic is convenient early on. Once the backend grew to include osu! OAuth sessions, a rate-limited osu! API client, background full-play-history syncing, implicit click/preview feedback tracking, result caching with paging and cancellation, and Discord bot endpoints, Spring Boot felt a lot cleaner to maintain. Dependency injection, explicit SQLite repositories for `app.db`, and compile-time type checking make refactoring way less stressful than tracking dynamic dicts through Python.
 
+### Layered package layout
+
+The backend follows a standard Spring Boot layered REST architecture rather than classic server-side MVC. There are no server-rendered views because `frontend/` and `bot/` act as the views, exchanging JSON DTOs from `shared/dto`:
+
+- **`controller/`:** HTTP endpoints (`/health`, `/api/v1/*`), session/player argument resolution, and HTTP error mapping. Delegates all work downward and holds no scoring math or SQL.
+- **`core/`:** The recommendation engine itself: the immutable `VariantTable` catalog, CSR search index, scoring math, and core orchestration services (`RecommenderService`, `FeedbackService`, `ScoreCollector`). Kept as `core/` rather than `service/` because most of it is compute-heavy domain logic rather than thin CRUD services.
+- **`repository/`:** Mutable SQLite persistence (`SqliteStore` and focused `@Repository` classes for `app.db`), isolated at the bottom of the dependency chain.
+- **`config/`:** Spring Boot wiring—typed YAML properties, bean factories, CORS/WebMvc setup, and OpenAPI metadata.
+- **`auth/`, `cache/`, `changelog/`, `osu/`:** Kept flat as focused supporting packages instead of bundling unrelated concerns (OAuth, in-memory paging cache, changelog loader, and the rate-limited osu! API v2 client) into a vague `infra/` or `common/` folder.
+
+Each package also includes a short `package-info.java` describing its layer role and dependency direction so the layout stays self-explanatory when coming back to the codebase later.
+
 ### Why Python is still in the repo
 
 I didn't rewrite everything in Java just for the sake of it. The offline NM1-5 classifier (`classifier/`, XGBoost + PyTorch/NumPy) and the offline catalog database scripts (`catalog/db_setup/`, `osu-tools-py` + pandas) stay in Python, because that's where the ML and osu! tooling lives and none of it runs on the live VPS.

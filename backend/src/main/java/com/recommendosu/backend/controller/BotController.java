@@ -1,4 +1,4 @@
-package com.recommendosu.backend.web;
+package com.recommendosu.backend.controller;
 
 import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.cache.ResultCache;
@@ -8,7 +8,7 @@ import com.recommendosu.backend.core.RecommenderService;
 import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
-import com.recommendosu.backend.store.DiscordLinkRepository;
+import com.recommendosu.backend.repository.DiscordLinkRepository;
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotLinkDeleteResponse;
 import com.recommendosu.shared.dto.BotLinkRequest;

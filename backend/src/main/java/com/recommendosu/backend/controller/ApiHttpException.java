@@ -1,4 +1,4 @@
-package com.recommendosu.backend.web;
+package com.recommendosu.backend.controller;
 
 import org.springframework.http.HttpStatus;
 

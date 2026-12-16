@@ -4,7 +4,7 @@ import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
-import com.recommendosu.backend.store.FeedbackRepository;
+import com.recommendosu.backend.repository.FeedbackRepository;
 import com.recommendosu.shared.dto.FeedbackEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

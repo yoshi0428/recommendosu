@@ -3,9 +3,9 @@ package com.recommendosu.backend;
 import com.recommendosu.backend.core.BeatmapSearchIndex;
 import com.recommendosu.backend.core.RecommenderService;
 import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.store.PlayedBeatmapRepository;
-import com.recommendosu.backend.store.ScoreRepository;
-import com.recommendosu.backend.store.SqliteStore;
+import com.recommendosu.backend.repository.PlayedBeatmapRepository;
+import com.recommendosu.backend.repository.ScoreRepository;
+import com.recommendosu.backend.repository.SqliteStore;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationSettings;
 

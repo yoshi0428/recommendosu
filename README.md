@@ -104,10 +104,10 @@ shared/src/main/java/com/recommendosu/shared/
 backend/src/main/java/com/recommendosu/backend/
 ├── RecommendOsuApplication.java  # Spring Boot 4.2 entry point
 ├── BenchmarkRunner.java          # Offline 3.10M-variant CLI benchmark
-├── config/               # Properties, Spring beans, WebMvc, OpenAPI (/docs, /openapi.json)
-├── web/                  # REST controllers (/health, /api/v1/*), session auth, error handling
-├── core/                 # VariantTable, .jcache mmap cache, CSR search, similarity, ranking, feedback
-├── store/                # SqliteStore + repositories for scores, played maps, sessions, feedback, links
+├── config/               # Wiring: properties, Spring beans, WebMvc, OpenAPI (/docs, /openapi.json)
+├── controller/           # Controller layer: REST endpoints (/health, /api/v1/*), session auth, error handling
+├── core/                 # Domain/service layer: VariantTable, .jcache mmap cache, CSR search, similarity, ranking, feedback
+├── repository/           # Repository layer: SqliteStore + repositories for scores, played maps, sessions, feedback, links
 ├── auth/                 # osu! OAuth token lifecycle
 ├── osu/                  # Rate-limited osu! API v2 client
 ├── cache/                # Per-owner in-memory pagination/search result cache
@@ -119,6 +119,14 @@ bot/src/main/java/com/recommendosu/bot/
 ├── BotOptions.java       # Slash-command option parsing and embed formatting
 ├── BotHelp.java          # /help embed builder
 └── BotChangelog.java     # /changelog embed builder
+```
+
+Backend request flow (layered REST architecture — `frontend/` and `bot/` act as the views, exchanging `shared/dto` JSON):
+
+```text
+frontend / bot  ──▶  controller  ──▶  core (+ auth, cache, changelog, osu)  ──▶  repository
+                                                        ▲
+                                                     config (wires everything together)
 ```
 
 ```bash

@@ -1,7 +1,7 @@
 package com.recommendosu.backend.config;
 
 import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.store.SqliteStore;
+import com.recommendosu.backend.repository.SqliteStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;

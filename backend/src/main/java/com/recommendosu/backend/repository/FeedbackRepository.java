@@ -1,4 +1,4 @@
-package com.recommendosu.backend.store;
+package com.recommendosu.backend.repository;
 
 import com.recommendosu.shared.dto.FeedbackEvent;
 import org.springframework.stereotype.Repository;

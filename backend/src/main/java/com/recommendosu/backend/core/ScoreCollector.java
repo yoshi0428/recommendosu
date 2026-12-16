@@ -2,7 +2,7 @@ package com.recommendosu.backend.core;
 
 import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.osu.OsuApiClient;
-import com.recommendosu.backend.store.ScoreRepository;
+import com.recommendosu.backend.repository.ScoreRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;

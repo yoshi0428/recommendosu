@@ -7,7 +7,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * Spring Boot 3.5 entrypoint for the recommendosu Java 25 backend.
+ * Spring Boot 4.2 entrypoint for the recommendosu Java 25 backend.
  *
  * <p>Listens on {@code http://localhost:8000} by default (configured via {@code PORT} in
  * {@code application.yml}). This process serves only the JSON API ({@code /} returns 404;

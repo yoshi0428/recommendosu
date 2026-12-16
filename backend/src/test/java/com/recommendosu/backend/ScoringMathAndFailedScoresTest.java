@@ -6,7 +6,7 @@ import com.recommendosu.backend.core.ContentSimilarity;
 import com.recommendosu.backend.core.ModPreferences;
 import com.recommendosu.backend.core.VariantRanking;
 import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.store.ScoreRepository;
+import com.recommendosu.backend.repository.ScoreRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

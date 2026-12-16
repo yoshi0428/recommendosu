@@ -1,4 +1,4 @@
-package com.recommendosu.backend.web;
+package com.recommendosu.backend.controller;
 
 import com.recommendosu.backend.auth.OsuOAuthService;
 import com.recommendosu.backend.core.ScoreCollector;
@@ -21,8 +21,8 @@ import java.util.NoSuchElementException;
  * Translates domain, validation, and upstream osu! API exceptions thrown by REST controllers
  * into uniform JSON {@link ErrorResponse} payloads.
  */
-// Scoped to our web package so Springdoc's own OpenAPI/Swagger endpoints are never intercepted.
-@RestControllerAdvice(basePackages = "com.recommendosu.backend.web")
+// Scoped to our controller package so Springdoc's own OpenAPI/Swagger endpoints are never intercepted.
+@RestControllerAdvice(basePackages = "com.recommendosu.backend.controller")
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 

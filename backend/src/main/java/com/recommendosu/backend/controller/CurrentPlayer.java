@@ -1,4 +1,4 @@
-package com.recommendosu.backend.web;
+package com.recommendosu.backend.controller;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;

@@ -1,4 +1,4 @@
-package com.recommendosu.backend.web;
+package com.recommendosu.backend.controller;
 
 import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.auth.OsuOAuthService;
@@ -6,7 +6,7 @@ import com.recommendosu.backend.config.OpenApiConfig;
 import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.backend.config.WebMvcConfig;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
-import com.recommendosu.backend.store.SessionTokenRepository;
+import com.recommendosu.backend.repository.SessionTokenRepository;
 import com.recommendosu.shared.dto.AuthMeResponse;
 import com.recommendosu.shared.dto.ErrorResponse;
 import com.recommendosu.shared.dto.LogoutResponse;

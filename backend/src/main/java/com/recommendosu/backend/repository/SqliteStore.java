@@ -1,4 +1,4 @@
-package com.recommendosu.backend.store;
+package com.recommendosu.backend.repository;
 
 import java.io.IOException;
 import java.nio.file.Files;

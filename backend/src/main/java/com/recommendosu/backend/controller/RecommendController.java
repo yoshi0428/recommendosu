@@ -1,4 +1,4 @@
-package com.recommendosu.backend.web;
+package com.recommendosu.backend.controller;
 
 import com.recommendosu.backend.cache.ResultCache;
 import com.recommendosu.backend.config.OpenApiConfig;

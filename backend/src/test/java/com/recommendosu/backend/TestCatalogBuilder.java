@@ -4,12 +4,12 @@ import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.RateLimiter;
-import com.recommendosu.backend.store.DiscordLinkRepository;
-import com.recommendosu.backend.store.FeedbackRepository;
-import com.recommendosu.backend.store.PlayedBeatmapRepository;
-import com.recommendosu.backend.store.ScoreRepository;
-import com.recommendosu.backend.store.SessionTokenRepository;
-import com.recommendosu.backend.store.SqliteStore;
+import com.recommendosu.backend.repository.DiscordLinkRepository;
+import com.recommendosu.backend.repository.FeedbackRepository;
+import com.recommendosu.backend.repository.PlayedBeatmapRepository;
+import com.recommendosu.backend.repository.ScoreRepository;
+import com.recommendosu.backend.repository.SessionTokenRepository;
+import com.recommendosu.backend.repository.SqliteStore;
 import com.recommendosu.shared.JsonSupport;
 import com.sun.net.httpserver.HttpExchange;
 

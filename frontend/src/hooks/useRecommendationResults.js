@@ -8,7 +8,7 @@ import {
   sendFeedback,
 } from "../api/client";
 
-// Matches DEFAULT_PAGE_SIZE in backend/.../web/RecommendController.java.
+// Matches DEFAULT_PAGE_SIZE in backend/.../controller/RecommendController.java.
 const RECOMMENDATION_PAGE_SIZE = 1000;
 const SEARCH_DEBOUNCE_MS = 200;
 // Matches ResultCache.RESULT_TTL_NANOS on the backend (30 minutes).

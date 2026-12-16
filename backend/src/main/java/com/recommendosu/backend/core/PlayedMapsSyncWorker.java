@@ -4,7 +4,7 @@ import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
-import com.recommendosu.backend.store.PlayedBeatmapRepository;
+import com.recommendosu.backend.repository.PlayedBeatmapRepository;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;

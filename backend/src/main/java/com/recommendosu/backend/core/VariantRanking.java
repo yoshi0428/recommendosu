@@ -1,6 +1,6 @@
 package com.recommendosu.backend.core;
 
-import com.recommendosu.backend.store.ScoreRepository;
+import com.recommendosu.backend.repository.ScoreRepository;
 import com.recommendosu.shared.Mods;
 import com.recommendosu.shared.ScoringDefaults;
 import com.recommendosu.shared.dto.RecommendationConfig;

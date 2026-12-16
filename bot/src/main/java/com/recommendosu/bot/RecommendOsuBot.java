@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
- * Stateless JDA 5 Discord bot supporting {@code /rec}, {@code /link}, {@code /unlink},
+ * Stateless JDA 6 Discord bot supporting {@code /rec}, {@code /link}, {@code /unlink},
  * {@code /classify}, {@code /changelog}, and {@code /help}, with 4-button pagination,
  * 50-row chunk prefetch, 10-minute view expiry, and 10s per-user {@code /rec} cooldown.
  */
