@@ -34,12 +34,8 @@ public final class RecommendationConfig {
      * @param sortKeys optional descending sort-key sequence
      */
     public RecommendationConfig(Map<String, Double> weights, List<String> sortKeys) {
-        this.weights = weights != null
-                ? new LinkedHashMap<>(weights)
-                : new LinkedHashMap<>(ScoringDefaults.RECOMMENDATION_WEIGHTS);
-        this.sortKeys = sortKeys != null
-                ? new ArrayList<>(sortKeys)
-                : new ArrayList<>(ScoringDefaults.SORT_KEYS);
+        this.weights = new LinkedHashMap<>(weights != null ? weights : ScoringDefaults.RECOMMENDATION_WEIGHTS);
+        this.sortKeys = new ArrayList<>(sortKeys != null ? sortKeys : ScoringDefaults.SORT_KEYS);
     }
 
     /**

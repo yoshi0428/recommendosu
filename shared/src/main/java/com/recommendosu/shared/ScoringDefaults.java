@@ -10,9 +10,11 @@ import java.util.Map;
 public final class ScoringDefaults {
     private ScoringDefaults() {}
 
+    private static final String STAR_RATING = "star_rating";
+
     /** Minimum standard-deviation floors preventing overly narrow Gaussian penalties for specialized players. */
     public static final Map<String, Double> DIFFICULTY_STD_FLOORS = Map.of(
-            "star_rating", 0.35,
+            STAR_RATING, 0.35,
             "ar", 0.50,
             "od", 0.50,
             "bpm", 15.0
@@ -20,7 +22,7 @@ public final class ScoringDefaults {
 
     /** Per-feature weights in the Gaussian difficulty match score. */
     public static final Map<String, Double> DIFFICULTY_FEATURE_WEIGHTS = Map.of(
-            "star_rating", 4.0,
+            STAR_RATING, 4.0,
             "ar", 1.5,
             "od", 1.0,
             "bpm", 0.5
@@ -28,7 +30,7 @@ public final class ScoringDefaults {
 
     /** Per-feature weights in the 10-feature Euclidean content similarity calculation. */
     public static final Map<String, Double> SIMILARITY_FEATURE_WEIGHTS = Map.of(
-            "star_rating", 3.0,
+            STAR_RATING, 3.0,
             "bpm", 1.0,
             "length_seconds", 0.5,
             "object_count", 0.5,
