@@ -3,6 +3,7 @@ package com.recommendosu.backend.core;
 import com.recommendosu.backend.store.ScoreRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.NonNull;
 
 import java.util.Arrays;
 import java.util.HashMap;
@@ -24,11 +25,11 @@ public final class ContentSimilarity {
     private static final Logger log = LoggerFactory.getLogger(ContentSimilarity.class);
 
     // Order matches computeStandardizedNmFeatures and extractFeatureColumns (indices 0..9).
-    public static final String[] SIMILARITY_FEATURES = {
+    public static final List<String> SIMILARITY_FEATURES = List.of(
             "star_rating", "bpm", "length_seconds", "object_count", "ar",
             "od", "circle_size", "pp_aim", "pp_speed", "pp_acc"
-    };
-    public static final int NUM_FEATURES = SIMILARITY_FEATURES.length;
+    );
+    public static final int NUM_FEATURES = SIMILARITY_FEATURES.size();
     private static final int CHUNK_SIZE = 4096;
 
     private ContentSimilarity() {}
@@ -39,7 +40,25 @@ public final class ContentSimilarity {
      * @param means feature means in {@link #SIMILARITY_FEATURES} order
      * @param stds feature standard deviations in {@link #SIMILARITY_FEATURES} order ({@code 1.0} when zero)
      */
-    public record ReferenceScaling(double[] means, double[] stds) {}
+    public record ReferenceScaling(double[] means, double[] stds) {
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof ReferenceScaling(var otherMeans, var otherStds)
+                    && Arrays.equals(means, otherMeans)
+                    && Arrays.equals(stds, otherStds);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.hashCode(means) + Arrays.hashCode(stds);
+        }
+
+        @Override
+        @NonNull
+        public String toString() {
+            return "ReferenceScaling[means=" + Arrays.toString(means) + ", stds=" + Arrays.toString(stds) + "]";
+        }
+    }
 
     /**
      * Computes catalog-wide winsorized scaling parameters over all NoMod beatmaps in {@code table}.
@@ -59,7 +78,8 @@ public final class ContentSimilarity {
 
     static float[] computeStandardizedNmFeatures(VariantTable table) {
         ReferenceScaling scaling = table.referenceScaling();
-        double[] means = scaling.means(), stds = scaling.stds();
+        double[] means = scaling.means();
+        double[] stds = scaling.stds();
         float[] out = new float[table.beatmapCount * NUM_FEATURES];
         int[] nmRows = table.nmRowByBeatmapCode;
         for (int bm = 0; bm < table.beatmapCount; bm++) {
@@ -91,7 +111,8 @@ public final class ContentSimilarity {
      * @return winsorized {@link ReferenceScaling}
      */
     public static ReferenceScaling robustFeatureScaling(double[][] featureColumns) {
-        double[] means = new double[NUM_FEATURES], stds = new double[NUM_FEATURES];
+        double[] means = new double[NUM_FEATURES];
+        double[] stds = new double[NUM_FEATURES];
         for (int f = 0; f < NUM_FEATURES; f++) {
             double[] col = featureColumns[f];
             if (col.length == 0) {
@@ -100,7 +121,8 @@ public final class ContentSimilarity {
             }
             double[] sorted = Arrays.copyOf(col, col.length);
             Arrays.sort(sorted);
-            double low = linearPercentile(sorted, 0.1), high = linearPercentile(sorted, 99.9);
+            double low = linearPercentile(sorted, 0.1);
+            double high = linearPercentile(sorted, 99.9);
 
             double sum = 0.0;
             for (double v : col) {
@@ -174,9 +196,11 @@ public final class ContentSimilarity {
                 matched++;
             }
         }
-        log.info("Seed similarity ({} seeds x {} candidates -> {} matched): {}ms",
-                seedCodes.length, candCodes.length, matched,
-                String.format(Locale.US, "%.1f", (System.nanoTime() - startNs) / 1e6));
+        if (log.isInfoEnabled()) {
+            log.info("Seed similarity ({} seeds x {} candidates -> {} matched): {}ms",
+                    seedCodes.length, candCodes.length, matched,
+                    String.format(Locale.US, "%.1f", (System.nanoTime() - startNs) / 1e6));
+        }
         return bestByBm;
     }
 
@@ -226,7 +250,7 @@ public final class ContentSimilarity {
 
     private static boolean[] buildExcludedMask(VariantTable table, Set<String> playedIds, boolean excludePlayed) {
         if (!excludePlayed || playedIds == null || playedIds.isEmpty()) {
-            return null;
+            return new boolean[0];
         }
         boolean[] excluded = new boolean[table.beatmapCount];
         for (String id : playedIds) {
@@ -241,7 +265,7 @@ public final class ContentSimilarity {
     private static float[] resolveWeights(Map<String, Double> featureWeights) {
         float[] weights = new float[NUM_FEATURES];
         for (int f = 0; f < NUM_FEATURES; f++) {
-            Double w = featureWeights != null ? featureWeights.get(SIMILARITY_FEATURES[f]) : null;
+            Double w = featureWeights != null ? featureWeights.get(SIMILARITY_FEATURES.get(f)) : null;
             weights[f] = w != null ? w.floatValue() : 1.0f;
         }
         return weights;
@@ -256,12 +280,21 @@ public final class ContentSimilarity {
             if (isCancelled(cancelled)) {
                 return;
             }
-            int start = chunk * CHUNK_SIZE, end = Math.min(candCount, start + CHUNK_SIZE);
+            int start = chunk * CHUNK_SIZE;
+            int end = Math.min(candCount, start + CHUNK_SIZE);
             for (int c = start; c < end; c++) {
                 int b = c * NUM_FEATURES;
                 // Keep all 10 candidate coordinates in registers while scanning the L1-resident seed matrix.
-                float c0 = candVecs[b], c1 = candVecs[b + 1], c2 = candVecs[b + 2], c3 = candVecs[b + 3], c4 = candVecs[b + 4];
-                float c5 = candVecs[b + 5], c6 = candVecs[b + 6], c7 = candVecs[b + 7], c8 = candVecs[b + 8], c9 = candVecs[b + 9];
+                float c0 = candVecs[b];
+                float c1 = candVecs[b + 1];
+                float c2 = candVecs[b + 2];
+                float c3 = candVecs[b + 3];
+                float c4 = candVecs[b + 4];
+                float c5 = candVecs[b + 5];
+                float c6 = candVecs[b + 6];
+                float c7 = candVecs[b + 7];
+                float c8 = candVecs[b + 8];
+                float c9 = candVecs[b + 9];
                 float minSq = Float.POSITIVE_INFINITY;
                 for (int s = 0; s < seedCount; s++) {
                     float sq = squaredDistance10(seedVecs, s * NUM_FEATURES, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9);
@@ -285,8 +318,16 @@ public final class ContentSimilarity {
                 return;
             }
             int b = s * NUM_FEATURES;
-            float s0 = seedVecs[b], s1 = seedVecs[b + 1], s2 = seedVecs[b + 2], s3 = seedVecs[b + 3], s4 = seedVecs[b + 4];
-            float s5 = seedVecs[b + 5], s6 = seedVecs[b + 6], s7 = seedVecs[b + 7], s8 = seedVecs[b + 8], s9 = seedVecs[b + 9];
+            float s0 = seedVecs[b];
+            float s1 = seedVecs[b + 1];
+            float s2 = seedVecs[b + 2];
+            float s3 = seedVecs[b + 3];
+            float s4 = seedVecs[b + 4];
+            float s5 = seedVecs[b + 5];
+            float s6 = seedVecs[b + 6];
+            float s7 = seedVecs[b + 7];
+            float s8 = seedVecs[b + 8];
+            float s9 = seedVecs[b + 9];
             TopKMaxHeap heap = new TopKMaxHeap(k);
             for (int c = 0; c < candCount; c++) {
                 heap.offer(c, squaredDistance10(candVecs, c * NUM_FEATURES, s0, s1, s2, s3, s4, s5, s6, s7, s8, s9));
@@ -311,9 +352,15 @@ public final class ContentSimilarity {
             float v0, float v1, float v2, float v3, float v4,
             float v5, float v6, float v7, float v8, float v9
     ) {
-        float d0 = vecs[base] - v0, d1 = vecs[base + 1] - v1, d2 = vecs[base + 2] - v2;
-        float d3 = vecs[base + 3] - v3, d4 = vecs[base + 4] - v4, d5 = vecs[base + 5] - v5;
-        float d6 = vecs[base + 6] - v6, d7 = vecs[base + 7] - v7, d8 = vecs[base + 8] - v8;
+        float d0 = vecs[base] - v0;
+        float d1 = vecs[base + 1] - v1;
+        float d2 = vecs[base + 2] - v2;
+        float d3 = vecs[base + 3] - v3;
+        float d4 = vecs[base + 4] - v4;
+        float d5 = vecs[base + 5] - v5;
+        float d6 = vecs[base + 6] - v6;
+        float d7 = vecs[base + 7] - v7;
+        float d8 = vecs[base + 8] - v8;
         float d9 = vecs[base + 9] - v9;
         return d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4
                 + d5 * d5 + d6 * d6 + d7 * d7 + d8 * d8 + d9 * d9;
@@ -358,11 +405,8 @@ public final class ContentSimilarity {
         }
 
         private void siftDown(int idx) {
-            while (true) {
-                int left = (idx << 1) + 1;
-                if (left >= size) {
-                    break;
-                }
+            int left = (idx << 1) + 1;
+            while (left < size) {
                 int right = left + 1;
                 int largest = (right < size && distSq[right] > distSq[left]) ? right : left;
                 if (distSq[idx] >= distSq[largest]) {
@@ -370,6 +414,7 @@ public final class ContentSimilarity {
                 }
                 swap(idx, largest);
                 idx = largest;
+                left = (idx << 1) + 1;
             }
         }
 
@@ -397,7 +442,7 @@ public final class ContentSimilarity {
         int count = 0;
         for (int bm = 0; bm < table.beatmapCount; bm++) {
             int nmRow = nmRows[bm];
-            if (nmRow >= 0 && (excludedMask == null || !excludedMask[bm]) && (statusCode < 0 || Byte.toUnsignedInt(statuses[nmRow]) == statusCode)) {
+            if (nmRow >= 0 && (excludedMask == null || excludedMask.length == 0 || !excludedMask[bm]) && (statusCode < 0 || Byte.toUnsignedInt(statuses[nmRow]) == statusCode)) {
                 matched[count++] = bm;
             }
         }
@@ -425,10 +470,19 @@ public final class ContentSimilarity {
 
     private static float[] buildWeightedMatrix(float[] stdFeatures, int[] bmCodes, float[] w) {
         float[] out = new float[bmCodes.length * NUM_FEATURES];
-        float w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4];
-        float w5 = w[5], w6 = w[6], w7 = w[7], w8 = w[8], w9 = w[9];
+        float w0 = w[0];
+        float w1 = w[1];
+        float w2 = w[2];
+        float w3 = w[3];
+        float w4 = w[4];
+        float w5 = w[5];
+        float w6 = w[6];
+        float w7 = w[7];
+        float w8 = w[8];
+        float w9 = w[9];
         for (int i = 0; i < bmCodes.length; i++) {
-            int src = bmCodes[i] * NUM_FEATURES, dst = i * NUM_FEATURES;
+            int src = bmCodes[i] * NUM_FEATURES;
+            int dst = i * NUM_FEATURES;
             out[dst]     = stdFeatures[src]     * w0;
             out[dst + 1] = stdFeatures[src + 1] * w1;
             out[dst + 2] = stdFeatures[src + 2] * w2;
@@ -452,7 +506,8 @@ public final class ContentSimilarity {
             return sorted[0];
         }
         double idx = (percentile / 100.0) * (sorted.length - 1);
-        int low = (int) Math.floor(idx), high = (int) Math.ceil(idx);
+        int low = (int) Math.floor(idx);
+        int high = (int) Math.ceil(idx);
         return low == high ? sorted[low] : sorted[low] + (idx - low) * (sorted[high] - sorted[low]);
     }
 

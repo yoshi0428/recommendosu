@@ -27,7 +27,7 @@ VARIANT_STATS = (
 # Musical beat subdivisions for rhythm-snap classification.
 _SNAP_TARGETS = np.array([1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, 0.75, 1.5, 2.0], dtype=np.float64)
 _SNAP_NAMES = ("1_1", "1_2", "1_3", "1_4", "1_6", "1_8", "3_4", "3_2", "2_1")
-_SLIDER_PT_RE = re.compile(r"(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)")
+_SLIDER_PT_RE = re.compile(r"^(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)$")
 
 
 def read_osu_text(path):
@@ -122,117 +122,122 @@ def _add_cond(out, prefix, mask, dist, vel_head, vel_gap, cos_ang, valid_ang):
         out[f"cond_{prefix}_{k}"] = v
 
 
-def _parse_osu_text(text):
-    """Parse an osu!standard .osu file into timing-resolved objects and header settings."""
-    section = None
-    mode = 0
-    hdr = {
-        ("General", "StackLeniency"): 0.7,
-        ("Difficulty", "SliderMultiplier"): 1.4,
-        ("Difficulty", "SliderTickRate"): 1.0,
-        ("Difficulty", "HPDrainRate"): 5.0,
-    }
-    timing, objects = [], []
-    n_uninherited = n_inherited = kiai_changes = prev_kiai = 0
+def _parse_header_line(section, line, hdr):
+    """Parse one `[General]` or `[Difficulty]` line into `hdr`. Returns `False` if non-standard mode."""
+    if ":" not in line:
+        return True
+    key, val = line.split(":", 1)
+    key = key.strip()
+    if section == "General" and key == "Mode":
+        try:
+            mode = int(val)
+        except ValueError:
+            mode = 0
+        return mode == 0
+    if (section, key) in hdr:
+        try:
+            hdr[(section, key)] = float(val)
+        except ValueError:
+            pass
+    return True
 
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("//"):
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1]
-            continue
 
-        if section in ("General", "Difficulty") and ":" in line:
-            key, val = line.split(":", 1)
-            key = key.strip()
-            if section == "General" and key == "Mode":
-                try:
-                    mode = int(val)
-                except ValueError:
-                    pass
-                if mode != 0:
-                    return None
-            elif (section, key) in hdr:
-                try:
-                    hdr[(section, key)] = float(val)
-                except ValueError:
-                    pass
-        elif section == "TimingPoints":
-            parts = line.split(",")
-            if len(parts) < 2:
-                continue
-            try:
-                t, bl = float(parts[0]), float(parts[1])
-            except ValueError:
-                continue
-            uninherited = len(parts) < 7 or parts[6].strip() == "1"
-            kiai = 0
-            if len(parts) >= 8:
-                try:
-                    kiai = int(float(parts[7])) & 1
-                except ValueError:
-                    kiai = 0
-            if kiai != prev_kiai:
-                kiai_changes += 1
-                prev_kiai = kiai
-            if uninherited and bl > 0:
-                timing.append((t, bl, None))
-                n_uninherited += 1
-            elif bl < 0:
-                # Inherited green lines encode SV as -100 / beatLength, clamped to osu!'s [0.1, 10.0] bounds.
-                timing.append((t, None, min(10.0, max(0.1, -100.0 / bl))))
-                n_inherited += 1
-        elif section == "HitObjects":
-            parts = line.split(",")
-            if len(parts) < 4:
-                continue
-            try:
-                x, y, t, kind = float(parts[0]), float(parts[1]), float(parts[2]), int(parts[3])
-            except ValueError:
-                continue
-            # osu! HitObject type bitmask: bit 1 (& 2) = slider, bit 2 (& 4) = new combo, bit 3 (& 8) = spinner.
-            o = {
-                "x": x, "y": y, "t": t, "nc": 1.0 if (kind & 4) else 0.0,
-                "kind": 0, "ex": x, "ey": y, "slides": 0, "length": 0.0,
-                "end_t": t, "curve_type": "", "ctrl_pts": 0, "straight": 0.0,
-            }
-            if (kind & 2) and len(parts) >= 8:
-                curve_str = parts[5]
-                points = _SLIDER_PT_RE.findall(curve_str)
-                last_x, last_y = (float(points[-1][0]), float(points[-1][1])) if points else (x, y)
-                try:
-                    slides, length = max(1, int(float(parts[6]))), max(0.0, float(parts[7]))
-                except ValueError:
-                    slides, length = 1, 0.0
-                dx, dy = last_x - x, last_y - y
-                straight = math.hypot(dx, dy)
-                # Control points can extend past the declared slider pixel length; scale tail back to length.
-                if straight > 0 and length > 0 and straight > length:
-                    dx, dy = dx * length / straight, dy * length / straight
-                o.update(
-                    kind=1, slides=slides, length=length,
-                    curve_type=curve_str[0] if curve_str else "L",
-                    ctrl_pts=len(points), straight=straight,
-                )
-                # Odd slide counts finish at the slider tail; even repeat counts return to the head.
-                o["ex"], o["ey"] = (x + dx, y + dy) if slides % 2 == 1 else (x, y)
-            elif kind & 8:
-                o["kind"] = 2
-                try:
-                    o["end_t"] = float(parts[5])
-                except (ValueError, IndexError):
-                    pass
-                o["ex"], o["ey"] = 256.0, 192.0
-            objects.append(o)
+def _parse_kiai_flag(parts):
+    if len(parts) < 8:
+        return 0
+    try:
+        return int(float(parts[7])) & 1
+    except ValueError:
+        return 0
 
-    if mode != 0 or len(objects) < 4 or not any(bl for _, bl, _ in timing):
+
+def _parse_timing_point_line(line, timing, state):
+    """Parse one `[TimingPoints]` line into `timing` and update kiai/line counters in `state`."""
+    parts = line.split(",")
+    if len(parts) < 2:
+        return
+    try:
+        t, bl = float(parts[0]), float(parts[1])
+    except ValueError:
+        return
+
+    uninherited = len(parts) < 7 or parts[6].strip() == "1"
+    kiai = _parse_kiai_flag(parts)
+    if kiai != state["prev_kiai"]:
+        state["kiai_changes"] += 1
+        state["prev_kiai"] = kiai
+
+    if uninherited and bl > 0:
+        timing.append((t, bl, None))
+        state["n_uninherited"] += 1
+    elif bl < 0:
+        # Inherited green lines encode SV as -100 / beatLength, clamped to osu!'s [0.1, 10.0] bounds.
+        timing.append((t, None, min(10.0, max(0.1, -100.0 / bl))))
+        state["n_inherited"] += 1
+
+
+def _populate_slider_fields(obj, parts, x, y):
+    """Populate slider-specific geometry fields on a parsed hit object dict."""
+    curve_str = parts[5]
+    points = [
+        m.groups()
+        for token in curve_str.split("|")
+        if (m := _SLIDER_PT_RE.match(token))
+    ]
+    last_x, last_y = (float(points[-1][0]), float(points[-1][1])) if points else (x, y)
+    try:
+        slides, length = max(1, int(float(parts[6]))), max(0.0, float(parts[7]))
+    except ValueError:
+        slides, length = 1, 0.0
+
+    dx, dy = last_x - x, last_y - y
+    straight = math.hypot(dx, dy)
+    # Control points can extend past the declared slider pixel length; scale tail back to length.
+    if straight > 0 and length > 0 and straight > length:
+        dx, dy = dx * length / straight, dy * length / straight
+
+    obj.update(
+        kind=1, slides=slides, length=length,
+        curve_type=curve_str[0] if curve_str else "L",
+        ctrl_pts=len(points), straight=straight,
+    )
+    # Odd slide counts finish at the slider tail; even repeat counts return to the head.
+    obj["ex"], obj["ey"] = (x + dx, y + dy) if slides % 2 == 1 else (x, y)
+
+
+def _parse_hit_object_line(line):
+    """Parse one `[HitObjects]` line into an object dict, or return `None` if malformed."""
+    parts = line.split(",")
+    if len(parts) < 4:
+        return None
+    try:
+        x, y, t, kind = float(parts[0]), float(parts[1]), float(parts[2]), int(parts[3])
+    except ValueError:
         return None
 
+    # osu! HitObject type bitmask: bit 1 (& 2) = slider, bit 2 (& 4) = new combo, bit 3 (& 8) = spinner.
+    obj = {
+        "x": x, "y": y, "t": t, "nc": 1.0 if (kind & 4) else 0.0,
+        "kind": 0, "ex": x, "ey": y, "slides": 0, "length": 0.0,
+        "end_t": t, "curve_type": "", "ctrl_pts": 0, "straight": 0.0,
+    }
+    if (kind & 2) and len(parts) >= 8:
+        _populate_slider_fields(obj, parts, x, y)
+    elif kind & 8:
+        obj["kind"] = 2
+        try:
+            obj["end_t"] = float(parts[5])
+        except (ValueError, IndexError):
+            pass
+        obj["ex"], obj["ey"] = 256.0, 192.0
+    return obj
+
+
+def _resolve_object_timings(objects, timing, slider_multiplier):
+    """Attach active beat length, SV, duration in beats, and end time to each object."""
     objects.sort(key=lambda o: o["t"])
     timing.sort(key=lambda p: p[0])
 
-    slider_multiplier = hdr[("Difficulty", "SliderMultiplier")]
     beat_length = next(bl for _, bl, _ in timing if bl)
     velocity, k = 1.0, 0
     for o in objects:
@@ -247,8 +252,47 @@ def _parse_osu_text(text):
         if o["kind"] == 1:
             o["dur_beats"] = min(64.0, o["length"] * o["slides"] / max(slider_multiplier * 100.0 * velocity, 1e-3))
             o["end_t"] = o["t"] + o["dur_beats"] * beat_length
+        elif o["kind"] == 2:
+            o["dur_beats"] = min(64.0, max(0.0, (o["end_t"] - o["t"]) / beat_length))
         else:
-            o["dur_beats"] = min(64.0, max(0.0, (o["end_t"] - o["t"]) / beat_length)) if o["kind"] == 2 else 0.0
+            o["dur_beats"] = 0.0
+
+
+def _parse_osu_text(text):
+    """Parse an osu!standard .osu file into timing-resolved objects and header settings."""
+    section = None
+    hdr = {
+        ("General", "StackLeniency"): 0.7,
+        ("Difficulty", "SliderMultiplier"): 1.4,
+        ("Difficulty", "SliderTickRate"): 1.0,
+        ("Difficulty", "HPDrainRate"): 5.0,
+    }
+    timing, objects = [], []
+    timing_state = {"n_uninherited": 0, "n_inherited": 0, "kiai_changes": 0, "prev_kiai": 0}
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("//"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+            continue
+
+        if section in ("General", "Difficulty"):
+            if not _parse_header_line(section, line, hdr):
+                return None
+        elif section == "TimingPoints":
+            _parse_timing_point_line(line, timing, timing_state)
+        elif section == "HitObjects":
+            obj = _parse_hit_object_line(line)
+            if obj is not None:
+                objects.append(obj)
+
+    if len(objects) < 4 or not any(bl for _, bl, _ in timing):
+        return None
+
+    slider_multiplier = hdr[("Difficulty", "SliderMultiplier")]
+    _resolve_object_timings(objects, timing, slider_multiplier)
 
     return {
         "objects": objects,
@@ -256,19 +300,154 @@ def _parse_osu_text(text):
         "slider_tick_rate": hdr[("Difficulty", "SliderTickRate")],
         "stack_leniency": hdr[("General", "StackLeniency")],
         "hp_drain": hdr[("Difficulty", "HPDrainRate")],
-        "n_uninherited": n_uninherited,
-        "n_inherited": n_inherited,
-        "kiai_changes": kiai_changes,
+        "n_uninherited": timing_state["n_uninherited"],
+        "n_inherited": timing_state["n_inherited"],
+        "kiai_changes": timing_state["kiai_changes"],
     }
+
+
+def _compute_move_angles(dx, dy, dist):
+    """Compute cosine of turn angles between consecutive non-zero moves."""
+    n_moves = len(dist)
+    cos_ang = np.zeros(n_moves, np.float64)
+    valid_ang = np.zeros(n_moves, np.bool_)
+    if n_moves > 1:
+        valid = (dist[1:] > 1.0) & (dist[:-1] > 1.0)
+        valid_ang[1:] = valid
+        if valid.any():
+            cos_ang[valid_ang] = np.clip(
+                (dx[:-1][valid] * dx[1:][valid] + dy[:-1][valid] * dy[1:][valid])
+                / (dist[1:][valid] * dist[:-1][valid]),
+                -1.0,
+                1.0,
+            )
+    return cos_ang, valid_ang
+
+
+def _add_rhythm_features(out, beats_act, is_1_3):
+    """Record beat-snap histogram and rhythm transition features."""
+    snap_dists = np.abs(beats_act[:, None] - _SNAP_TARGETS[None, :])
+    nearest_idx = snap_dists.argmin(axis=1)
+    on_snap = snap_dists[np.arange(len(beats_act)), nearest_idx] < 0.045
+    snap_fracs = [
+        float(np.mean(np.logical_and(on_snap, nearest_idx == s)))
+        for s in range(len(_SNAP_TARGETS))
+    ]
+    off_snap = float(np.mean(np.logical_not(on_snap)))
+    snap_probs = np.array(snap_fracs + [off_snap], dtype=np.float64)
+    snap_probs = snap_probs[snap_probs > 0]
+    snap_entropy = float(-(snap_probs * np.log2(snap_probs)).sum()) if len(snap_probs) else 0.0
+
+    snap_id = np.where(on_snap, nearest_idx, len(_SNAP_TARGETS))
+    is_half_act = np.asarray(np.logical_and(on_snap, nearest_idx == 1), dtype=bool)
+    is_quarter_act = np.asarray(np.logical_and(on_snap, nearest_idx == 3), dtype=bool)
+
+    for name, val in zip(_SNAP_NAMES, snap_fracs):
+        out[f"snap_{name}"] = val
+    has_transitions = len(snap_id) > 1
+    out.update({
+        "off_snap": off_snap,
+        # Indices 2, 4, 6 in _SNAP_TARGETS correspond to 1/3, 1/6, and 3/4 subdivisions.
+        "complex_rhythm": snap_fracs[2] + snap_fracs[4] + snap_fracs[6] + off_snap,
+        "snap_entropy": snap_entropy,
+        "rhythm_switch": float((snap_id[1:] != snap_id[:-1]).mean()) if has_transitions else 0.0,
+        "half_to_q": float((is_half_act[:-1] & is_quarter_act[1:]).mean()) if has_transitions else 0.0,
+        "q_to_half": float((is_quarter_act[:-1] & is_half_act[1:]).mean()) if has_transitions else 0.0,
+        "triplet_frac": float(is_1_3.mean()),
+    })
+
+
+_SLIDER_FEATURE_KEYS = (
+    "sl_ratio", "sl_len_mean", "sl_len_std", "sl_len_p90", "sl_dur_mean", "sl_dur_std",
+    "sl_dur_p10", "sl_dur_p90", "sl_buzz_frac", "sl_long_frac", "sl_rep_frac", "sl_rep_mean",
+    "sl_rep_max", "sl_curv_mean", "sl_curv_std", "sl_curv_gt125", "sl_curv_gt200", "sl_ctrl_mean",
+    "sl_ctrl_std", "sl_ctrl_ge4", "sl_type_B", "sl_type_P", "sl_type_L", "sl_sv_mean", "sl_sv_std",
+    "sl_sv_iqr90_10", "sl_sv_max_min", "sl_tight_exit_beats", "sl_tight_exit_ms", "sl_exit_gap_med",
+)
+
+
+def _add_slider_features(out, objects, n_obj, gap, gap_beats, prev_is_slider):
+    """Record slider shape, repeat, curvature, SV, and exit-gap features."""
+    sliders = [o for o in objects if o["kind"] == 1]
+    n_sl = len(sliders)
+    if n_sl == 0:
+        for k in _SLIDER_FEATURE_KEYS:
+            out[k] = 0.0
+        return
+
+    sl_len = np.array([o["length"] for o in sliders], dtype=np.float64)
+    sl_dur = np.array([o["dur_beats"] for o in sliders], dtype=np.float64)
+    sl_rep = np.array([o["slides"] for o in sliders], dtype=np.float64)
+    sl_str = np.array([o["straight"] for o in sliders], dtype=np.float64)
+    sl_ctrl = np.array([o["ctrl_pts"] for o in sliders], dtype=np.float64)
+    sl_sv = np.array([o["sv"] for o in sliders], dtype=np.float64)
+    curv = np.ones_like(sl_len)
+    # Guard against near-zero straight-line span on closed/looped sliders to prevent blow-up.
+    np.divide(sl_len, sl_str, out=curv, where=sl_str > 5.0)
+    curv = np.clip(curv, 1.0, 10.0)
+    has_exit = prev_is_slider.any()
+    out.update({
+        "sl_ratio": n_sl / max(n_obj, 1),
+        "sl_len_mean": float(sl_len.mean()), "sl_len_std": float(sl_len.std()), "sl_len_p90": float(np.percentile(sl_len, 90)),
+        "sl_dur_mean": float(sl_dur.mean()), "sl_dur_std": float(sl_dur.std()),
+        "sl_dur_p10": float(np.percentile(sl_dur, 10)), "sl_dur_p90": float(np.percentile(sl_dur, 90)),
+        "sl_buzz_frac": float((sl_dur <= 0.26).mean()), "sl_long_frac": float((sl_dur >= 0.95).mean()),
+        "sl_rep_frac": float((sl_rep > 1).mean()), "sl_rep_mean": float(sl_rep.mean()), "sl_rep_max": float(sl_rep.max()),
+        "sl_curv_mean": float(curv.mean()), "sl_curv_std": float(curv.std()),
+        "sl_curv_gt125": float((curv > 1.25).mean()), "sl_curv_gt200": float((curv > 2.0).mean()),
+        "sl_ctrl_mean": float(sl_ctrl.mean()), "sl_ctrl_std": float(sl_ctrl.std()), "sl_ctrl_ge4": float((sl_ctrl >= 4).mean()),
+        **{f"sl_type_{t}": sum(1 for o in sliders if o["curve_type"] == t) / n_sl for t in ("B", "P", "L")},
+        "sl_sv_mean": float(sl_sv.mean()), "sl_sv_std": float(sl_sv.std()),
+        "sl_sv_iqr90_10": float(np.percentile(sl_sv, 90) - np.percentile(sl_sv, 10)),
+        "sl_sv_max_min": float(sl_sv.max() / max(sl_sv.min(), 0.1)),
+        "sl_tight_exit_beats": float((gap_beats[prev_is_slider] <= 0.26).mean()) if has_exit else 0.0,
+        "sl_tight_exit_ms": float((gap[prev_is_slider] <= 80.0).mean()) if has_exit else 0.0,
+        "sl_exit_gap_med": float(np.median(gap_beats[prev_is_slider])) if has_exit else 0.0,
+    })
+
+
+def _add_density_layout_features(out, times, vel_act, dist_act, x_arr, y_arr):
+    """Record windowed object density, rolling strain peaks, and playfield layout features."""
+    dens_1s = np.asarray(
+        np.searchsorted(times, times + 500.0) - np.searchsorted(times, times - 500.0),
+        dtype=np.float64,
+    )
+    dens_4s = np.asarray(
+        np.searchsorted(times, times + 2000.0) - np.searchsorted(times, times - 2000.0),
+        dtype=np.float64,
+    ) / 4.0
+    if len(vel_act) >= 8:
+        kernel = np.ones(8) / 8.0
+        v_win, d_win = np.convolve(vel_act, kernel, mode="valid"), np.convolve(dist_act, kernel, mode="valid")
+        v_p95, v_p50, v_max = float(np.percentile(v_win, 95)), float(np.percentile(v_win, 50)), float(v_win.max())
+        d_p95, d_p50 = float(np.percentile(d_win, 95)), float(np.percentile(d_win, 50))
+    else:
+        v_p95 = v_p50 = v_max = d_p95 = d_p50 = 0.0
+
+    center_dist = np.hypot(x_arr - 0.5, y_arr - 0.5)
+    _add_dist(out, "dens1s", dens_1s, (75, 90, 95))
+    out["dens1s_max"] = float(dens_1s.max())
+    _add_dist(out, "dens4s", dens_4s, (90,))
+    out["dens4s_max"] = float(dens_4s.max())
+    out.update({
+        "dens1s_peak_ratio": float(np.percentile(dens_1s, 95) / max(np.percentile(dens_1s, 50), 1.0)),
+        "vwin_p95": v_p95, "vwin_p50": v_p50, "vwin_max": v_max, "vwin_peak_ratio": v_p95 / max(v_p50, 1e-4),
+        "dwin_p95": d_p95, "dwin_p50": d_p50, "dwin_peak_ratio": d_p95 / max(d_p50, 1e-4),
+        "x_std": float(x_arr.std()), "y_std": float(y_arr.std()),
+        "edge_frac": float(((x_arr < 0.15) | (x_arr > 0.85) | (y_arr < 0.15) | (y_arr > 0.85)).mean()),
+        "center_d_mean": float(center_dist.mean()), "center_d_std": float(center_dist.std()),
+        "stacked_frac": float((dist_act < 10.0).mean()),
+        "big_jump_frac": float((dist_act > 180.0).mean()),
+        "huge_jump_frac": float((dist_act > 260.0).mean()),
+    })
 
 
 def _osu_feature_dict(parsed):
     """Build the ordered {feature_name: value} dict from _parse_osu_text() output."""
     objects = parsed["objects"]
     n_obj = len(objects)
-    n_moves = n_obj - 1
 
-    def _col(key, dtype=np.float64):
+    def _col(key, dtype: object = np.float64):
         return np.fromiter((o[key] for o in objects), dtype=dtype, count=n_obj)
 
     ox, oy, oex, oey = _col("x"), _col("y"), _col("ex"), _col("ey")
@@ -284,17 +463,7 @@ def _osu_feature_dict(parsed):
     bpm_arr, sv_arr = np.minimum(60000.0 / bl, 600.0), _col("sv")[1:]
     is_slider, prev_is_slider, is_spinner = kinds[1:] == 1, kinds[:-1] == 1, kinds[1:] == 2
     nc_arr, x_arr, y_arr = _col("nc")[1:], ox[1:] / 512.0, oy[1:] / 384.0
-
-    cos_ang = np.zeros(n_moves, np.float64)
-    valid_ang = np.zeros(n_moves, np.bool_)
-    if n_moves > 1:
-        valid = (dist[1:] > 1.0) & (dist[:-1] > 1.0)
-        valid_ang[1:] = valid
-        if valid.any():
-            cos_ang[valid_ang] = np.clip(
-                (dx[:-1][valid] * dx[1:][valid] + dy[:-1][valid] * dy[1:][valid]) / (dist[1:][valid] * dist[:-1][valid]),
-                -1.0, 1.0,
-            )
+    cos_ang, valid_ang = _compute_move_angles(dx, dy, dist)
 
     # Exclude gaps >= 2s (breaks/intros) so timing and velocity distributions reflect active gameplay.
     active = dt < 2000.0
@@ -305,18 +474,6 @@ def _osu_feature_dict(parsed):
     dvel = np.abs(np.diff(vel_act)) if len(vel_act) > 1 else np.zeros(1)
     ddt = np.abs(np.diff(np.log1p(dt_act))) if len(dt_act) > 1 else np.zeros(1)
 
-    # Beat-snap histogram & rhythm transitions
-    snap_dists = np.abs(beats_act[:, None] - _SNAP_TARGETS[None, :])
-    nearest_idx = snap_dists.argmin(axis=1)
-    on_snap = snap_dists[np.arange(len(beats_act)), nearest_idx] < 0.045
-    snap_fracs = [float((on_snap & (nearest_idx == s)).mean()) for s in range(len(_SNAP_TARGETS))]
-    off_snap = float((~on_snap).mean())
-    snap_probs = np.array(snap_fracs + [off_snap], dtype=np.float64)
-    snap_probs = snap_probs[snap_probs > 0]
-    snap_entropy = float(-(snap_probs * np.log2(snap_probs)).sum()) if len(snap_probs) else 0.0
-
-    snap_id = np.where(on_snap, nearest_idx, len(_SNAP_TARGETS))
-    is_half_act, is_quarter_act = on_snap & (nearest_idx == 1), on_snap & (nearest_idx == 3)
     is_1_4 = np.abs(beats - 0.25) < 0.045
     is_1_2 = np.abs(beats - 0.50) < 0.045
     is_1_3 = (np.abs(beats - 1.0 / 3.0) < 0.04) | (np.abs(beats - 1.0 / 6.0) < 0.03)
@@ -384,18 +541,7 @@ def _osu_feature_dict(parsed):
     out["ang_mid2"] = float(((cos_vals > -0.7) & (cos_vals <= 0.0)).mean())
     out["ang_sharp"] = float((cos_vals <= -0.7).mean())
 
-    for name, val in zip(_SNAP_NAMES, snap_fracs):
-        out[f"snap_{name}"] = val
-    out.update({
-        "off_snap": off_snap,
-        # Indices 2, 4, 6 in _SNAP_TARGETS correspond to 1/3, 1/6, and 3/4 subdivisions.
-        "complex_rhythm": snap_fracs[2] + snap_fracs[4] + snap_fracs[6] + off_snap,
-        "snap_entropy": snap_entropy,
-        "rhythm_switch": float((snap_id[1:] != snap_id[:-1]).mean()) if len(snap_id) > 1 else 0.0,
-        "half_to_q": float((is_half_act[:-1] & is_quarter_act[1:]).mean()) if len(snap_id) > 1 else 0.0,
-        "q_to_half": float((is_quarter_act[:-1] & is_half_act[1:]).mean()) if len(snap_id) > 1 else 0.0,
-        "triplet_frac": float(is_1_3.mean()),
-    })
+    _add_rhythm_features(out, beats_act, is_1_3)
 
     for prefix, mask in (
         ("q", is_1_4), ("h", is_1_2), ("f85", is_fast_85),
@@ -409,75 +555,8 @@ def _osu_feature_dict(parsed):
     ):
         _add_cond(out, prefix, mask, dist, vel_head, vel_gap, cos_ang, valid_ang)
 
-    # Slider shape, repeats, curvature, and SV features
-    sliders = [o for o in objects if o["kind"] == 1]
-    n_sl = len(sliders)
-    if n_sl > 0:
-        sl_len = np.array([o["length"] for o in sliders], dtype=np.float64)
-        sl_dur = np.array([o["dur_beats"] for o in sliders], dtype=np.float64)
-        sl_rep = np.array([o["slides"] for o in sliders], dtype=np.float64)
-        sl_str = np.array([o["straight"] for o in sliders], dtype=np.float64)
-        sl_ctrl = np.array([o["ctrl_pts"] for o in sliders], dtype=np.float64)
-        sl_sv = np.array([o["sv"] for o in sliders], dtype=np.float64)
-        curv = np.ones_like(sl_len)
-        # Guard against near-zero straight-line span on closed/looped sliders to prevent blow-up.
-        np.divide(sl_len, sl_str, out=curv, where=sl_str > 5.0)
-        curv = np.clip(curv, 1.0, 10.0)
-        out.update({
-            "sl_ratio": n_sl / max(n_obj, 1),
-            "sl_len_mean": float(sl_len.mean()), "sl_len_std": float(sl_len.std()), "sl_len_p90": float(np.percentile(sl_len, 90)),
-            "sl_dur_mean": float(sl_dur.mean()), "sl_dur_std": float(sl_dur.std()),
-            "sl_dur_p10": float(np.percentile(sl_dur, 10)), "sl_dur_p90": float(np.percentile(sl_dur, 90)),
-            "sl_buzz_frac": float((sl_dur <= 0.26).mean()), "sl_long_frac": float((sl_dur >= 0.95).mean()),
-            "sl_rep_frac": float((sl_rep > 1).mean()), "sl_rep_mean": float(sl_rep.mean()), "sl_rep_max": float(sl_rep.max()),
-            "sl_curv_mean": float(curv.mean()), "sl_curv_std": float(curv.std()),
-            "sl_curv_gt125": float((curv > 1.25).mean()), "sl_curv_gt200": float((curv > 2.0).mean()),
-            "sl_ctrl_mean": float(sl_ctrl.mean()), "sl_ctrl_std": float(sl_ctrl.std()), "sl_ctrl_ge4": float((sl_ctrl >= 4).mean()),
-            **{f"sl_type_{t}": sum(1 for o in sliders if o["curve_type"] == t) / n_sl for t in ("B", "P", "L")},
-            "sl_sv_mean": float(sl_sv.mean()), "sl_sv_std": float(sl_sv.std()),
-            "sl_sv_iqr90_10": float(np.percentile(sl_sv, 90) - np.percentile(sl_sv, 10)),
-            "sl_sv_max_min": float(sl_sv.max() / max(sl_sv.min(), 0.1)),
-            "sl_tight_exit_beats": float((gap_beats[prev_is_slider] <= 0.26).mean()) if prev_is_slider.any() else 0.0,
-            "sl_tight_exit_ms": float((gap[prev_is_slider] <= 80.0).mean()) if prev_is_slider.any() else 0.0,
-            "sl_exit_gap_med": float(np.median(gap_beats[prev_is_slider])) if prev_is_slider.any() else 0.0,
-        })
-    else:
-        for k in (
-            "sl_ratio", "sl_len_mean", "sl_len_std", "sl_len_p90", "sl_dur_mean", "sl_dur_std",
-            "sl_dur_p10", "sl_dur_p90", "sl_buzz_frac", "sl_long_frac", "sl_rep_frac", "sl_rep_mean",
-            "sl_rep_max", "sl_curv_mean", "sl_curv_std", "sl_curv_gt125", "sl_curv_gt200", "sl_ctrl_mean",
-            "sl_ctrl_std", "sl_ctrl_ge4", "sl_type_B", "sl_type_P", "sl_type_L", "sl_sv_mean", "sl_sv_std",
-            "sl_sv_iqr90_10", "sl_sv_max_min", "sl_tight_exit_beats", "sl_tight_exit_ms", "sl_exit_gap_med",
-        ):
-            out[k] = 0.0
-
-    # Windowed density, rolling strain peaks, and playfield layout
-    dens_1s = (np.searchsorted(times, times + 500.0) - np.searchsorted(times, times - 500.0)).astype(np.float64)
-    dens_4s = (np.searchsorted(times, times + 2000.0) - np.searchsorted(times, times - 2000.0)).astype(np.float64) / 4.0
-    if len(vel_act) >= 8:
-        kernel = np.ones(8) / 8.0
-        v_win, d_win = np.convolve(vel_act, kernel, mode="valid"), np.convolve(dist_act, kernel, mode="valid")
-        v_p95, v_p50, v_max = float(np.percentile(v_win, 95)), float(np.percentile(v_win, 50)), float(v_win.max())
-        d_p95, d_p50 = float(np.percentile(d_win, 95)), float(np.percentile(d_win, 50))
-    else:
-        v_p95 = v_p50 = v_max = d_p95 = d_p50 = 0.0
-
-    center_dist = np.hypot(x_arr - 0.5, y_arr - 0.5)
-    _add_dist(out, "dens1s", dens_1s, (75, 90, 95))
-    out["dens1s_max"] = float(dens_1s.max())
-    _add_dist(out, "dens4s", dens_4s, (90,))
-    out["dens4s_max"] = float(dens_4s.max())
-    out.update({
-        "dens1s_peak_ratio": float(np.percentile(dens_1s, 95) / max(np.percentile(dens_1s, 50), 1.0)),
-        "vwin_p95": v_p95, "vwin_p50": v_p50, "vwin_max": v_max, "vwin_peak_ratio": v_p95 / max(v_p50, 1e-4),
-        "dwin_p95": d_p95, "dwin_p50": d_p50, "dwin_peak_ratio": d_p95 / max(d_p50, 1e-4),
-        "x_std": float(x_arr.std()), "y_std": float(y_arr.std()),
-        "edge_frac": float(((x_arr < 0.15) | (x_arr > 0.85) | (y_arr < 0.15) | (y_arr > 0.85)).mean()),
-        "center_d_mean": float(center_dist.mean()), "center_d_std": float(center_dist.std()),
-        "stacked_frac": float((dist_act < 10.0).mean()),
-        "big_jump_frac": float((dist_act > 180.0).mean()),
-        "huge_jump_frac": float((dist_act > 260.0).mean()),
-    })
+    _add_slider_features(out, objects, n_obj, gap, gap_beats, prev_is_slider)
+    _add_density_layout_features(out, times, vel_act, dist_act, x_arr, y_arr)
     return out
 
 
@@ -607,6 +686,8 @@ def extract_osu_features_safe(path):
 _MINIMAL_OSU = "[TimingPoints]\n0,500,4,2,0,50,1,0\n[HitObjects]\n" + "\n".join(
     f"{100 + 20 * i},100,{250 * i},1,0" for i in range(4)
 )
+_MINIMAL_PARSED = _parse_osu_text(_MINIMAL_OSU)
+assert _MINIMAL_PARSED is not None
 VARIANT_FEATURES = list(_variant_feature_dict({}).keys())
-OSU_FEATURES = list(_osu_feature_dict(_parse_osu_text(_MINIMAL_OSU)).keys())
+OSU_FEATURES = list(_osu_feature_dict(_MINIMAL_PARSED).keys())
 FEATURE_NAMES = VARIANT_FEATURES + OSU_FEATURES

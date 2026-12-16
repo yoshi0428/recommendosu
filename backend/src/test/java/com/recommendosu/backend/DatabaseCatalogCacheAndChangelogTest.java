@@ -15,7 +15,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
@@ -55,35 +54,40 @@ class DatabaseCatalogCacheAndChangelogTest {
 
             VariantTable warm = VariantTable.loadCached(db.catalogPath, true);
             assertTrue(warm.loadedFromCache);
-            assertEquals(cold.rowCount, warm.rowCount);
-            assertEquals(cold.beatmapCount, warm.beatmapCount);
-            assertArrayEquals(cold.variantIds, warm.variantIds);
-            assertArrayEquals(cold.beatmapCodes, warm.beatmapCodes);
-            assertArrayEquals(cold.beatmapsetCodes, warm.beatmapsetCodes);
-            assertArrayEquals(cold.modCodes, warm.modCodes);
-            assertArrayEquals(cold.statusCodes, warm.statusCodes);
-            assertArrayEquals(cold.year, warm.year);
-            assertArrayEquals(cold.starRating, warm.starRating);
-            assertArrayEquals(cold.pp, warm.pp);
-            assertArrayEquals(cold.maxCombo, warm.maxCombo);
-            assertArrayEquals(cold.beatmapIds, warm.beatmapIds);
-            assertArrayEquals(cold.titles, warm.titles);
-            assertArrayEquals(cold.artists, warm.artists);
-            assertArrayEquals(cold.nmRowByBeatmapCode, warm.nmRowByBeatmapCode);
-            assertArrayEquals(cold.hasNmPrediction, warm.hasNmPrediction);
-            assertArrayEquals(cold.hasCompleteNmPrediction, warm.hasCompleteNmPrediction);
-            for (int i = 0; i < cold.beatmapCount; i++) {
-                assertArrayEquals(cold.nmPredictions[i], warm.nmPredictions[i]);
-            }
-            ContentSimilarity.ReferenceScaling s1 = cold.referenceScaling(), s2 = warm.referenceScaling();
-            assertArrayEquals(s1.means(), s2.means(), 1e-12);
-            assertArrayEquals(s1.stds(), s2.stds(), 1e-12);
-            assertArrayEquals(cold.searchIndex().matchMask("classic"), warm.searchIndex().matchMask("classic"));
+            assertVariantTablesEqual(cold, warm);
 
             Files.setLastModifiedTime(db.catalogPath, FileTime.from(Instant.now().plusSeconds(10)));
             assertFalse(VariantTable.loadCached(db.catalogPath, true).loadedFromCache);
             assertTrue(VariantTable.loadCached(db.catalogPath, true).loadedFromCache);
         }
+    }
+
+    private static void assertVariantTablesEqual(VariantTable cold, VariantTable warm) {
+        assertEquals(cold.rowCount, warm.rowCount);
+        assertEquals(cold.beatmapCount, warm.beatmapCount);
+        assertArrayEquals(cold.variantIds, warm.variantIds);
+        assertArrayEquals(cold.beatmapCodes, warm.beatmapCodes);
+        assertArrayEquals(cold.beatmapsetCodes, warm.beatmapsetCodes);
+        assertArrayEquals(cold.modCodes, warm.modCodes);
+        assertArrayEquals(cold.statusCodes, warm.statusCodes);
+        assertArrayEquals(cold.year, warm.year);
+        assertArrayEquals(cold.starRating, warm.starRating);
+        assertArrayEquals(cold.pp, warm.pp);
+        assertArrayEquals(cold.maxCombo, warm.maxCombo);
+        assertArrayEquals(cold.beatmapIds, warm.beatmapIds);
+        assertArrayEquals(cold.titles, warm.titles);
+        assertArrayEquals(cold.artists, warm.artists);
+        assertArrayEquals(cold.nmRowByBeatmapCode, warm.nmRowByBeatmapCode);
+        assertArrayEquals(cold.hasNmPrediction, warm.hasNmPrediction);
+        assertArrayEquals(cold.hasCompleteNmPrediction, warm.hasCompleteNmPrediction);
+        for (int i = 0; i < cold.beatmapCount; i++) {
+            assertArrayEquals(cold.nmPredictions[i], warm.nmPredictions[i]);
+        }
+        ContentSimilarity.ReferenceScaling s1 = cold.referenceScaling();
+        ContentSimilarity.ReferenceScaling s2 = warm.referenceScaling();
+        assertArrayEquals(s1.means(), s2.means(), 1e-12);
+        assertArrayEquals(s1.stds(), s2.stds(), 1e-12);
+        assertArrayEquals(cold.searchIndex().matchMask("classic"), warm.searchIndex().matchMask("classic"));
     }
 
     @Test

@@ -6,7 +6,7 @@ import { PauseFill, PlayFill } from "react-bootstrap-icons";
 import { previewKeyOf, useAudioPreview } from "./AudioPreview";
 
 const formatDuration = (totalSeconds) => {
-  if (totalSeconds == null || isNaN(totalSeconds)) return "—";
+  if (totalSeconds == null || Number.isNaN(totalSeconds)) return "—";
   const seconds = Math.round(totalSeconds);
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
@@ -81,6 +81,23 @@ function RecommendationRow({
   // Keep the play/pause overlay visible when there is no cover, or while loading/playing.
   const overlayVisible = !coverUrl || isPlaying || isLoading;
   const PreviewIcon = isPlaying ? PauseFill : PlayFill;
+  const previewTargetLabel = title || `beatmap ${beatmap_id}`;
+  const previewButtonLabel = isPlaying
+    ? `Pause ${previewTargetLabel} preview`
+    : `Play ${previewTargetLabel} preview`;
+
+  const handleRowSelect = () => {
+    onFeedback?.("details", recommendation);
+    onSelectRecommendation?.(recommendation);
+  };
+
+  const handleRowKeyDown = (e) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handleRowSelect();
+    }
+  };
 
   return (
     <tr
@@ -90,21 +107,22 @@ function RecommendationRow({
       ref={(node) => {
         rowVirtualizer.measureElement(node);
       }}
-      onClick={() => {
-        onFeedback?.("details", recommendation);
-        onSelectRecommendation?.(recommendation);
-      }}
+      tabIndex={0}
+      onClick={handleRowSelect}
+      onKeyDown={handleRowKeyDown}
       style={{ cursor: "pointer" }}
       title="Click to view score breakdown"
     >
       <td className="text-start" style={{ width: "40%" }}>
         <div className="d-flex align-items-center gap-2 gap-md-3 text-start">
-          <div
-            className="recommendation-cover rounded flex-shrink-0 shadow-sm position-relative overflow-hidden bg-secondary"
+          <button
+            type="button"
+            className="recommendation-cover border-0 p-0 rounded flex-shrink-0 shadow-sm position-relative overflow-hidden bg-secondary"
             style={{ cursor: "pointer" }}
+            aria-label={previewButtonLabel}
             onClick={(e) => {
               e.stopPropagation();
-              togglePreview(recommendation);
+              void togglePreview(recommendation);
             }}
           >
             {coverUrl && (
@@ -142,7 +160,7 @@ function RecommendationRow({
                 />
               )}
             </div>
-          </div>
+          </button>
 
           <div className="text-break" style={{ minWidth: 0 }}>
             <a
@@ -190,18 +208,18 @@ function RecommendationRow({
 
       {/* The stat columns. Phones hide them (see RecommendationRow.css). */}
       {[
-        formatStat(pp, 0),
-        mods || "NM",
-        formatStat(star_rating, 2),
-        formatStat(bpm, 0),
-        formatStat(circle_size, 1),
-        formatStat(ar, 1),
-        formatStat(od, 1),
-        formatDuration(length_seconds),
-        formatCombo(max_combo),
-      ].map((stat, index) => (
-        <td key={index} className="text-center recommendation-stat">
-          {stat}
+        { key: "pp", value: formatStat(pp, 0) },
+        { key: "mods", value: mods || "NM" },
+        { key: "star_rating", value: formatStat(star_rating, 2) },
+        { key: "bpm", value: formatStat(bpm, 0) },
+        { key: "cs", value: formatStat(circle_size, 1) },
+        { key: "ar", value: formatStat(ar, 1) },
+        { key: "od", value: formatStat(od, 1) },
+        { key: "length", value: formatDuration(length_seconds) },
+        { key: "combo", value: formatCombo(max_combo) },
+      ].map(({ key, value }) => (
+        <td key={key} className="text-center recommendation-stat">
+          {value}
         </td>
       ))}
     </tr>

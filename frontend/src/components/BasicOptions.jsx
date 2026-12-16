@@ -44,7 +44,7 @@ function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
       return;
     }
 
-    const year = parseInt(text, 10);
+    const year = Number.parseInt(text, 10);
     if (text.length !== 4 || year < min || year > max) {
       setText(value?.toString() ?? "");
       return;
@@ -104,8 +104,8 @@ function BasicOptions({ settings, updateSetting }) {
                   if (val === "") {
                     updateSetting("player_id", null);
                   } else if (val.length <= 20) {
-                    const parsed = parseInt(val, 10);
-                    updateSetting("player_id", Math.max(1, isNaN(parsed) ? 1 : parsed));
+                    const parsed = Number.parseInt(val, 10);
+                    updateSetting("player_id", Math.max(1, Number.isNaN(parsed) ? 1 : parsed));
                   }
                 }}
               />

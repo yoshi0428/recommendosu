@@ -11,7 +11,7 @@ function wellKnown404Plugin() {
     name: "well-known-404",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (req.url && req.url.startsWith("/.well-known/")) {
+        if (req.url?.startsWith("/.well-known/")) {
           res.statusCode = 404;
           res.end("Not Found");
           return;

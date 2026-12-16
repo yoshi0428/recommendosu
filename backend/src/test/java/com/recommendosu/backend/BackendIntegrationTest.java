@@ -77,7 +77,7 @@ class BackendIntegrationTest {
     }
 
     @Test
-    void fullSpringBootHttpApiParityWithPythonEndpoints() throws Exception {
+    void webApiEndpointsParity() throws Exception {
         seedPlayer777("sc");
         String sid = sessionTokens.createSession(777L);
         String cookie = "session_id=" + sid;
@@ -129,7 +129,16 @@ class BackendIntegrationTest {
         );
         assertEquals(204, send("POST", "/api/v1/feedback", fbJson, "Cookie", cookie).statusCode());
 
-        // 5. Bot auth, recommend, page, classify & links CRUD
+        // 5. Logout invalidates session
+        assertEquals(200, send("POST", "/api/v1/auth/logout", "", "Cookie", cookie).statusCode());
+        assertEquals(401, send("GET", "/api/v1/auth/me", null, "Cookie", cookie).statusCode());
+    }
+
+    @Test
+    void botApiEndpointsParity() throws Exception {
+        seedPlayer777("bot");
+
+        // Bot auth, recommend, page, classify & links CRUD
         assertEquals(401, send("GET", "/api/v1/bot/classify/200", null, "X-Bot-Key", "wrong-key").statusCode());
 
         var botRec = send("POST", "/api/v1/bot/recommend", "{\"player_id\":777,\"excluded_mods\":[\"EZ\"]}", "X-Bot-Key", "test-bot-key", "X-Discord-User-Id", "123456789");
@@ -155,10 +164,6 @@ class BackendIntegrationTest {
         assertEquals(200, delLink.statusCode());
         assertTrue(readJson(delLink, BotLinkDeleteResponse.class).deleted());
         assertEquals(404, send("GET", "/api/v1/bot/links/999", null, "X-Bot-Key", "test-bot-key").statusCode());
-
-        // 6. Logout invalidates session
-        assertEquals(200, send("POST", "/api/v1/auth/logout", "", "Cookie", cookie).statusCode());
-        assertEquals(401, send("GET", "/api/v1/auth/me", null, "Cookie", cookie).statusCode());
     }
 
     @Test
@@ -209,7 +214,7 @@ class BackendIntegrationTest {
         assertEquals(200, specResp.statusCode(), specResp.body());
 
         var spec = JsonSupport.MAPPER.readTree(specResp.body());
-        assertEquals("recommendosu API", spec.path("info").path("title").asText());
+        assertEquals("recommendosu API", spec.path("info").path("title").asString());
         assertTrue(spec.path("components").path("securitySchemes").has("sessionCookie"));
         assertTrue(spec.path("components").path("securitySchemes").has("botApiKey"));
 
@@ -237,7 +242,7 @@ class BackendIntegrationTest {
         // @CurrentPlayer parameters must be hidden from OpenAPI parameter lists.
         assertFalse(paths.path("/api/v1/auth/me").path("get").has("parameters"));
         for (var param : paths.path("/api/v1/recommend").path("post").path("parameters")) {
-            assertNotEquals("player", param.path("name").asText());
+            assertNotEquals("player", param.path("name").asString());
         }
 
         var docsRedirect = send("GET", "/docs", null);
@@ -271,7 +276,7 @@ class BackendIntegrationTest {
         return HTTP.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static <T> T readJson(HttpResponse<String> resp, Class<T> type) throws Exception {
+    private static <T> T readJson(HttpResponse<String> resp, Class<T> type) {
         return JsonSupport.MAPPER.readValue(resp.body(), type);
     }
 }

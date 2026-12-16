@@ -1,6 +1,5 @@
 package com.recommendosu.bot;
 
-import com.recommendosu.shared.dto.BotPlayerResponse;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import com.recommendosu.shared.dto.RecommendationResponse;
 import com.recommendosu.shared.dto.RecommendationSettings;

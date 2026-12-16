@@ -37,6 +37,87 @@ def decode_osu_bytes(raw):
         return raw.decode("latin-1")
 
 
+def _parse_general_line(line, data):
+    """Parse one `[General]` key/value line into `data`. Returns `False` if non-standard mode."""
+    if ":" not in line:
+        return True
+    key, value = (part.strip() for part in line.split(":", maxsplit=1))
+    if key == "PreviewTime":
+        try:
+            data["preview_time"] = int(value)
+        except ValueError:
+            data["preview_time"] = 0
+    elif key == "Mode":
+        try:
+            data["mode"] = int(value)
+        except ValueError:
+            data["mode"] = 0
+        if data["mode"] != 0:
+            return False
+    return True
+
+
+def _parse_metadata_line(line, data):
+    """Parse one `[Metadata]` key/value line into `data`."""
+    if ":" not in line:
+        return
+    key, value = line.split(":", maxsplit=1)
+    value = value.strip()
+    if key in METADATA_TEXT_KEYS:
+        data[METADATA_TEXT_KEYS[key]] = value
+    elif key in METADATA_ID_KEYS:
+        try:
+            data[METADATA_ID_KEYS[key]] = int(value)
+        except ValueError:
+            data[METADATA_ID_KEYS[key]] = None
+
+
+def _parse_difficulty_line(line, data):
+    """Parse one `[Difficulty]` key/value line into `data`."""
+    if ":" not in line:
+        return
+    key, value = line.split(":", maxsplit=1)
+    if key not in DIFFICULTY_KEYS:
+        return
+    try:
+        data[DIFFICULTY_KEYS[key]] = float(value)
+    except ValueError:
+        pass
+
+
+def _parse_timing_line(line, bpms):
+    """Parse one `[TimingPoints]` line, appending positive uninherited BPMs."""
+    obj_data = line.split(",")
+    if len(obj_data) < 2:
+        return
+    try:
+        float(obj_data[0])
+        beat_length = float(obj_data[1])
+    except ValueError:
+        return
+    # A positive beat length means an uninherited timing point.
+    if beat_length > 0:
+        bpms.append(60000.0 / beat_length)
+
+
+def _parse_hit_object_line(line, object_times):
+    """Parse one `[HitObjects]` line, recording circle and valid slider timestamps."""
+    obj_data = line.split(",")
+    if len(obj_data) < 4:
+        return
+    try:
+        time = float(obj_data[2])
+        hit_object_type = int(obj_data[3])
+        float(obj_data[0]), float(obj_data[1])  # Skip objects without a valid position.
+    except ValueError:
+        return
+    is_circle = hit_object_type & 0b01
+    # A slider without a length field (the 8th) is skipped.
+    is_slider = hit_object_type & 0b10 and len(obj_data) > 7
+    if is_circle or is_slider:
+        object_times.append(time)
+
+
 def parse_osu_file(file_path):
     """Parse an osu!standard `.osu` file into base (NM) metadata and stats.
 
@@ -90,109 +171,30 @@ def parse_osu_file(file_path):
 
     bpms = []
     object_times = []
+    section_handlers = {
+        "Metadata": lambda ln: _parse_metadata_line(ln, data),
+        "Difficulty": lambda ln: _parse_difficulty_line(ln, data),
+        "TimingPoints": lambda ln: _parse_timing_line(ln, bpms),
+        "HitObjects": lambda ln: _parse_hit_object_line(ln, object_times),
+    }
 
     with open(file_path, "rb") as f:
         lines = decode_osu_bytes(f.read()).splitlines()
 
     section = None
-    for line in lines:
-        line = line.strip()
-
+    for raw_line in lines:
+        line = raw_line.strip()
         if not line:
             continue
-
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1]
             continue
 
-        # General: the preview time and the game mode.
         if section == "General":
-            if ":" not in line:
-                continue
-            key, value = line.split(":", maxsplit=1)
-            key = key.strip()
-            value = value.strip()
-
-            if key == "PreviewTime":
-                try:
-                    data["preview_time"] = int(value)
-                except ValueError:
-                    data["preview_time"] = 0
-
-            if key == "Mode":
-                try:
-                    data["mode"] = int(value)
-                except ValueError:
-                    data["mode"] = 0
-
-                # Stop at once if the map is not osu!standard (0).
-                if data["mode"] != 0:
-                    return None
-
-        if section == "Metadata":
-            if ":" not in line:
-                continue
-
-            key, value = line.split(":", maxsplit=1)
-            value = value.strip()
-
-            if key in METADATA_TEXT_KEYS:
-                data[METADATA_TEXT_KEYS[key]] = value
-
-            elif key in METADATA_ID_KEYS:
-                try:
-                    data[METADATA_ID_KEYS[key]] = int(value)
-                except ValueError:
-                    data[METADATA_ID_KEYS[key]] = None
-
-        elif section == "Difficulty":
-            if ":" not in line:
-                continue
-
-            key, value = line.split(":", maxsplit=1)
-
-            try:
-                value = float(value)
-            except ValueError:
-                continue
-
-            if key in DIFFICULTY_KEYS:
-                data[DIFFICULTY_KEYS[key]] = value
-
-        elif section == "TimingPoints":
-            obj_data = line.split(",")
-            if len(obj_data) < 2:
-                continue
-
-            try:
-                float(obj_data[0])
-                beat_length = float(obj_data[1])
-            except ValueError:
-                continue
-
-            # A positive beat length means an uninherited timing point.
-            if beat_length > 0:
-                bpms.append(60000.0 / beat_length)
-
-        elif section == "HitObjects":
-            obj_data = line.split(",")
-
-            if len(obj_data) < 4:
-                continue
-
-            try:
-                time = float(obj_data[2])
-                hit_object_type = int(obj_data[3])
-                float(obj_data[0]), float(obj_data[1])  # Skip objects without a valid position.
-            except ValueError:
-                continue
-
-            is_circle = hit_object_type & 0b01
-            # A slider without a length field (the 8th) is skipped.
-            is_slider = hit_object_type & 0b10 and len(obj_data) > 7
-
-            if is_circle or is_slider:
-                object_times.append(time)
+            if not _parse_general_line(line, data):
+                return None
+        elif section is not None and section in section_handlers:
+            section_handlers[section](line)
 
     if bpms:
         # Conventionally treat the first uninherited timing point as the map's base/primary BPM.

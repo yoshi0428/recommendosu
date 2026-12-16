@@ -91,7 +91,7 @@ class BotOptionsFormattingTest {
     }
 
     @Test
-    void optionsMapToValidRecommendationSettingsAndHideCoversAllChoices() throws Exception {
+    void optionsMapToValidRecommendationSettingsAndHideCoversAllChoices() {
         RecommendationSettings defaults = BotOptions.buildSettings(42L, null, null, null, null, null);
         assertEquals(42L, defaults.playerId);
         assertEquals(List.of(), defaults.mods);

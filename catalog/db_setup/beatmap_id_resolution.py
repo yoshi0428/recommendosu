@@ -157,7 +157,7 @@ def load_overrides(path):
     # utf-8-sig strips a leading UTF-8 BOM often added by Excel/Windows editors on the first column header.
     with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        reader.fieldnames = [field.strip() for field in reader.fieldnames]
+        reader.fieldnames = [field.strip() for field in (reader.fieldnames or [])]
         for row in reader:
             old_id = row["old_beatmap_id"].strip()
             key = old_id if MD5_PATTERN.match(old_id) else f"id:{old_id}"
@@ -269,6 +269,133 @@ class ChecksumLookup:
 # ============================================================
 # ID search
 # ============================================================
+def _classify_id_problem(md5, file_id, md5s_by_file_id, overrides):
+    """Return a human-readable problem description for a file's BeatmapID, or `None` if valid."""
+    if file_id is None:
+        return "no BeatmapID"
+    if file_id in BAD_IDS:
+        return f"BeatmapID:{file_id}"
+    if len(md5s_by_file_id[file_id]) > 1:
+        return f"BeatmapID shared by {len(md5s_by_file_id[file_id])} different files"
+    # The manual overrides have priority over everything, also over a file ID
+    # that looks valid (for example, an old file version with a BeatmapID
+    # of a different map).
+    if md5 in overrides and overrides[md5]["beatmap_id"] != file_id:
+        return "file BeatmapID contradicted by override"
+    return None
+
+
+def _resolve_missing_ar(md5, overrides, seed, lookup):
+    """Find a missing AR from the cheapest available source: override -> seed -> API."""
+    ar = (overrides.get(md5) or {}).get("ar")
+    if ar is not None:
+        return ar, "override"
+    ar = (seed.get(md5) or {}).get("ar")
+    if ar is not None:
+        return ar, "seed"
+    api = lookup(md5)
+    if api["result"] == "found":
+        return api.get("ar"), "api"
+    return None, ""
+
+
+def _is_valid_seed_row(seed_row, file_id):
+    return (
+        seed_row is not None
+        and seed_row["beatmap_id"] != file_id
+        and seed_row["beatmap_id"] not in BAD_IDS
+        and not MD5_PATTERN.match(seed_row["beatmap_id"])
+    )
+
+
+def _resolve_problem_entry(md5, file_id, row, overrides, seed, lookup, api_confirmed):
+    """Resolve a beatmap with a missing/bad/shared ID via override -> seed -> API."""
+    if md5 in overrides:
+        row["source"] = "override"
+        return overrides[md5]
+
+    seed_row = seed.get(md5)
+    if _is_valid_seed_row(seed_row, file_id):
+        row["source"] = "seed"
+        return seed_row
+
+    api = lookup(md5)
+    row["source"] = "api"
+    if api["result"] == "found" and api["mode"] != "osu":
+        row.update(outcome="skipped", note=f"API says mode={api['mode']}")
+        return None
+    if api["result"] != "found":
+        row.update(
+            outcome="skipped",
+            note=api.get("error") or "checksum unknown to osu! (outdated or unsubmitted file)",
+        )
+        return None
+    api_confirmed.add(md5)
+    return api
+
+
+def _resolve_missing_set_id(md5, beatmap_id, id_override, seed, lookup):
+    """Resolve a missing or invalid BeatmapSetID via id-override -> seed -> API."""
+    if id_override.get("beatmapset_id"):
+        return id_override["beatmapset_id"], "override"
+
+    seed_row = seed.get(md5) or {}
+    if seed_row.get("beatmap_id") == beatmap_id and seed_row.get("beatmapset_id") not in (None, "", *BAD_IDS):
+        return seed_row["beatmapset_id"], "seed"
+
+    api = lookup(md5)
+    if api["result"] == "found" and api["beatmap_id"] == beatmap_id:
+        return api["beatmapset_id"], "api"
+    return None, "unresolved"
+
+
+def _backfill_set_ids(resolutions, first_by_md5, overrides, seed, lookup, log_rows):
+    """Add BeatmapSetIDs (and AR) for files that had -1 or missing set IDs."""
+    for md5, resolution in resolutions.items():
+        id_override = overrides.get(f"id:{resolution['beatmap_id']}") or {}
+        if resolution["ar"] is None and not first_by_md5[md5]["has_ar"]:
+            resolution["ar"] = id_override.get("ar")
+
+        if resolution["beatmapset_id"] not in (None, "", *BAD_IDS):
+            continue
+
+        set_id, source = _resolve_missing_set_id(md5, resolution["beatmap_id"], id_override, seed, lookup)
+        resolution["beatmapset_id"] = set_id
+        header = first_by_md5[md5]
+        row = log_rows.setdefault(md5, new_log_row(header, source="file", beatmap_id=resolution["beatmap_id"]))
+        row["problem"] = "; ".join(p for p in (row["problem"], "BeatmapSetID missing") if p)
+        row["beatmapset_id"] = set_id or ""
+        row["note"] = "; ".join(n for n in (row["note"], f"set ID from {source}") if n)
+
+
+def _deduplicate_resolved_ids(resolutions, first_by_md5, api_confirmed, log_rows):
+    """Ensure each resolved beatmap_id maps to at most one MD5."""
+    md5s_by_resolved_id = defaultdict(list)
+    for md5, resolution in resolutions.items():
+        md5s_by_resolved_id[resolution["beatmap_id"]].append(md5)
+
+    for beatmap_id, md5s in md5s_by_resolved_id.items():
+        if len(md5s) == 1:
+            continue
+
+        def rank(md5, beatmap_id=beatmap_id):
+            return (
+                md5 not in api_confirmed,
+                first_by_md5[md5]["file_beatmap_id"] != beatmap_id,
+                first_by_md5[md5]["path"],
+            )
+
+        keep, *drop = sorted(md5s, key=rank)
+        for md5 in drop:
+            del resolutions[md5]
+            header = first_by_md5[md5]
+            row = log_rows.setdefault(md5, new_log_row(header, source="file", beatmap_id=beatmap_id))
+            row.update(
+                outcome="skipped",
+                note=f"resolves to {beatmap_id}, already taken by {first_by_md5[keep]['path']}",
+            )
+
+
 def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
     """Resolve canonical beatmap IDs, set IDs, and missing ARs for osu!standard files.
 
@@ -311,21 +438,7 @@ def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
 
     for md5, header in tqdm(first_by_md5.items(), desc="Resolving beatmap IDs"):
         file_id = header["file_beatmap_id"]
-
-        if file_id is None:
-            problem = "no BeatmapID"
-        elif file_id in BAD_IDS:
-            problem = f"BeatmapID:{file_id}"
-        elif len(md5s_by_file_id[file_id]) > 1:
-            problem = f"BeatmapID shared by {len(md5s_by_file_id[file_id])} different files"
-        else:
-            problem = None
-
-        # The manual overrides have priority over everything, also over a file ID
-        # that looks valid (for example, an old file version with a BeatmapID
-        # of a different map).
-        if problem is None and md5 in overrides and overrides[md5]["beatmap_id"] != file_id:
-            problem = "file BeatmapID contradicted by override"
+        problem = _classify_id_problem(md5, file_id, md5s_by_file_id, overrides)
 
         if problem is None and header["has_ar"]:
             resolutions[md5] = {
@@ -340,13 +453,7 @@ def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
 
         # Only the AR is missing. Keep the ID of the file, and find the AR in the cheapest source.
         if problem is None:
-            ar = (overrides.get(md5) or {}).get("ar")
-            source = "override"
-            if ar is None:
-                ar, source = (seed.get(md5) or {}).get("ar"), "seed"
-            if ar is None:
-                api = lookup(md5)
-                ar, source = (api.get("ar"), "api") if api["result"] == "found" else (None, "")
+            ar, source = _resolve_missing_ar(md5, overrides, seed, lookup)
             resolutions[md5] = {
                 "beatmap_id": file_id,
                 "beatmapset_id": header["file_beatmapset_id"],
@@ -355,32 +462,9 @@ def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
             row.update(source=source or "OD fallback", beatmap_id=file_id, beatmapset_id=header["file_beatmapset_id"] or "")
             continue
 
-        resolved = None
-        seed_row = seed.get(md5)
-
-        if md5 in overrides:
-            resolved, row["source"] = overrides[md5], "override"
-        elif (
-            seed_row is not None
-            and seed_row["beatmap_id"] != file_id
-            and seed_row["beatmap_id"] not in BAD_IDS
-            and not MD5_PATTERN.match(seed_row["beatmap_id"])
-        ):
-            resolved, row["source"] = seed_row, "seed"
-        else:
-            api = lookup(md5)
-            row["source"] = "api"
-            if api["result"] == "found" and api["mode"] != "osu":
-                row.update(outcome="skipped", note=f"API says mode={api['mode']}")
-                continue
-            if api["result"] != "found":
-                row.update(
-                    outcome="skipped",
-                    note=api.get("error") or "checksum unknown to osu! (outdated or unsubmitted file)",
-                )
-                continue
-            resolved = api
-            api_confirmed.add(md5)
+        resolved = _resolve_problem_entry(md5, file_id, row, overrides, seed, lookup, api_confirmed)
+        if resolved is None:
+            continue
 
         resolutions[md5] = {
             "beatmap_id": resolved["beatmap_id"],
@@ -392,63 +476,11 @@ def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
     # Add the set IDs (and AR) that the file has as -1 or missing. Old files, and
     # some difficulties that were not submitted at export, have BeatmapSetID:-1
     # with a valid BeatmapID.
-    for md5, resolution in resolutions.items():
-        id_override = overrides.get(f"id:{resolution['beatmap_id']}") or {}
-        if resolution["ar"] is None and not first_by_md5[md5]["has_ar"]:
-            resolution["ar"] = id_override.get("ar")
-
-        if resolution["beatmapset_id"] not in (None, "", *BAD_IDS):
-            continue
-
-        seed_row = seed.get(md5) or {}
-        if id_override.get("beatmapset_id"):
-            set_id, source = id_override["beatmapset_id"], "override"
-        elif seed_row.get("beatmap_id") == resolution["beatmap_id"] and seed_row.get("beatmapset_id") not in (
-            None,
-            "",
-            *BAD_IDS,
-        ):
-            set_id, source = seed_row["beatmapset_id"], "seed"
-        else:
-            api = lookup(md5)
-            if api["result"] == "found" and api["beatmap_id"] == resolution["beatmap_id"]:
-                set_id, source = api["beatmapset_id"], "api"
-            else:
-                set_id, source = None, "unresolved"
-
-        resolution["beatmapset_id"] = set_id
-        header = first_by_md5[md5]
-        row = log_rows.setdefault(md5, new_log_row(header, source="file", beatmap_id=resolution["beatmap_id"]))
-        row["problem"] = "; ".join(p for p in (row["problem"], "BeatmapSetID missing") if p)
-        row["beatmapset_id"] = set_id or ""
-        row["note"] = "; ".join(n for n in (row["note"], f"set ID from {source}") if n)
+    _backfill_set_ids(resolutions, first_by_md5, overrides, seed, lookup, log_rows)
 
     # Two different files must never get the same ID. Prefer the file that the
     # API confirmed, then a file that had the ID itself, then the path order.
-    md5s_by_resolved_id = defaultdict(list)
-    for md5, resolution in resolutions.items():
-        md5s_by_resolved_id[resolution["beatmap_id"]].append(md5)
-
-    for beatmap_id, md5s in md5s_by_resolved_id.items():
-        if len(md5s) == 1:
-            continue
-
-        def rank(md5):
-            return (
-                md5 not in api_confirmed,
-                first_by_md5[md5]["file_beatmap_id"] != beatmap_id,
-                first_by_md5[md5]["path"],
-            )
-
-        keep, *drop = sorted(md5s, key=rank)
-        for md5 in drop:
-            del resolutions[md5]
-            header = first_by_md5[md5]
-            row = log_rows.setdefault(md5, new_log_row(header, source="file", beatmap_id=beatmap_id))
-            row.update(
-                outcome="skipped",
-                note=f"resolves to {beatmap_id}, already taken by {first_by_md5[keep]['path']}",
-            )
+    _deduplicate_resolved_ids(resolutions, first_by_md5, api_confirmed, log_rows)
 
     return resolutions, log_rows
 

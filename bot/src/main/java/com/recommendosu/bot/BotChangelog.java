@@ -70,7 +70,7 @@ public final class BotChangelog {
             String title = dateStr + ": " + entry.title();
             String text = (entry.changes() == null || entry.changes().isEmpty())
                     ? "-"
-                    : entry.changes().stream().map(c -> "\u2022 " + c).collect(Collectors.joining("\n"));
+                    : entry.changes().stream().map(c -> "• " + c).collect(Collectors.joining("\n"));
             // Spill long titles into the description rather than truncating or rejecting the embed.
             if (title.length() > TITLE_LIMIT) {
                 title = dateStr;

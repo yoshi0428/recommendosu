@@ -3,6 +3,9 @@ package com.recommendosu.backend.core;
 import com.recommendosu.shared.Mods;
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.Recommendation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.NonNull;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -11,6 +14,8 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Structure-of-Arrays columnar store of {@code beatmap_variants}, {@code beatmaps}, and
@@ -22,6 +27,8 @@ import java.util.Map;
  * and {@link #nmRowByBeatmapCode} stores {@code -1} when a beatmap has no NM variant.
  */
 public final class VariantTable {
+    private static final Logger log = LoggerFactory.getLogger(VariantTable.class);
+
     /** Sentinel encoding SQL {@code NULL} in primitive {@code int[]} columns such as {@link #maxCombo}. */
     public static final int NULL_INT = Integer.MIN_VALUE;
 
@@ -31,45 +38,144 @@ public final class VariantTable {
 
     // Per-variant primitive columns (length = rowCount)
     public final long[] variantIds;
-    public final int[] beatmapCodes, beatmapsetCodes, maxCombo, objectCount;
-    public final byte[] modCodes, statusCodes;
+    public final int[] beatmapCodes;
+    public final int[] beatmapsetCodes;
+    public final int[] maxCombo;
+    public final int[] objectCount;
+    public final byte[] modCodes;
+    public final byte[] statusCodes;
     public final short[] year;
-    public final float[] hpDrain, circleSize, od, ar, starRating, bpm, lengthSeconds;
-    public final float[] pp, ppAim, ppSpeed, ppAcc, ppFlashlight;
+    public final float[] hpDrain;
+    public final float[] circleSize;
+    public final float[] od;
+    public final float[] ar;
+    public final float[] starRating;
+    public final float[] bpm;
+    public final float[] lengthSeconds;
+    public final float[] pp;
+    public final float[] ppAim;
+    public final float[] ppSpeed;
+    public final float[] ppAcc;
+    public final float[] ppFlashlight;
 
     // Dictionaries and per-beatmap metadata / NM predictions (length = beatmapCount)
-    public final String[] beatmapIds, beatmapsetIds, modNames, statusNames;
+    public final String[] beatmapIds;
+    public final String[] beatmapsetIds;
+    public final String[] modNames;
+    public final String[] statusNames;
     public final Map<String, Integer> beatmapCodeById;
-    public final String[] titles, artists, creators, versions;
+    public final String[] titles;
+    public final String[] artists;
+    public final String[] creators;
+    public final String[] versions;
     public final double[][] nmPredictions;
-    public final boolean[] hasNmPrediction, hasCompleteNmPrediction;
+    public final boolean[] hasNmPrediction;
+    public final boolean[] hasCompleteNmPrediction;
     public final int[] nmRowByBeatmapCode;
 
-    private volatile BeatmapSearchIndex searchIndex;
-    private volatile ContentSimilarity.ReferenceScaling referenceScaling;
-    private volatile float[] standardizedNmFeatures;
+    private final AtomicReference<BeatmapSearchIndex> searchIndex;
+    private final AtomicReference<ContentSimilarity.ReferenceScaling> referenceScaling;
+    private final AtomicReference<float[]> standardizedNmFeatures = new AtomicReference<>();
 
-    record VariantColumns(
-            int rowCount, long[] variantIds, int[] beatmapCodes, int[] beatmapsetCodes,
-            byte[] modCodes, byte[] statusCodes, short[] year,
-            float[] hpDrain, float[] circleSize, float[] od, float[] ar, float[] starRating,
-            int[] maxCombo, float[] bpm, float[] lengthSeconds, int[] objectCount,
-            float[] pp, float[] ppAim, float[] ppSpeed, float[] ppAcc, float[] ppFlashlight
-    ) {}
+    static final class VariantColumns {
+        final int rowCount;
+        final long[] variantIds;
+        final int[] beatmapCodes;
+        final int[] beatmapsetCodes;
+        final byte[] modCodes;
+        final byte[] statusCodes;
+        final short[] year;
+        final float[] hpDrain;
+        final float[] circleSize;
+        final float[] od;
+        final float[] ar;
+        final float[] starRating;
+        final int[] maxCombo;
+        final float[] bpm;
+        final float[] lengthSeconds;
+        final int[] objectCount;
+        final float[] pp;
+        final float[] ppAim;
+        final float[] ppSpeed;
+        final float[] ppAcc;
+        final float[] ppFlashlight;
 
-    record BeatmapDictionaries(
-            String[] beatmapIds, String[] beatmapsetIds, String[] modNames, String[] statusNames,
-            Map<String, Integer> beatmapCodeById,
-            String[] titles, String[] artists, String[] creators, String[] versions
-    ) {}
+        VariantColumns(
+                int rowCount, long[] variantIds, int[] beatmapCodes, int[] beatmapsetCodes,
+                byte[] modCodes, byte[] statusCodes, short[] year,
+                float[] hpDrain, float[] circleSize, float[] od, float[] ar, float[] starRating,
+                int[] maxCombo, float[] bpm, float[] lengthSeconds, int[] objectCount,
+                float[] pp, float[] ppAim, float[] ppSpeed, float[] ppAcc, float[] ppFlashlight
+        ) {
+            this.rowCount = rowCount;
+            this.variantIds = variantIds;
+            this.beatmapCodes = beatmapCodes;
+            this.beatmapsetCodes = beatmapsetCodes;
+            this.modCodes = modCodes;
+            this.statusCodes = statusCodes;
+            this.year = year;
+            this.hpDrain = hpDrain;
+            this.circleSize = circleSize;
+            this.od = od;
+            this.ar = ar;
+            this.starRating = starRating;
+            this.maxCombo = maxCombo;
+            this.bpm = bpm;
+            this.lengthSeconds = lengthSeconds;
+            this.objectCount = objectCount;
+            this.pp = pp;
+            this.ppAim = ppAim;
+            this.ppSpeed = ppSpeed;
+            this.ppAcc = ppAcc;
+            this.ppFlashlight = ppFlashlight;
+        }
+    }
 
-    record NmPredictionColumns(
-            double[][] nmPredictions, boolean[] hasNmPrediction, boolean[] hasCompleteNmPrediction
-    ) {}
+    static final class BeatmapDictionaries {
+        final String[] beatmapIds;
+        final String[] beatmapsetIds;
+        final String[] modNames;
+        final String[] statusNames;
+        final Map<String, Integer> beatmapCodeById;
+        final String[] titles;
+        final String[] artists;
+        final String[] creators;
+        final String[] versions;
+
+        BeatmapDictionaries(
+                String[] beatmapIds, String[] beatmapsetIds, String[] modNames, String[] statusNames,
+                Map<String, Integer> beatmapCodeById,
+                String[] titles, String[] artists, String[] creators, String[] versions
+        ) {
+            this.beatmapIds = beatmapIds;
+            this.beatmapsetIds = beatmapsetIds;
+            this.modNames = modNames;
+            this.statusNames = statusNames;
+            this.beatmapCodeById = beatmapCodeById;
+            this.titles = titles;
+            this.artists = artists;
+            this.creators = creators;
+            this.versions = versions;
+        }
+    }
+
+    static final class NmPredictionColumns {
+        final double[][] nmPredictions;
+        final boolean[] hasNmPrediction;
+        final boolean[] hasCompleteNmPrediction;
+
+        NmPredictionColumns(
+                double[][] nmPredictions, boolean[] hasNmPrediction, boolean[] hasCompleteNmPrediction
+        ) {
+            this.nmPredictions = nmPredictions;
+            this.hasNmPrediction = hasNmPrediction;
+            this.hasCompleteNmPrediction = hasCompleteNmPrediction;
+        }
+    }
 
     static VariantTable fromSqlite(VariantColumns cols, BeatmapDictionaries dicts, NmPredictionColumns preds) {
         int[] nmRows = buildNmRowIndex(
-                cols.rowCount(), dicts.beatmapIds().length, dicts.modNames(), cols.modCodes(), cols.beatmapCodes());
+                cols.rowCount, dicts.beatmapIds.length, dicts.modNames, cols.modCodes, cols.beatmapCodes);
         return new VariantTable(false, cols, dicts, preds, nmRows, null, null);
     }
 
@@ -84,47 +190,47 @@ public final class VariantTable {
             boolean loadedFromCache, VariantColumns cols, BeatmapDictionaries dicts, NmPredictionColumns preds,
             int[] nmRowByBeatmapCode, BeatmapSearchIndex searchIndex, ContentSimilarity.ReferenceScaling scaling
     ) {
-        this.rowCount = cols.rowCount();
-        this.beatmapCount = dicts.beatmapIds().length;
+        this.rowCount = cols.rowCount;
+        this.beatmapCount = dicts.beatmapIds.length;
         this.loadedFromCache = loadedFromCache;
 
-        this.variantIds = cols.variantIds();
-        this.beatmapCodes = cols.beatmapCodes();
-        this.beatmapsetCodes = cols.beatmapsetCodes();
-        this.modCodes = cols.modCodes();
-        this.statusCodes = cols.statusCodes();
-        this.year = cols.year();
-        this.hpDrain = cols.hpDrain();
-        this.circleSize = cols.circleSize();
-        this.od = cols.od();
-        this.ar = cols.ar();
-        this.starRating = cols.starRating();
-        this.maxCombo = cols.maxCombo();
-        this.bpm = cols.bpm();
-        this.lengthSeconds = cols.lengthSeconds();
-        this.objectCount = cols.objectCount();
-        this.pp = cols.pp();
-        this.ppAim = cols.ppAim();
-        this.ppSpeed = cols.ppSpeed();
-        this.ppAcc = cols.ppAcc();
-        this.ppFlashlight = cols.ppFlashlight();
+        this.variantIds = cols.variantIds;
+        this.beatmapCodes = cols.beatmapCodes;
+        this.beatmapsetCodes = cols.beatmapsetCodes;
+        this.modCodes = cols.modCodes;
+        this.statusCodes = cols.statusCodes;
+        this.year = cols.year;
+        this.hpDrain = cols.hpDrain;
+        this.circleSize = cols.circleSize;
+        this.od = cols.od;
+        this.ar = cols.ar;
+        this.starRating = cols.starRating;
+        this.maxCombo = cols.maxCombo;
+        this.bpm = cols.bpm;
+        this.lengthSeconds = cols.lengthSeconds;
+        this.objectCount = cols.objectCount;
+        this.pp = cols.pp;
+        this.ppAim = cols.ppAim;
+        this.ppSpeed = cols.ppSpeed;
+        this.ppAcc = cols.ppAcc;
+        this.ppFlashlight = cols.ppFlashlight;
 
-        this.beatmapIds = dicts.beatmapIds();
-        this.beatmapsetIds = dicts.beatmapsetIds();
-        this.modNames = dicts.modNames();
-        this.statusNames = dicts.statusNames();
-        this.beatmapCodeById = dicts.beatmapCodeById();
-        this.titles = dicts.titles();
-        this.artists = dicts.artists();
-        this.creators = dicts.creators();
-        this.versions = dicts.versions();
+        this.beatmapIds = dicts.beatmapIds;
+        this.beatmapsetIds = dicts.beatmapsetIds;
+        this.modNames = dicts.modNames;
+        this.statusNames = dicts.statusNames;
+        this.beatmapCodeById = dicts.beatmapCodeById;
+        this.titles = dicts.titles;
+        this.artists = dicts.artists;
+        this.creators = dicts.creators;
+        this.versions = dicts.versions;
 
-        this.nmPredictions = preds.nmPredictions();
-        this.hasNmPrediction = preds.hasNmPrediction();
-        this.hasCompleteNmPrediction = preds.hasCompleteNmPrediction();
+        this.nmPredictions = preds.nmPredictions;
+        this.hasNmPrediction = preds.hasNmPrediction;
+        this.hasCompleteNmPrediction = preds.hasCompleteNmPrediction;
         this.nmRowByBeatmapCode = nmRowByBeatmapCode;
-        this.searchIndex = searchIndex;
-        this.referenceScaling = scaling;
+        this.searchIndex = new AtomicReference<>(searchIndex);
+        this.referenceScaling = new AtomicReference<>(scaling);
     }
 
     private static int[] buildNmRowIndex(int rowCount, int beatmapCount, String[] modNames, byte[] modCodes, int[] beatmapCodes) {
@@ -228,14 +334,19 @@ public final class VariantTable {
         if (dbArg == null || dbArg.isBlank()) {
             dbArg = "catalog/recommender.db";
         }
-        for (int i = 0; i < args.length; i++) {
+        int i = 0;
+        while (i < args.length) {
             if ("--db".equals(args[i]) && i + 1 < args.length) {
-                dbArg = args[++i];
-            } else if (!args[i].startsWith("-")) {
-                dbArg = args[i];
+                dbArg = args[i + 1];
+                i += 2;
+            } else {
+                if (!args[i].startsWith("-")) {
+                    dbArg = args[i];
+                }
+                i++;
             }
         }
-        System.out.println("Cache built at " + buildCache(Path.of(dbArg)));
+        log.info("Cache built at {}", buildCache(Path.of(dbArg)));
     }
 
     /**
@@ -244,11 +355,13 @@ public final class VariantTable {
      * @return {@link BeatmapSearchIndex} for this catalog
      */
     public BeatmapSearchIndex searchIndex() {
-        BeatmapSearchIndex idx = searchIndex;
+        BeatmapSearchIndex idx = searchIndex.get();
         if (idx == null) {
             synchronized (this) {
-                if ((idx = searchIndex) == null) {
-                    idx = searchIndex = new BeatmapSearchIndex(beatmapCount, titles, artists, creators, versions);
+                idx = searchIndex.get();
+                if (idx == null) {
+                    idx = new BeatmapSearchIndex(beatmapCount, titles, artists, creators, versions);
+                    searchIndex.set(idx);
                 }
             }
         }
@@ -261,11 +374,13 @@ public final class VariantTable {
      * @return {@link ContentSimilarity.ReferenceScaling} for this catalog
      */
     public ContentSimilarity.ReferenceScaling referenceScaling() {
-        ContentSimilarity.ReferenceScaling scaling = referenceScaling;
+        ContentSimilarity.ReferenceScaling scaling = referenceScaling.get();
         if (scaling == null) {
             synchronized (this) {
-                if ((scaling = referenceScaling) == null) {
-                    scaling = referenceScaling = ContentSimilarity.computeReferenceScaling(this);
+                scaling = referenceScaling.get();
+                if (scaling == null) {
+                    scaling = ContentSimilarity.computeReferenceScaling(this);
+                    referenceScaling.set(scaling);
                 }
             }
         }
@@ -279,11 +394,13 @@ public final class VariantTable {
      * @return flat {@code float[]} feature matrix indexed by {@code bmCode * 10 + featureIdx}
      */
     public float[] standardizedNmFeatures() {
-        float[] cached = standardizedNmFeatures;
+        float[] cached = standardizedNmFeatures.get();
         if (cached == null) {
             synchronized (this) {
-                if ((cached = standardizedNmFeatures) == null) {
-                    cached = standardizedNmFeatures = ContentSimilarity.computeStandardizedNmFeatures(this);
+                cached = standardizedNmFeatures.get();
+                if (cached == null) {
+                    cached = ContentSimilarity.computeStandardizedNmFeatures(this);
+                    standardizedNmFeatures.set(cached);
                 }
             }
         }
@@ -488,8 +605,11 @@ public final class VariantTable {
         public VariantRows select(int[] positions) {
             int count = positions.length;
             int[] selRows = new int[count];
-            float[] selContent = new float[count], selMod = new float[count], selDiff = new float[count];
-            float[] selClass = new float[count], selFinal = new float[count];
+            float[] selContent = new float[count];
+            float[] selMod = new float[count];
+            float[] selDiff = new float[count];
+            float[] selClass = new float[count];
+            float[] selFinal = new float[count];
             for (int i = 0; i < count; i++) {
                 int pos = positions[i];
                 selRows[i] = rows[pos];
@@ -500,6 +620,43 @@ public final class VariantTable {
                 selFinal[i] = finalScores[pos];
             }
             return new VariantRows(table, selRows, selContent, selMod, selDiff, selClass, selFinal);
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof VariantRows(
+                            var otherTable,
+                            var otherRows,
+                            var otherContent,
+                            var otherMod,
+                            var otherDiff,
+                            var otherClass,
+                            var otherFinal)
+                    && Objects.equals(table, otherTable)
+                    && Arrays.equals(rows, otherRows)
+                    && Arrays.equals(contentScores, otherContent)
+                    && Arrays.equals(modScores, otherMod)
+                    && Arrays.equals(difficultyScores, otherDiff)
+                    && Arrays.equals(classifierScores, otherClass)
+                    && Arrays.equals(finalScores, otherFinal);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hashCode(table);
+            result = 31 * result + Arrays.hashCode(rows);
+            result = 31 * result + Arrays.hashCode(contentScores);
+            result = 31 * result + Arrays.hashCode(modScores);
+            result = 31 * result + Arrays.hashCode(difficultyScores);
+            result = 31 * result + Arrays.hashCode(classifierScores);
+            result = 31 * result + Arrays.hashCode(finalScores);
+            return result;
+        }
+
+        @Override
+        @NonNull
+        public String toString() {
+            return "VariantRows[size=" + rows.length + ", rows=" + Arrays.toString(rows) + "]";
         }
     }
 

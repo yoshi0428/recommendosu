@@ -1,6 +1,6 @@
 package com.recommendosu.backend.osu;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.auth.OsuOAuthService;
 import org.springframework.stereotype.Service;
 

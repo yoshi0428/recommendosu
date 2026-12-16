@@ -37,38 +37,66 @@ final class VariantTableLoader {
                 totalRows = rs.next() ? rs.getInt(1) : 0;
             }
             LoadedVariants variants = loadVariants(stmt, totalRows);
-            int beatmapCount = variants.beatmapIds().length;
+            int beatmapCount = variants.beatmapIds.length;
 
             VariantTable.BeatmapDictionaries dicts =
                     loadBeatmapMetadata(stmt, variants, beatmapCount);
             VariantTable.NmPredictionColumns predictions =
-                    loadNmPredictions(stmt, variants.beatmapCodeById(), beatmapCount);
+                    loadNmPredictions(stmt, variants.beatmapCodeById, beatmapCount);
 
-            VariantTable table = VariantTable.fromSqlite(variants.columns(), dicts, predictions);
-            log.info("Loaded {} variants ({} beatmaps) into primitive columns from SQLite in {}s",
-                    variants.columns().rowCount(), beatmapCount,
-                    String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+            VariantTable table = VariantTable.fromSqlite(variants.columns, dicts, predictions);
+            if (log.isInfoEnabled()) {
+                log.info("Loaded {} variants ({} beatmaps) into primitive columns from SQLite in {}s",
+                        variants.columns.rowCount, beatmapCount,
+                        String.format(Locale.US, "%.2f", (System.nanoTime() - startNs) / 1e9));
+            }
             return table;
         }
     }
 
-    private record LoadedVariants(
-            VariantTable.VariantColumns columns,
-            String[] beatmapIds, String[] beatmapsetIds, String[] modNames, String[] statusNames,
-            Map<String, Integer> beatmapCodeById
-    ) {}
+    private static final class LoadedVariants {
+        final VariantTable.VariantColumns columns;
+        final String[] beatmapIds;
+        final String[] beatmapsetIds;
+        final String[] modNames;
+        final String[] statusNames;
+        final Map<String, Integer> beatmapCodeById;
+
+        LoadedVariants(
+                VariantTable.VariantColumns columns,
+                String[] beatmapIds, String[] beatmapsetIds, String[] modNames, String[] statusNames,
+                Map<String, Integer> beatmapCodeById
+        ) {
+            this.columns = columns;
+            this.beatmapIds = beatmapIds;
+            this.beatmapsetIds = beatmapsetIds;
+            this.modNames = modNames;
+            this.statusNames = statusNames;
+            this.beatmapCodeById = beatmapCodeById;
+        }
+    }
 
     private static LoadedVariants loadVariants(Statement stmt, int totalRows) throws SQLException {
         long[] variantIds = new long[totalRows];
-        int[] beatmapCodes = new int[totalRows], beatmapsetCodes = new int[totalRows];
-        int[] maxCombo = new int[totalRows], objectCount = new int[totalRows];
-        byte[] modCodes = new byte[totalRows], statusCodes = new byte[totalRows];
+        int[] beatmapCodes = new int[totalRows];
+        int[] beatmapsetCodes = new int[totalRows];
+        int[] maxCombo = new int[totalRows];
+        int[] objectCount = new int[totalRows];
+        byte[] modCodes = new byte[totalRows];
+        byte[] statusCodes = new byte[totalRows];
         short[] year = new short[totalRows];
-        float[] hpDrain = new float[totalRows], circleSize = new float[totalRows];
-        float[] od = new float[totalRows], ar = new float[totalRows], starRating = new float[totalRows];
-        float[] bpm = new float[totalRows], lengthSeconds = new float[totalRows];
-        float[] pp = new float[totalRows], ppAim = new float[totalRows], ppSpeed = new float[totalRows];
-        float[] ppAcc = new float[totalRows], ppFlashlight = new float[totalRows];
+        float[] hpDrain = new float[totalRows];
+        float[] circleSize = new float[totalRows];
+        float[] od = new float[totalRows];
+        float[] ar = new float[totalRows];
+        float[] starRating = new float[totalRows];
+        float[] bpm = new float[totalRows];
+        float[] lengthSeconds = new float[totalRows];
+        float[] pp = new float[totalRows];
+        float[] ppAim = new float[totalRows];
+        float[] ppSpeed = new float[totalRows];
+        float[] ppAcc = new float[totalRows];
+        float[] ppFlashlight = new float[totalRows];
 
         // ~20 variants/beatmap and ~2-3 beatmaps/set; last-seen interning skips ~95% of map lookups.
         CachedInterner beatmaps = new CachedInterner(Math.max(16, totalRows / 12), Math.max(16, totalRows / 15));
@@ -126,13 +154,15 @@ final class VariantTableLoader {
     private static VariantTable.BeatmapDictionaries loadBeatmapMetadata(
             Statement stmt, LoadedVariants variants, int beatmapCount
     ) throws SQLException {
-        String[] titles = new String[beatmapCount], artists = new String[beatmapCount];
-        String[] creators = new String[beatmapCount], versions = new String[beatmapCount];
+        String[] titles = new String[beatmapCount];
+        String[] artists = new String[beatmapCount];
+        String[] creators = new String[beatmapCount];
+        String[] versions = new String[beatmapCount];
 
         try (ResultSet rs = stmt.executeQuery(
                 "SELECT CAST(beatmap_id AS TEXT), title, artist, creator, version FROM beatmaps")) {
             while (rs.next()) {
-                Integer code = variants.beatmapCodeById().get(rs.getString(1));
+                Integer code = variants.beatmapCodeById.get(rs.getString(1));
                 if (code != null) {
                     titles[code] = VariantTable.nonNull(rs.getString(2));
                     artists[code] = VariantTable.nonNull(rs.getString(3));
@@ -142,15 +172,16 @@ final class VariantTableLoader {
             }
         }
         return new VariantTable.BeatmapDictionaries(
-                variants.beatmapIds(), variants.beatmapsetIds(), variants.modNames(), variants.statusNames(),
-                Map.copyOf(variants.beatmapCodeById()), titles, artists, creators, versions);
+                variants.beatmapIds, variants.beatmapsetIds, variants.modNames, variants.statusNames,
+                Map.copyOf(variants.beatmapCodeById), titles, artists, creators, versions);
     }
 
     private static VariantTable.NmPredictionColumns loadNmPredictions(
             Statement stmt, Map<String, Integer> beatmapCodeById, int beatmapCount
     ) throws SQLException {
         double[][] nmPredictions = new double[beatmapCount][NM_CATEGORY_COUNT];
-        boolean[] hasPrediction = new boolean[beatmapCount], hasComplete = new boolean[beatmapCount];
+        boolean[] hasPrediction = new boolean[beatmapCount];
+        boolean[] hasComplete = new boolean[beatmapCount];
 
         try (ResultSet rs = stmt.executeQuery("""
                 SELECT CAST(bv.beatmap_id AS TEXT), vp.nm1, vp.nm2, vp.nm3, vp.nm4, vp.nm5
@@ -187,7 +218,7 @@ final class VariantTableLoader {
         private int lastCode = -1;
 
         CachedInterner(int mapCapacity, int listCapacity) {
-            this.map = new HashMap<>(mapCapacity);
+            this.map = HashMap.newHashMap(mapCapacity);
             this.list = new ArrayList<>(listCapacity);
         }
 

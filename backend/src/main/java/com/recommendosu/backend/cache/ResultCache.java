@@ -22,7 +22,17 @@ public class ResultCache {
     /** Default sliding idle TTL before cached recommendation results are evicted (30 minutes). */
     public static final long RESULT_TTL_NANOS = Duration.ofMinutes(30).toNanos();
 
-    private record CachedSearch(String query, VariantTable.VariantRows rows, int[] positions) {}
+    private static final class CachedSearch {
+        final String query;
+        final VariantTable.VariantRows rows;
+        final int[] positions;
+
+        CachedSearch(String query, VariantTable.VariantRows rows, int[] positions) {
+            this.query = query;
+            this.rows = rows;
+            this.positions = positions;
+        }
+    }
 
     private static final class CachedResult {
         final String ownerKey;
@@ -111,7 +121,7 @@ public class ResultCache {
             if (normalizedQuery.isEmpty()) {
                 return new PageResult(baseRows.size(), baseRows.slice(offset, limit), null);
             }
-            if (entry.cachedSearch != null && normalizedQuery.equals(entry.cachedSearch.query())) {
+            if (entry.cachedSearch != null && normalizedQuery.equals(entry.cachedSearch.query)) {
                 searchHit = entry.cachedSearch;
             }
         }
@@ -127,15 +137,15 @@ public class ResultCache {
             }
         }
         return new PageResult(
-                searchHit.rows().size(),
-                searchHit.rows().slice(offset, limit),
-                slicePositions(searchHit.positions(), offset, limit)
+                searchHit.rows.size(),
+                searchHit.rows.slice(offset, limit),
+                slicePositions(searchHit.positions, offset, limit)
         );
     }
 
     private static List<Integer> slicePositions(int[] positions, int offset, int limit) {
         if (positions == null) {
-            return null;
+            return List.of();
         }
         int end = Math.min(positions.length, offset + limit);
         List<Integer> sliced = new ArrayList<>(Math.max(0, end - offset));

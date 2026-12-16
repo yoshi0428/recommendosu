@@ -79,7 +79,70 @@ def _extract_worker(task):
     return bid, features.beatmapset_id(path_str), osu_feats
 
 
-def load_dataset(db_path, osu_dir, classes=CLASSES, workers=None, extra_db=None, extra_osu_dir=None):
+def _index_osu_paths(osu_dir, extra_osu_dir):
+    """Map beatmap ID stems to `.osu` file paths, giving `osu_dir` precedence over `extra_osu_dir`."""
+    files = {p.stem: str(p) for p in Path(osu_dir).expanduser().rglob("*.osu")}
+    if extra_osu_dir is not None and Path(extra_osu_dir).expanduser().exists():
+        # setdefault gives primary --osu-dir precedence when the same beatmap ID exists in both trees.
+        for p in Path(extra_osu_dir).expanduser().rglob("*.osu"):
+            files.setdefault(p.stem, str(p))
+    return files
+
+
+def _collect_source_candidates(src_db, is_extra, classes, files, seen_ids: set, skipped):
+    """Read labeled beatmap candidates from one SQLite source database."""
+    with sqlite3.connect(f"file:{src_db}?mode=ro", uri=True) as conn:
+        label_sets = get_tournament_label_sets(conn.cursor())
+
+    candidates = []
+    src_ids = []
+    for bid in sorted(label_sets):
+        if bid in seen_ids:
+            continue
+        y = [c for c in classes if c in label_sets[bid]]
+        if not y:
+            if not is_extra:
+                skipped["no slot in classes"] += 1
+            continue
+        path_str = files.get(bid)
+        if path_str is None:
+            skipped["no .osu file"] += 1
+            continue
+        candidates.append((bid, path_str, y))
+        seen_ids.add(bid)
+        src_ids.append(bid)
+    return candidates, src_ids
+
+
+def _extract_feature_rows(candidates, stats, extra_id_set, workers, skipped):
+    """Extract concatenated variant + `.osu` feature rows for all candidate beatmaps."""
+    tasks = [(bid, path_str) for bid, path_str, _ in candidates]
+    label_by_id = {bid: y for bid, _, y in candidates}
+
+    extracted = []
+    if workers == 1:
+        extracted = list(map(_extract_worker, tasks))
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            extracted = list(executor.map(_extract_worker, tasks, chunksize=64))
+
+    X_rows, labels, groups, ids = [], [], [], []
+    n_extra_kept = 0
+    for bid, group, osu_feats in extracted:
+        if osu_feats is None:
+            skipped["unparseable"] += 1
+            continue
+        var_feats = features.extract_variant_features(stats.get(bid, {}))
+        X_rows.append(np.concatenate([var_feats, osu_feats]))
+        labels.append(label_by_id[bid])
+        groups.append(group)
+        ids.append(bid)
+        if bid in extra_id_set:
+            n_extra_kept += 1
+    return X_rows, labels, groups, ids, n_extra_kept
+
+
+def load_dataset(db_path, osu_dir, classes=None, workers=None, extra_db=None, extra_osu_dir=None):
     """Build the training feature matrix, multi-hot labels, and mapset groups.
 
     When `extra_db` is provided and exists, beatmaps present only in `extra_db`
@@ -106,11 +169,9 @@ def load_dataset(db_path, osu_dir, classes=CLASSES, workers=None, extra_db=None,
     Raises:
         sqlite3.OperationalError: If a configured SQLite database cannot be read.
     """
-    files = {p.stem: str(p) for p in Path(osu_dir).expanduser().rglob("*.osu")}
-    if extra_osu_dir is not None and Path(extra_osu_dir).expanduser().exists():
-        # setdefault gives primary --osu-dir precedence when the same beatmap ID exists in both trees.
-        for p in Path(extra_osu_dir).expanduser().rglob("*.osu"):
-            files.setdefault(p.stem, str(p))
+    if classes is None:
+        classes = CLASSES
+    files = _index_osu_paths(osu_dir, extra_osu_dir)
 
     sources = [(Path(db_path).expanduser(), False)]
     if extra_db is not None:
@@ -123,53 +184,19 @@ def load_dataset(db_path, osu_dir, classes=CLASSES, workers=None, extra_db=None,
     seen_ids, extra_id_set, stats = set(), set(), {}
 
     for src_db, is_extra in sources:
-        with sqlite3.connect(f"file:{src_db}?mode=ro", uri=True) as conn:
-            label_sets = get_tournament_label_sets(conn.cursor())
-        src_ids = []
-        for bid in sorted(label_sets):
-            if bid in seen_ids:
-                continue
-            y = [c for c in classes if c in label_sets[bid]]
-            if not y:
-                if not is_extra:
-                    skipped["no slot in classes"] += 1
-                continue
-            path_str = files.get(bid)
-            if path_str is None:
-                skipped["no .osu file"] += 1
-                continue
-            candidates.append((bid, path_str, y))
-            seen_ids.add(bid)
-            src_ids.append(bid)
+        src_candidates, src_ids = _collect_source_candidates(src_db, is_extra, classes, files, seen_ids, skipped)
+        candidates.extend(src_candidates)
         if src_ids:
             stats.update(variant_stats(src_db, src_ids))
             if is_extra:
                 extra_id_set.update(src_ids)
 
     candidates.sort(key=lambda item: item[0])
-    tasks = [(bid, path_str) for bid, path_str, _ in candidates]
-    label_by_id = {bid: y for bid, _, y in candidates}
 
     t0 = time.time()
-    X_rows, labels, groups, ids = [], [], [], []
-    n_extra_kept = 0
-    if workers == 1:
-        extracted = map(_extract_worker, tasks)
-    else:
-        with ProcessPoolExecutor(max_workers=workers) as executor:
-            extracted = list(executor.map(_extract_worker, tasks, chunksize=64))
-
-    for bid, group, osu_feats in extracted:
-        if osu_feats is None:
-            skipped["unparseable"] += 1
-            continue
-        var_feats = features.extract_variant_features(stats.get(bid, {}))
-        X_rows.append(np.concatenate([var_feats, osu_feats]))
-        labels.append(label_by_id[bid])
-        groups.append(group)
-        ids.append(bid)
-        if bid in extra_id_set:
-            n_extra_kept += 1
+    X_rows, labels, groups, ids, n_extra_kept = _extract_feature_rows(
+        candidates, stats, extra_id_set, workers, skipped
+    )
 
     X = np.stack(X_rows).astype(np.float32) if X_rows else np.zeros((0, len(features.FEATURE_NAMES)), np.float32)
     Y = np.zeros((len(ids), len(classes)), np.float32)

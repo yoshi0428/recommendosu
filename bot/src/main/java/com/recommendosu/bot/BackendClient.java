@@ -1,8 +1,8 @@
 package com.recommendosu.bot;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotLinkDeleteResponse;
@@ -34,10 +34,12 @@ public final class BackendClient {
     private static final String HEADER_BOT_KEY = "X-Bot-Key";
     private static final String HEADER_DISCORD_USER_ID = "X-Discord-User-Id";
     private static final String HEADER_LINKED_PLAYER = "X-Linked-Player";
+    private static final String LINKS_PATH = "/api/v1/bot/links/";
     private static final String SERVER_ERROR = "Something went wrong on the server. Try again in a bit.";
     private static final String UNREACHABLE_ERROR = "The recommender is unreachable right now. Try again in a bit.";
 
-    private final String baseUrl, apiKey;
+    private final String baseUrl;
+    private final String apiKey;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     /**
@@ -114,7 +116,7 @@ public final class BackendClient {
      * @throws BackendException if the backend is unreachable or returns a non-404 error
      */
     public Optional<BotPlayerResponse> getLink(long discordUserId) {
-        String body = send("GET", "/api/v1/bot/links/" + discordUserId, null, Map.of(), true);
+        String body = send("GET", LINKS_PATH + discordUserId, null, Map.of(), true);
         return body == null ? Optional.empty() : Optional.of(parseJson(body, BotPlayerResponse.class));
     }
 
@@ -128,7 +130,7 @@ public final class BackendClient {
      * @throws BackendException if the backend request fails
      */
     public BotPlayerResponse setLink(long discordUserId, long playerId, String username) {
-        return parseJson(send("PUT", "/api/v1/bot/links/" + discordUserId,
+        return parseJson(send("PUT", LINKS_PATH + discordUserId,
                 new BotLinkRequest(playerId, username), Map.of(), false), BotPlayerResponse.class);
     }
 
@@ -140,7 +142,7 @@ public final class BackendClient {
      * @throws BackendException if the backend request fails
      */
     public boolean deleteLink(long discordUserId) {
-        BotLinkDeleteResponse resp = parseJson(send("DELETE", "/api/v1/bot/links/" + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
+        BotLinkDeleteResponse resp = parseJson(send("DELETE", LINKS_PATH + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
         return resp != null && resp.deleted();
     }
 
@@ -154,7 +156,7 @@ public final class BackendClient {
         String body = send("GET", "/api/v1/changelog", null, Map.of(), false);
         try {
             return JsonSupport.MAPPER.readValue(body, new TypeReference<>() {});
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new BackendException(SERVER_ERROR, e);
         }
     }
@@ -185,15 +187,17 @@ public final class BackendClient {
             if (status == 400 || status == 404) {
                 throw new BackendException(extractDetail(response.body()));
             }
-            log.error("Backend request {} {} returned {}: {}", method, path, status, response.body());
+            if (log.isErrorEnabled()) {
+                log.error("Backend request {} {} returned {}: {}", method, path, status, response.body());
+            }
             throw new BackendException(SERVER_ERROR);
-        } catch (BackendException e) {
-            throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new BackendException(UNREACHABLE_ERROR, e);
         } catch (IOException e) {
-            log.warn("Backend request {} {} failed: {}", method, path, e.getMessage());
+            if (log.isWarnEnabled()) {
+                log.warn("Backend request {} {} failed: {}", method, path, e.getMessage());
+            }
             throw new BackendException(UNREACHABLE_ERROR, e);
         }
     }
@@ -201,7 +205,7 @@ public final class BackendClient {
     private static <T> T parseJson(String body, Class<T> type) {
         try {
             return JsonSupport.MAPPER.readValue(body, type);
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new BackendException(SERVER_ERROR, e);
         }
     }
@@ -210,9 +214,11 @@ public final class BackendClient {
         try {
             JsonNode node = JsonSupport.MAPPER.readTree(body);
             if (node != null && node.has("detail")) {
-                return node.get("detail").asText();
+                return node.get("detail").asString();
             }
-        } catch (JsonProcessingException ignored) {}
+        } catch (JacksonException _) {
+            // Non-JSON error body; fall back to raw response text below.
+        }
         return body == null || body.isBlank() ? "Request failed." : body;
     }
 

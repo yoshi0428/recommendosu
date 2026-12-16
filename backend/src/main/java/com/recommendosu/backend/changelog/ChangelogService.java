@@ -1,6 +1,6 @@
 package com.recommendosu.backend.changelog;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.type.TypeReference;
 import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.ChangelogEntry;

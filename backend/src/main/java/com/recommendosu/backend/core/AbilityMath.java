@@ -71,7 +71,7 @@ public final class AbilityMath {
             Instant playedAt = parseIsoInstant(createdAt);
             double ageDays = Math.max(0.0, (now.toEpochMilli() - playedAt.toEpochMilli()) / MILLIS_PER_DAY);
             return Math.pow(0.5, ageDays / recencyHalfLifeDays);
-        } catch (Exception e) {
+        } catch (Exception _) {
             return 1.0;
         }
     }
@@ -147,7 +147,7 @@ public final class AbilityMath {
     private static Instant parseIsoInstant(String raw) {
         try {
             return Instant.parse(raw);
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             return OffsetDateTime.parse(raw).toInstant();
         }
     }

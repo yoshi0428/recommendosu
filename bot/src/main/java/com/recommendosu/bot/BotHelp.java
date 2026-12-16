@@ -85,15 +85,16 @@ public final class BotHelp {
                         Without plain mods, adjust the default instead:
                         `-DT`: leave out anything with DT
                         `~FL`: allow FL (also works for EZ and HT)
-                        Combine them: `~FL -DT`. \nMods: %s.""".strip().formatted(String.join(" ", Mods.INDIVIDUAL_MODS))),
+                        Combine them: `~FL -DT`.
+                        Mods: %s.""".strip().formatted(String.join(" ", Mods.INDIVIDUAL_MODS))),
                 new Field("hide",
                         "Which maps to leave out. Default: **" + choiceName(BotOptions.HIDE_CHOICES, "played") + "**.\n"
-                                + String.join(" \u00b7 ", BotOptions.HIDE_CHOICES.keySet())),
+                                + String.join(" · ", BotOptions.HIDE_CHOICES.keySet())),
                 new Field("status",
                         "**" + choiceName(BotOptions.STATUS_CHOICES, "all") + "** (default), "
                                 + "**" + choiceName(BotOptions.STATUS_CHOICES, "ranked") + "** or **"
                                 + choiceName(BotOptions.STATUS_CHOICES, "loved") + "**."),
-                new Field(String.join(" \u00b7 ", BotOptions.RANGE_FILTER_NAMES), """
+                new Field(String.join(" · ", BotOptions.RANGE_FILTER_NAMES), """
                         Ranges, and every end is included:
                         `6-6.5`: between 6 and 6.5
                         `6+` or `>6`: 6 or more
@@ -103,7 +104,7 @@ public final class BotHelp {
                         `pp` is the pp for an SS, and `combo` the map's max combo.""".strip()),
                 new Field("Examples", formatExamples()),
                 new Field("Browsing and other commands", """
-                        **\u00ab 10 / Previous / Next / 10 \u00bb** move through the list. Only the person who ran `/rec` can use them, and they stop working after 10 minutes without a click.
+                        **« 10 / Previous / Next / 10 »** move through the list. Only the person who ran `/rec` can use them, and they stop working after 10 minutes without a click.
                         `/classify index: 12`: what #12 of your last `/rec` mostly tests (aim, streams, alt, tech, or speed & stamina). Also takes a beatmap link.
                         `/link username: peppy`: use this account for `/rec` by default. `/unlink` removes it.
                         `/changelog`: what's new on the website and in the bot.""".strip())

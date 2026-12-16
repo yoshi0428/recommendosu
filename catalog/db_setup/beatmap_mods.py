@@ -1,5 +1,7 @@
 """Mod parsing, canonicalization, effective stat scaling, and osu-tools-py difficulty calculation."""
 
+import math
+
 
 def calculate_difficulty(file_path, mods, star_calculator):
     """Calculate osu!standard difficulty and pp attributes for a beatmap + mod combination.
@@ -42,6 +44,55 @@ def _clock_rate(mods):
     return 1.0
 
 
+def _apply_cs_hp_mod(value, mods, stat):
+    """Apply HR/EZ scaling to CS or HP."""
+    if "HR" in mods:
+        return min(10.0, value * (1.3 if stat == "cs" else 1.4))
+    if "EZ" in mods:
+        return value * 0.5
+    return value
+
+
+def _scale_ar_by_clock_rate(ar, clock_rate):
+    """Scale AR preempt window by `clock_rate` and invert back to effective AR."""
+    # osu! AR preempt window is piecewise-linear with a slope change at AR 5 (1200 ms).
+    if ar <= 5.0:
+        milliseconds = 1800.0 - 120.0 * ar
+    else:
+        milliseconds = 1200.0 - 150.0 * (ar - 5.0)
+
+    milliseconds /= clock_rate
+
+    if milliseconds >= 1200.0:
+        return (1800.0 - milliseconds) / 120.0
+    return 5.0 + (1200.0 - milliseconds) / 150.0
+
+
+def _apply_ar_od_mod(value, mods, stat):
+    """Apply HR/EZ and DT/HT clock-rate scaling to AR or OD."""
+    result = value
+    if "HR" in mods:
+        result = min(10.0, result * 1.4)
+    elif "EZ" in mods:
+        result *= 0.5
+
+    clock_rate = _clock_rate(mods)
+    if math.isclose(clock_rate, 1.0):
+        return result
+
+    # DT/HT scale real-time windows rather than the nominal stat: convert to ms, divide by clock_rate, invert.
+    if stat == "ar":
+        result = _scale_ar_by_clock_rate(result, clock_rate)
+    else:
+        # osu! 300-judgement half-window: 79.5 - 6 * OD ms.
+        milliseconds = (79.5 - 6.0 * result) / clock_rate
+        result = (79.5 - milliseconds) / 6.0
+
+    # osu! caps effective AR/OD at 11.0 under DT (AR/OD 10 at 1.5x speed), and 10.0 otherwise.
+    max_value = 11.0 if "DT" in mods else 10.0
+    return max(0.0, min(max_value, result))
+
+
 def apply_mod_to_stat(value, mods, stat):
     """Compute effective osu!standard difficulty stat (`cs`, `hp`, `ar`, or `od`) under `mods`.
 
@@ -65,52 +116,10 @@ def apply_mod_to_stat(value, mods, stat):
     mods = {mod.upper() for mod in mods}
 
     if stat in ("cs", "hp"):
-        if "HR" in mods:
-            return min(10.0, value * (1.3 if stat == "cs" else 1.4))
-
-        if "EZ" in mods:
-            return value * 0.5
-
-        return value
+        return _apply_cs_hp_mod(value, mods, stat)
 
     if stat in ("ar", "od"):
-        result = value
-
-        if "HR" in mods:
-            result = min(10.0, result * 1.4)
-
-        elif "EZ" in mods:
-            result *= 0.5
-
-        clock_rate = _clock_rate(mods)
-
-        if clock_rate == 1.0:
-            return result
-
-        # DT/HT scale real-time windows rather than the nominal stat: convert to ms, divide by clock_rate, invert.
-        if stat == "ar":
-            # osu! AR preempt window is piecewise-linear with a slope change at AR 5 (1200 ms).
-            if result <= 5.0:
-                milliseconds = 1800.0 - 120.0 * result
-            else:
-                milliseconds = 1200.0 - 150.0 * (result - 5.0)
-
-            milliseconds /= clock_rate
-
-            if milliseconds >= 1200.0:
-                result = (1800.0 - milliseconds) / 120.0
-            else:
-                result = 5.0 + (1200.0 - milliseconds) / 150.0
-
-        else:
-            # osu! 300-judgement half-window: 79.5 - 6 * OD ms.
-            milliseconds = 79.5 - 6.0 * result
-            milliseconds /= clock_rate
-            result = (79.5 - milliseconds) / 6.0
-
-        # osu! caps effective AR/OD at 11.0 under DT (AR/OD 10 at 1.5x speed), and 10.0 otherwise.
-        max_value = 11.0 if "DT" in mods else 10.0
-        return max(0.0, min(max_value, result))
+        return _apply_ar_od_mod(value, mods, stat)
 
     return value
 
@@ -152,7 +161,7 @@ def apply_length_mod(length_seconds, mods):
         return None
 
     clock_rate = _clock_rate(mods)
-    return length_seconds if clock_rate == 1.0 else length_seconds / clock_rate
+    return length_seconds if math.isclose(clock_rate, 1.0) else length_seconds / clock_rate
 
 
 def get_modded_stats(base_data, result, mods):

@@ -1,8 +1,10 @@
 # Offline catalog setup and beatmap classifier dependencies
+anyio>=4.14.2
 httpx
+idna>=3.15
 numpy
 osu-tools-py
-python-dotenv
+python-dotenv>=1.2.2
 scikit-learn
 tqdm
 xgboost

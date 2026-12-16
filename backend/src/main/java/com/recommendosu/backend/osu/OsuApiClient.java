@@ -1,6 +1,7 @@
 package com.recommendosu.backend.osu;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.shared.JsonSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -146,11 +147,13 @@ public class OsuApiClient {
                 case AttemptOutcome.Success(String body) -> {
                     try {
                         return JsonSupport.MAPPER.readTree(body);
-                    } catch (IOException e) {
+                    } catch (JacksonException e) {
                         throw new OsuApiException(HTTP_BAD_GATEWAY, "Invalid JSON returned by osu! API", e);
                     }
                 }
-                case AttemptOutcome.RetryImmediately ignored -> {}
+                case AttemptOutcome.RetryImmediately _ -> {
+                    // Token was invalidated in classifyResponse; continue directly to the next attempt.
+                }
                 case AttemptOutcome.RetryAfterDelay(double delay, String msg) -> {
                     log.warn(msg);
                     sleeper.accept(delay);
@@ -213,7 +216,7 @@ public class OsuApiClient {
     private static double parseDoubleOrNaN(String raw) {
         try {
             return Double.parseDouble(raw.trim());
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             return Double.NaN;
         }
     }

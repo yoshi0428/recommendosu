@@ -149,7 +149,7 @@ def _scan_targets(targets):
       - refs_by_path: {representative_path: [(target_idx, beatmap_id, slot_label), ...]}
       - file_counts: list[int] of raw .osu files discovered per target
     """
-    md5_to_path = {}
+    hash_to_path = {}
     representative_paths = []
     refs_by_path = defaultdict(list)
     file_counts = [0] * len(targets)
@@ -166,16 +166,99 @@ def _scan_targets(targets):
         )
         file_counts[t_idx] = len(osu_files)
         for path in osu_files:
-            digest = hashlib.md5(path.read_bytes()).hexdigest()
-            rep = md5_to_path.get(digest)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            rep = hash_to_path.get(digest)
             if rep is None:
-                rep = md5_to_path[digest] = str(path)
+                rep = hash_to_path[digest] = str(path)
                 representative_paths.append(rep)
             # downloader_backoff.py saves each map as <beatmap_id>.osu. Use that
             # stem instead of BeatmapID in the file (which can be missing or 0).
             refs_by_path[rep].append((t_idx, path.stem, path.parent.name))
 
     return representative_paths, refs_by_path, file_counts
+
+
+def _iter_beatmap_results(stack, unique_paths, num_workers):
+    """Yield `process_beatmap` results either in-process or via a worker pool."""
+    if num_workers == 1:
+        init_worker()
+        return map(process_beatmap, unique_paths)
+    print(f"Starting {num_workers} difficulty workers...")
+    executor = stack.enter_context(ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker))
+    # chunksize=1 avoids load imbalance when marathon beatmaps cluster in one chunk.
+    return executor.map(process_beatmap, unique_paths, chunksize=1)
+
+
+def _insert_map_into_target(conn, target_name, beatmap_id, base_data, variant_results, slot_labels, target_stats):
+    """Insert one beatmap, its variants, and slot labels into `conn` inside a `SAVEPOINT`."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    # Isolate each map in a SAVEPOINT so one insertion error never rolls back the whole batch.
+    conn.execute("SAVEPOINT beatmap")
+    try:
+        row_data = {**base_data, "beatmap_id": beatmap_id}
+        insert_base_beatmap(conn, row_data)
+        for mods, difficulty_result in variant_results.values():
+            variant_id, mods_string = insert_variant(conn, beatmap_id, mods, row_data, difficulty_result)
+            for label in slot_labels:
+                insert_tournament_prediction(conn, variant_id, mods_string, label)
+    except Exception as exc:
+        conn.execute("ROLLBACK TO beatmap")
+        conn.execute("RELEASE beatmap")
+        print(f"\nERROR inserting {beatmap_id} into {target_name}: {exc}")
+        target_stats["skipped"] += len(slot_labels)
+    else:
+        conn.execute("RELEASE beatmap")
+        target_stats["inserted"] += len(slot_labels)
+
+
+def _record_worker_result(result, refs, targets, conns, stats):
+    """Apply a single worker result across all target databases that reference it."""
+    if not result["success"]:
+        is_diff_fail = result.get("reason") == "difficulty failed"
+        for t_idx, _, _ in refs:
+            stats[t_idx]["skipped"] += 1
+            if is_diff_fail:
+                stats[t_idx]["failed_variants"] += 1
+        return
+
+    # Group labels by (target, beatmap_id) so each map is inserted once per DB.
+    by_target_bid = defaultdict(list)
+    for t_idx, beatmap_id, slot_label in refs:
+        by_target_bid[(t_idx, beatmap_id)].append(slot_label)
+
+    for (t_idx, beatmap_id), slot_labels in by_target_bid.items():
+        _insert_map_into_target(
+            conns[t_idx],
+            targets[t_idx].name,
+            beatmap_id,
+            result["base_data"],
+            result["variant_results"],
+            slot_labels,
+            stats[t_idx],
+        )
+
+
+def _finalize_targets(targets, conns, stats):
+    """Commit all target DBs, optionally clean multicategory maps, and print summaries."""
+    view_sql = VIEW_MULTICATEGORY_SQL.read_text().strip().rstrip(";")
+    clean_sql = CLEAN_MULTICATEGORY_SQL.read_text()
+
+    print("\n" + "=" * 66 + "\nProcessing complete\n" + "=" * 66)
+    for target, conn, s in zip(targets, conns, stats):
+        conn.commit()
+        s["multicategory"] = conn.execute(f"SELECT COUNT(*) FROM ({view_sql})").fetchone()[0]
+        # Curated DB strips multi-slot maps for clean single-slot baselines; expanded DB keeps multi-label rows.
+        if not target.keep_multicategory:
+            conn.executescript(clean_sql)
+        map_count = conn.execute("SELECT COUNT(*) FROM beatmaps").fetchone()[0]
+        print(
+            f"{target.name:10s} ({target.db_path.name}): "
+            f"files={s['files']:,}  inserted={s['inserted']:,}  skipped={s['skipped']:,}  "
+            f"failed_variants={s['failed_variants']:,}  "
+            f"multicategory={s['multicategory']:,} ({'kept' if target.keep_multicategory else 'removed'})  "
+            f"final_beatmaps={map_count:,}"
+        )
 
 
 def populate_targets(targets, num_workers=NUM_WORKERS):
@@ -209,85 +292,20 @@ def populate_targets(targets, num_workers=NUM_WORKERS):
         for t, s, cnt in zip(targets, stats, file_counts):
             s["files"] = cnt
             print(f"  {t.name:10s}: {cnt:6,d} files -> {t.db_path} (multicategory={'keep' if t.keep_multicategory else 'remove'})")
-        print(f"Total files: {sum(file_counts):,} -> {len(unique_paths):,} unique .osu files to compute.")
+        print(f"Total files: {int(sum(file_counts)):,} -> {len(unique_paths):,} unique .osu files to compute.")
 
         if unique_paths:
-            if num_workers == 1:
-                init_worker()
-                results_iter = map(process_beatmap, unique_paths)
-            else:
-                print(f"Starting {num_workers} difficulty workers...")
-                executor = stack.enter_context(ProcessPoolExecutor(max_workers=num_workers, initializer=init_worker))
-                # chunksize=1 avoids load imbalance when marathon beatmaps cluster in one chunk.
-                results_iter = executor.map(process_beatmap, unique_paths, chunksize=1)
-
+            results_iter = _iter_beatmap_results(stack, unique_paths, num_workers)
             for processed, result in enumerate(
                 tqdm(results_iter, total=len(unique_paths), desc="Processing unique beatmaps"),
                 start=1,
             ):
-                refs = refs_by_path[result["file_path"]]
-                if not result["success"]:
-                    is_diff_fail = result.get("reason") == "difficulty failed"
-                    for t_idx, _, _ in refs:
-                        stats[t_idx]["skipped"] += 1
-                        if is_diff_fail:
-                            stats[t_idx]["failed_variants"] += 1
-                    continue
-
-                base_data = result["base_data"]
-                variant_results = result["variant_results"]
-
-                # Group labels by (target, beatmap_id) so each map is inserted once per DB.
-                by_target_bid = defaultdict(list)
-                for t_idx, beatmap_id, slot_label in refs:
-                    by_target_bid[(t_idx, beatmap_id)].append(slot_label)
-
-                for (t_idx, beatmap_id), slot_labels in by_target_bid.items():
-                    conn = conns[t_idx]
-                    if not conn.in_transaction:
-                        conn.execute("BEGIN")
-                    # Isolate each map in a SAVEPOINT so one insertion error never rolls back the whole batch.
-                    conn.execute("SAVEPOINT beatmap")
-                    try:
-                        row_data = {**base_data, "beatmap_id": beatmap_id}
-                        insert_base_beatmap(conn, row_data)
-                        for mods, difficulty_result in variant_results.values():
-                            variant_id, mods_string = insert_variant(
-                                conn, beatmap_id, mods, row_data, difficulty_result
-                            )
-                            for label in slot_labels:
-                                insert_tournament_prediction(conn, variant_id, mods_string, label)
-                    except Exception as exc:
-                        conn.execute("ROLLBACK TO beatmap")
-                        conn.execute("RELEASE beatmap")
-                        print(f"\nERROR inserting {beatmap_id} into {targets[t_idx].name}: {exc}")
-                        stats[t_idx]["skipped"] += len(slot_labels)
-                    else:
-                        conn.execute("RELEASE beatmap")
-                        stats[t_idx]["inserted"] += len(slot_labels)
-
+                _record_worker_result(result, refs_by_path[result["file_path"]], targets, conns, stats)
                 if processed % BATCH_SIZE == 0:
                     for conn in conns:
                         conn.commit()
 
-        view_sql = VIEW_MULTICATEGORY_SQL.read_text().strip().rstrip(";")
-        clean_sql = CLEAN_MULTICATEGORY_SQL.read_text()
-
-        print("\n" + "=" * 66 + "\nProcessing complete\n" + "=" * 66)
-        for target, conn, s in zip(targets, conns, stats):
-            conn.commit()
-            s["multicategory"] = conn.execute(f"SELECT COUNT(*) FROM ({view_sql})").fetchone()[0]
-            # Curated DB strips multi-slot maps for clean single-slot baselines; expanded DB keeps multi-label rows.
-            if not target.keep_multicategory:
-                conn.executescript(clean_sql)
-            map_count = conn.execute("SELECT COUNT(*) FROM beatmaps").fetchone()[0]
-            print(
-                f"{target.name:10s} ({target.db_path.name}): "
-                f"files={s['files']:,}  inserted={s['inserted']:,}  skipped={s['skipped']:,}  "
-                f"failed_variants={s['failed_variants']:,}  "
-                f"multicategory={s['multicategory']:,} ({'kept' if target.keep_multicategory else 'removed'})  "
-                f"final_beatmaps={map_count:,}"
-            )
+        _finalize_targets(targets, conns, stats)
 
     return stats
 

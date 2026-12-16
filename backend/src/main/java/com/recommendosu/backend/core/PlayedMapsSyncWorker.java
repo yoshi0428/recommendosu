@@ -1,6 +1,6 @@
 package com.recommendosu.backend.core;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
@@ -124,8 +124,8 @@ public class PlayedMapsSyncWorker {
      * @param playerId osu! numeric user ID
      */
     public void requestSync(long playerId) {
-        if (state == WorkerState.RUNNING && queued.add(playerId)) {
-            queue.offer(playerId);
+        if (state == WorkerState.RUNNING && queued.add(playerId) && !queue.offer(playerId)) {
+            queued.remove(playerId);
         }
     }
 
@@ -166,16 +166,20 @@ public class PlayedMapsSyncWorker {
             if (page == null || !page.isArray()) {
                 return played;
             }
-            for (JsonNode entry : page) {
-                JsonNode beatmap = entry.get("beatmap");
-                String mode = (beatmap != null && beatmap.hasNonNull("mode")) ? beatmap.get("mode").asText() : "osu";
-                if ("osu".equals(mode) && entry.hasNonNull("beatmap_id")) {
-                    played.put(entry.get("beatmap_id").asText(), entry.hasNonNull("count") ? entry.get("count").asInt() : 0);
-                }
-            }
+            collectPlayedEntries(page, played);
             offset += page.size();
             if (page.size() < PAGE_SIZE) {
                 return played;
+            }
+        }
+    }
+
+    private static void collectPlayedEntries(JsonNode page, Map<String, Integer> played) {
+        for (JsonNode entry : page) {
+            JsonNode beatmap = entry.get("beatmap");
+            String mode = (beatmap != null && beatmap.hasNonNull("mode")) ? beatmap.get("mode").asString() : "osu";
+            if ("osu".equals(mode) && entry.hasNonNull("beatmap_id")) {
+                played.put(entry.get("beatmap_id").asString(), entry.hasNonNull("count") ? entry.get("count").asInt() : 0);
             }
         }
     }
@@ -186,7 +190,7 @@ public class PlayedMapsSyncWorker {
             long playerId;
             try {
                 playerId = queue.take();
-            } catch (InterruptedException e) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
                 return;
             }
@@ -195,7 +199,7 @@ public class PlayedMapsSyncWorker {
                     api = apiSupplier.get();
                 }
                 syncPlayer(api, playerId);
-            } catch (OsuApiClient.OsuApiNotFoundException e) {
+            } catch (OsuApiClient.OsuApiNotFoundException _) {
                 log.info("Player {}: not found on osu!. Did not fetch played beatmaps.", playerId);
             } catch (Exception e) {
                 log.error("Player {}: fetching played beatmaps failed.", playerId, e);
