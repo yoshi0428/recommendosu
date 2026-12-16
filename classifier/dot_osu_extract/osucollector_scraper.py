@@ -32,7 +32,23 @@ USER_AGENT = "recommendosu-collection-scraper/1.0"
 HERE = Path(__file__).resolve().parent
 DEFAULT_IDS_DIR = HERE / "expanded_collection"
 DEFAULT_WORK_DIR = HERE / "outputs" / "expanded_collection_cache"
-FIELDS = ["slot", "skill", "collection_id", "collection_name", "beatmap_id", "beatmapset_id", "checksum"]
+FIELDS = [
+    "slot",
+    "skill",
+    "collection_id",
+    "collection_name",
+    "beatmap_id",
+    "beatmapset_id",
+    "checksum",
+]
+
+
+def _http_retry_wait(err, default_delay):
+    """Return backoff wait seconds for retryable HTTP errors, or re-raise client errors."""
+    if err.code != 429 and err.code < 500:
+        raise err
+    retry_after = err.headers.get("Retry-After")
+    return float(retry_after) if retry_after and retry_after.isdigit() else default_delay
 
 
 def http_get(url, retries=5):
@@ -52,22 +68,21 @@ def http_get(url, retries=5):
     delay = 2.0
     for attempt in range(retries):
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        wait = delay
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 return response.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
-            if e.code != 429 and e.code < 500:
-                raise
-            retry_after = e.headers.get("Retry-After")
-            wait = float(retry_after) if retry_after and retry_after.isdigit() else delay
+            wait = _http_retry_wait(e, delay)
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             wait = delay
         if attempt == retries - 1:
             raise RuntimeError(f"giving up on {url}")
         time.sleep(wait)
         delay *= 2
+    raise RuntimeError(f"giving up on {url}")
 
 
 def get_json(url, tries=8):
@@ -156,7 +171,8 @@ def scrape(collection_ids, work_dir, refresh=False):
         else:
             collection = get_json(f"{COLLECTOR}/api/collections/{cid}")
             path.write_text(json.dumps(collection))
-            # Throttle live API fetches to avoid osu!collector's soft rate limit (HTTP 200 HTML error pages).
+            # Throttle live API fetches to avoid osu!collector's soft rate limit
+            # (HTTP 200 HTML error pages).
             time.sleep(1.0)
         slot, skill = split_name(collection["name"])
         before = len(rows)
@@ -172,7 +188,8 @@ def scrape(collection_ids, work_dir, refresh=False):
                     "checksum": beatmap.get("checksum") or "",
                 })
         found = len(rows) - before
-        note = "" if found == collection["beatmapCount"] else f" (site says {collection['beatmapCount']})"
+        expected = collection["beatmapCount"]
+        note = "" if found == expected else f" (site says {expected})"
         print(f"  {cid} {collection['name']}: {found} beatmaps{note}")
     return rows
 
@@ -205,8 +222,11 @@ def write_outputs(rows, ids_dir, work_dir):
         old.unlink()
     for slot, beatmap_ids in sorted(by_slot.items()):
         (ids_dir / f"{slot}.txt").write_text("".join(f"{b}\n" for b in sorted(beatmap_ids)))
-    print(f"{len(rows)} rows, {len({r['beatmap_id'] for r in rows})} unique beatmaps in {len(by_slot)} slots; "
-          f"ID lists -> {ids_dir}, manifest -> {work_dir}")
+    unique_count = len({r["beatmap_id"] for r in rows})
+    print(
+        f"{len(rows)} rows, {unique_count} unique beatmaps in {len(by_slot)} slots; "
+        f"ID lists -> {ids_dir}, manifest -> {work_dir}"
+    )
 
 
 def main():
@@ -219,12 +239,38 @@ def main():
         RuntimeError: If scraping fails after retries.
         OSError: If output directories or files cannot be written.
     """
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--user", default="18473778", help="osu!collector user ID whose uploads to scrape")
-    parser.add_argument("--collections", type=int, nargs="*", help="collection IDs instead of a user's uploads")
-    parser.add_argument("--ids-dir", type=Path, default=DEFAULT_IDS_DIR, help="where the {SLOT}.txt lists go")
-    parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR, help="collection JSON and manifest.csv")
-    parser.add_argument("--refresh", action="store_true", help="re-fetch collection JSON already saved")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--user",
+        default="18473778",
+        help="osu!collector user ID whose uploads to scrape",
+    )
+    parser.add_argument(
+        "--collections",
+        type=int,
+        nargs="*",
+        help="collection IDs instead of a user's uploads",
+    )
+    parser.add_argument(
+        "--ids-dir",
+        type=Path,
+        default=DEFAULT_IDS_DIR,
+        help="where the {SLOT}.txt lists go",
+    )
+    parser.add_argument(
+        "--work-dir",
+        type=Path,
+        default=DEFAULT_WORK_DIR,
+        help="collection JSON and manifest.csv",
+    )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="re-fetch collection JSON already saved",
+    )
     args = parser.parse_args()
     ids_dir, work_dir = args.ids_dir.expanduser(), args.work_dir.expanduser()
     work_dir.mkdir(parents=True, exist_ok=True)

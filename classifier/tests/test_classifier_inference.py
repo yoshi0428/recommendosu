@@ -53,7 +53,7 @@ def _train_tiny_fold(seed=0, n=30, split=22, n_estimators=4, max_depth=3, thresh
     return m, X, Y
 
 
-def stats_by_mod():
+def stats_by_mod() -> dict[str, dict[str, float | None]]:
     return {
         mod: {name: float(10 * m + i + 1) for i, name in enumerate(features.VARIANT_STATS)}
         for m, mod in enumerate(features.STAT_MODS)
@@ -66,6 +66,8 @@ def test_feature_names_match_vector_length(tmp_path, write_osu):
     var_vec = features.extract_variant_features(stats_by_mod())
     full_vec = features.extract_features(path, stats_by_mod())
 
+    assert osu_vec is not None
+    assert full_vec is not None
     assert osu_vec.shape == (len(features.OSU_FEATURES),)
     assert var_vec.shape == (len(features.VARIANT_FEATURES),)
     assert full_vec.shape == (len(features.FEATURE_NAMES),)
@@ -194,8 +196,10 @@ def test_train_mlp_fold_matches_pytorch_forward():
             (0, mlp.w1, mlp.b1), (1, mlp.ln1_w, mlp.ln1_b),
             (3, mlp.w2, mlp.b2), (4, mlp.ln2_w, mlp.ln2_b), (6, mlp.w3, mlp.b3),
         ):
-            net[idx].weight.copy_(torch.from_numpy(w))
-            net[idx].bias.copy_(torch.from_numpy(b))
+            layer = net[idx]
+            assert isinstance(layer, (nn.Linear, nn.LayerNorm))
+            layer.weight.copy_(torch.from_numpy(w))
+            layer.bias.copy_(torch.from_numpy(b))
         x_norm = np.clip((X[36:] - mlp.mean) / mlp.std, -mlp.clip, mlp.clip)
         expected = torch.sigmoid(net(torch.from_numpy(x_norm))).numpy()
 
@@ -208,6 +212,7 @@ def test_model_inputs_matches_extract_features(tmp_path, write_osu):
     inference.classify(make_classifier([stub]), path, stats_by_mod())
 
     expected = features.extract_features(path, stats_by_mod())
+    assert expected is not None
     np.testing.assert_allclose(stub.inputs[0][0], expected, rtol=1e-6)
     names = features.FEATURE_NAMES
     assert stub.inputs[0][0, names.index("nm_ar")] == pytest.approx(1.0)
@@ -231,8 +236,11 @@ def test_missing_mod_stats_are_zero(tmp_path, write_osu):
 
 
 def test_map_without_objects_is_unclassifiable(tmp_path, write_osu):
+    classifier = make_classifier([RecordingModel([0.2] * 5)])
+    path = write_osu(tmp_path / "empty.osu", [], beatmap_id=1)
+    stats = stats_by_mod()
     with pytest.raises(inference.UnclassifiableBeatmap):
-        inference.classify(make_classifier([RecordingModel([0.2] * 5)]), write_osu(tmp_path / "empty.osu", [], beatmap_id=1), stats_by_mod())
+        inference.classify(classifier, path, stats)
 
 
 def test_real_xgboost_save_load_and_cpu_inference(tmp_path, write_osu):
