@@ -83,7 +83,7 @@ function RecommendationBody({
 
   const virtualRows = rowVirtualizer.getVirtualItems();
   const firstRow = virtualRows[0];
-  const lastRow = virtualRows[virtualRows.length - 1];
+  const lastRow = virtualRows.at(-1);
   const firstIndex = firstRow?.index;
   const lastIndex = lastRow?.index;
 

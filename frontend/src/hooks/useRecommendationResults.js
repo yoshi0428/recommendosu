@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isCancelledError, useQueryClient } from "@tanstack/react-query";
+import { CancelledError, useQueryClient } from "@tanstack/react-query";
 
 import {
   cancelRecommendation,
@@ -31,7 +31,7 @@ const EMPTY_SEARCH = {
   loading: false,
 };
 
-const isAborted = (err) => err?.name === "AbortError" || isCancelledError(err);
+const isAborted = (err) => err?.name === "AbortError" || err instanceof CancelledError;
 
 // Pre-allocate a sparse array of length `totalCount` so the virtualizer knows
 // the full scrollable extent immediately while later pages load on demand.
@@ -91,7 +91,7 @@ export function useRecommendationResults() {
     return () => {
       clearTimeout(searchTimerRef.current);
       runRef.current?.controller.abort();
-      queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
+      void queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
     };
   }, [queryClient]);
 
@@ -106,7 +106,7 @@ export function useRecommendationResults() {
     clearTimeout(searchTimerRef.current);
     searchTimerRef.current = null;
     searchTokenRef.current += 1;
-    queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
+    void queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
     setSearchResult(EMPTY_SEARCH);
   }, [queryClient]);
 
@@ -117,7 +117,7 @@ export function useRecommendationResults() {
 
   const fetchPage = useCallback(
     (recommendationId, page, query = "") =>
-      queryClient.fetchQuery({
+      queryClient.query({
         queryKey: ["recommendationPage", recommendationId, query, page],
         queryFn: ({ signal }) =>
           getRecommendationPage(
@@ -273,7 +273,7 @@ export function useRecommendationResults() {
   const runSearch = useCallback(
     (recommendationId, query) => {
       const token = ++searchTokenRef.current;
-      queryClient.cancelQueries({
+      void queryClient.cancelQueries({
         queryKey: ["recommendationPage", recommendationId],
       });
 
@@ -327,18 +327,16 @@ export function useRecommendationResults() {
     (eventType, recommendation) => {
       const target = isSearchActive ? searchResult : result;
       const index = target.rows.indexOf(recommendation);
-      const position =
-        index === -1
-          ? -1
-          : isSearchActive
-            ? (searchResult.positions[index] ?? index)
-            : index;
+      let position = -1;
+      if (index !== -1) {
+        position = isSearchActive ? (searchResult.positions[index] ?? index) : index;
+      }
 
       if (!result.id || position === -1) {
         return;
       }
 
-      sendFeedback({
+      void sendFeedback({
         event_type: eventType,
         recommendation_id: result.id,
         variant_id: recommendation.variant_id,

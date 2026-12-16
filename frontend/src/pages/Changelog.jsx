@@ -49,8 +49,8 @@ function Changelog() {
               <time dateTime={entry.date}>{formatDate(entry.date)}</time>
             </div>
             <ul className="mb-0">
-              {entry.changes.map((change, index) => (
-                <li key={index}>
+              {entry.changes.map((change) => (
+                <li key={change}>
                   <MarkdownContent autolinks inline>
                     {change}
                   </MarkdownContent>

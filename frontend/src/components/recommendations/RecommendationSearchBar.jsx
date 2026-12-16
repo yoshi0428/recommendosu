@@ -32,9 +32,10 @@ function RecommendationSearchBar({
   isFiltered,
   searching,
 }) {
+  const resultLabel = totalCount === 1 ? "result" : "results";
   const countText = isFiltered
     ? `${filteredCount.toLocaleString()} of ${totalCount.toLocaleString()}`
-    : `${totalCount.toLocaleString()} ${totalCount === 1 ? "result" : "results"}`;
+    : `${totalCount.toLocaleString()} ${resultLabel}`;
 
   // Two-step Escape: clear an active query first while keeping focus for quick re-entry,
   // then blur and dismiss the mobile bar on a second press when already empty.

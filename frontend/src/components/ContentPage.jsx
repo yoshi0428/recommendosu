@@ -81,7 +81,7 @@ function ContentPage({ navLinks = [], title, subtitle, children }) {
     <PageShell>
       <nav className="page-nav mb-4" aria-label="Pages">
         <Link to="/" className="btn btn-outline-secondary">
-          <span className="page-nav-long">Back to&nbsp;</span>
+          <span className="page-nav-long">Back to</span>{" "}
           Recommendations
         </Link>
         {navLinks.map(({ to, label }) => (

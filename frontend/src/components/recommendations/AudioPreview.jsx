@@ -116,10 +116,18 @@ const loadingPhase = (key, barVisible) => ({ phase: "loading", key, barVisible }
 const openPhase = (key) => ({ phase: "open", key, barVisible: true });
 
 function IconButton({ label, active = false, className = "", children, ...props }) {
+  const buttonClassName = [
+    "audio-preview-icon-button btn",
+    active && "active",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <button
       type="button"
-      className={`audio-preview-icon-button btn${active ? " active" : ""}${className ? ` ${className}` : ""}`}
+      className={buttonClassName}
       aria-label={label}
       {...props}
     >
@@ -141,7 +149,7 @@ function IconButton({ label, active = false, className = "", children, ...props 
  */
 export function AudioPreviewProvider({ children, playlist = null, onFeedback }) {
   // Mirror phase state in a ref so async play() handlers can detect stale loads.
-  const [preview, setPreviewState] = useState(CLOSED);
+  const [preview, setPreview] = useState(CLOSED);
   const previewRef = useRef(CLOSED);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -155,9 +163,9 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
   // depending on volume state (keeping the memoized context value stable while dragging the slider).
   const volumeRef = useRef(volume);
 
-  const setPreview = useCallback((next) => {
+  const updatePreview = useCallback((next) => {
     previewRef.current = next;
-    setPreviewState(next);
+    setPreview(next);
   }, []);
 
   const closePreview = useCallback(() => {
@@ -167,11 +175,11 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
       unloadAudio(audio);
     }
 
-    setPreview(CLOSED);
+    updatePreview(CLOSED);
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
-  }, [setPreview]);
+  }, [updatePreview]);
 
   // Play or pause the preview of the given row. If another preview (or no
   // preview) is loaded, load this one first.
@@ -189,7 +197,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
     }
 
     const loading = loadingPhase(key, current.barVisible);
-    setPreview(loading);
+    updatePreview(loading);
 
     setDuration(0);
     setCurrentTime(0);
@@ -203,7 +211,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
 
       if (previewRef.current !== loading) return;
 
-      setPreview(openPhase(key));
+      updatePreview(openPhase(key));
       onFeedback?.("preview", row);
     } catch (error) {
       // A newer preview or a close replaced this one, so there is nothing to report.
@@ -214,7 +222,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
       // the bar. Do not show controls for an empty player.
       closePreview();
     }
-  }, [onFeedback, setPreview, closePreview]);
+  }, [onFeedback, updatePreview, closePreview]);
 
   const togglePlayback = () => {
     if (audioRef.current && previewRef.current.phase === "open") {
@@ -273,12 +281,13 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
           e.currentTarget.currentTime = 0;
           setCurrentTime(0);
         }}
-      />
+      >
+        <track kind="captions" />
+      </audio>
 
       {preview.barVisible && (
-        <div
+        <section
           className="audio-preview-bar position-fixed d-flex align-items-center shadow"
-          role="region"
           aria-label="Audio preview"
         >
           <IconButton label="Previous preview" onClick={() => playRow(previous)} disabled={!previous}>
@@ -359,7 +368,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
           <IconButton label="Close audio preview" onClick={closePreview}>
             <X size={20} />
           </IconButton>
-        </div>
+        </section>
       )}
     </AudioPreviewContext.Provider>
   );
