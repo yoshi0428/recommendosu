@@ -19,10 +19,12 @@ import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.CommandData;
 import net.dv8tion.jda.api.interactions.commands.build.Commands;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
-import net.dv8tion.jda.api.interactions.components.ActionRow;
-import net.dv8tion.jda.api.interactions.components.buttons.Button;
+import net.dv8tion.jda.api.components.actionrow.ActionRow;
+import net.dv8tion.jda.api.components.buttons.Button;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import org.jetbrains.annotations.NotNull;
 
 import java.awt.Color;
 import java.util.ArrayList;
@@ -113,7 +115,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
      * @param event incoming JDA slash command event
      */
     @Override
-    public void onSlashCommandInteraction(SlashCommandInteractionEvent event) {
+    public void onSlashCommandInteraction(@NotNull SlashCommandInteractionEvent event) {
         Thread.ofVirtual().start(() -> {
             try {
                 switch (event.getName()) {
@@ -171,7 +173,8 @@ public final class RecommendOsuBot extends ListenerAdapter {
     }
 
     private void handleRec(SlashCommandInteractionEvent event) {
-        long userId = event.getUser().getIdLong(), now = System.currentTimeMillis();
+        long userId = event.getUser().getIdLong();
+        long now = System.currentTimeMillis();
         Long cooldownUntil = recCooldownUntilMs.get(userId);
         if (cooldownUntil != null && cooldownUntil > now) {
             long retrySec = Math.max(1L, Math.round((cooldownUntil - now) / 1000.0));
@@ -247,7 +250,8 @@ public final class RecommendOsuBot extends ListenerAdapter {
         if ((beatmapArg != null) == (indexArg != null)) {
             throw new BotOptions.OptionException("Give either `beatmap` or `index`.");
         }
-        String beatmapId = null, lastRecId = null;
+        String beatmapId = null;
+        String lastRecId = null;
         if (beatmapArg != null) {
             beatmapId = BotOptions.parseBeatmapId(beatmapArg);
         } else if ((lastRecId = lastRecommendationIds.get(event.getUser().getIdLong())) == null) {
@@ -269,7 +273,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
                 .setDescription("Mostly **" + formatted.bestSkill() + "**\n\n" + formatted.lines())
                 .setColor(EMBED_COLOR)
                 .setFooter(String.format(Locale.US,
-                        "\u2605%.2f NM \u00b7 mapped by %s \u00b7 classifier trained on the NoMod slots (NM1-NM5) of tournament mappools",
+                        "★%.2f NM · mapped by %s · classifier trained on the NoMod slots (NM1-NM5) of tournament mappools",
                         res.starRating(), res.creator()))
                 .build();
         event.getHook().sendMessageEmbeds(embed).setEphemeral(true).queue();
@@ -311,12 +315,13 @@ public final class RecommendOsuBot extends ListenerAdapter {
     private record RenderedPage(MessageEmbed embed, ActionRow buttons) {}
 
     private enum PaginationAction {
-        BACK_10("back10", "\u00ab 10", -10, true),
+        BACK_10("back10", "« 10", -10, true),
         PREV("prev", "Previous", -1, true),
         NEXT("next", "Next", 1, false),
-        FWD_10("fwd10", "10 \u00bb", 10, false);
+        FWD_10("fwd10", "10 »", 10, false);
 
-        final String idSuffix, label;
+        final String idSuffix;
+        final String label;
         final int pageDelta;
         final boolean backward;
 
@@ -352,9 +357,12 @@ public final class RecommendOsuBot extends ListenerAdapter {
     private static final class PaginationSession {
         final long ownerId;
         private final long playerId;
-        private final String username, recommendationId;
-        private final int totalCount, pageCount;
-        private int page = 0, chunkOffset = 0;
+        private final String username;
+        private final String recommendationId;
+        private final int totalCount;
+        private final int pageCount;
+        private int page = 0;
+        private int chunkOffset = 0;
         private List<Recommendation> chunkRows;
         private volatile long lastTouchedMs = System.currentTimeMillis();
 
@@ -377,7 +385,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
         }
 
         synchronized RenderedPage turnPage(BackendClient backend, PaginationAction action) {
-            return renderPageAt(backend, Math.clamp(page + action.pageDelta, 0, pageCount - 1));
+            return renderPageAt(backend, Math.clamp((long) page + action.pageDelta, 0, pageCount - 1));
         }
 
         private RenderedPage renderPageAt(BackendClient backend, int targetPage) {
@@ -390,7 +398,8 @@ public final class RecommendOsuBot extends ListenerAdapter {
                 chunkOffset = newChunkOffset;
                 chunkRows = chunk.recommendations() == null ? List.of() : chunk.recommendations();
             }
-            int from = Math.max(0, start - chunkOffset), to = Math.min(chunkRows.size(), end - chunkOffset);
+            int from = Math.max(0, start - chunkOffset);
+            int to = Math.min(chunkRows.size(), end - chunkOffset);
             List<Recommendation> rows = from >= to ? List.of() : chunkRows.subList(from, to);
             page = targetPage;
             lastTouchedMs = System.currentTimeMillis();
@@ -403,11 +412,12 @@ public final class RecommendOsuBot extends ListenerAdapter {
                     .setAuthor("Recommendations for " + username, OSU_USER_URL + playerId, OSU_AVATAR_URL + playerId)
                     .setDescription(String.join("\n\n", lines))
                     .setColor(EMBED_COLOR)
-                    .setFooter(String.format(Locale.US, "Page %,d/%,d \u00b7 %,d matching maps \u00b7 full list at %s",
+                    .setFooter(String.format(Locale.US, "Page %,d/%,d · %,d matching maps · full list at %s",
                             page + 1, pageCount, totalCount, SITE_HOST))
                     .build();
 
-            boolean atStart = page == 0, atEnd = page >= pageCount - 1;
+            boolean atStart = page == 0;
+            boolean atEnd = page >= pageCount - 1;
             List<Button> buttons = new ArrayList<>(PaginationAction.values().length);
             for (PaginationAction action : PaginationAction.values()) {
                 buttons.add(Button.secondary(action.customId(recommendationId), action.label)
@@ -421,11 +431,12 @@ public final class RecommendOsuBot extends ListenerAdapter {
      * Connects to Discord with zero gateway intents, syncs slash commands (to {@code BOT_DEV_GUILD_ID} if set,
      * otherwise globally), and starts the 5-minute janitor that prunes expired pagination views.
      *
-     * @param args unused CLI arguments (configuration is read from environment variables)
      * @throws Exception if required environment variables are missing or JDA startup fails
      */
-    public static void main(String[] args) throws Exception {
-        String token = requireEnv("DISCORD_TOKEN"), apiKey = requireEnv("BOT_API_KEY");
+    @SuppressWarnings("resource") // Daemon janitor runs for the lifetime of the bot process.
+    static void main() throws Exception {
+        String token = requireEnv("DISCORD_TOKEN");
+        String apiKey = requireEnv("BOT_API_KEY");
         String backendUrl = System.getenv().getOrDefault("BOT_BACKEND_URL", "http://backend:8000");
         String devGuildId = System.getenv("BOT_DEV_GUILD_ID");
 

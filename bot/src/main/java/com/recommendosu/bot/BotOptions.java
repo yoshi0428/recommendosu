@@ -9,12 +9,12 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -36,17 +36,21 @@ public final class BotOptions {
             "recent", new HideFlags(false, true),
             "none", new HideFlags(false, false)
     );
+    private static final String FILTER_LENGTH = "length";
+    private static final String FILTER_COMBO = "combo";
+
     /** Ordered Discord slash-command choice labels -> option values for {@code /rec hide}. */
-    public static final Map<String, String> HIDE_CHOICES = orderedMap(
+    public static final Map<String, String> HIDE_CHOICES = Collections.unmodifiableMap(orderedMap(
             "Already played", "played",
             "Already played and recent plays", "played_recent",
             "Recent plays only", "recent",
             "Nothing", "none"
-    );
+    ));
     /** Ordered Discord slash-command choice labels -> option values for {@code /rec status}. */
-    public static final Map<String, String> STATUS_CHOICES = orderedMap("All", "all", "Ranked", "ranked", "Loved", "loved");
+    public static final Map<String, String> STATUS_CHOICES = Collections.unmodifiableMap(
+            orderedMap("All", "all", "Ranked", "ranked", "Loved", "loved"));
     /** Slash-command range filter option names supported by {@code /rec}. */
-    public static final List<String> RANGE_FILTER_NAMES = List.of("year", "stars", "bpm", "pp", "cs", "ar", "od", "length", "combo");
+    public static final List<String> RANGE_FILTER_NAMES = List.of("year", "stars", "bpm", "pp", "cs", "ar", "od", FILTER_LENGTH, FILTER_COMBO);
     public static final int EMBED_TITLE_LIMIT = BotChangelog.TITLE_LIMIT;
 
     private static final int PRE_TRUNCATE_SCALE = 9; // Suppresses float artifacts (e.g. 9.299999999999999 -> 9.3) before truncating.
@@ -63,7 +67,7 @@ public final class BotOptions {
 
     // Lookalike glyphs substituted inside markdown link labels where backslash escapes break rendering.
     private static final Map<Character, Character> MARKDOWN_LOOKALIKES = Map.of(
-            '*', '\u2217', '_', '\uff3f', '~', '\u223c', '|', '\u01c0', '`', '\u02cb'
+            '*', '∗', '_', '＿', '~', '∼', '|', 'ǀ', '`', 'ˋ'
     );
 
     /** User-facing validation error raised when a Discord command option cannot be parsed. */
@@ -125,7 +129,9 @@ public final class BotOptions {
      * @throws OptionException on malformed tokens, unknown mods, or conflicting prefixes for the same mod
      */
     public static ParsedMods parseMods(String text) {
-        List<String> required = new ArrayList<>(), excluded = new ArrayList<>(), allowed = new ArrayList<>();
+        List<String> required = new ArrayList<>();
+        List<String> excluded = new ArrayList<>();
+        List<String> allowed = new ArrayList<>();
         boolean exact = false;
         String cleaned = text == null ? "" : text.trim().toUpperCase(Locale.ROOT);
         if (cleaned.isEmpty()) {
@@ -181,17 +187,7 @@ public final class BotOptions {
     public static ModFilter modSettings(String text, Boolean exactOpt) {
         ParsedMods parsed = parseMods(text);
         if (Boolean.TRUE.equals(exactOpt) || parsed.exact()) {
-            if (parsed.required().isEmpty()) {
-                throw new OptionException("`exact_mods` needs `mods`, e.g. `mods: HDDT exact_mods: True`.");
-            }
-            if (!parsed.excluded().isEmpty() || !parsed.allowed().isEmpty()) {
-                throw new OptionException("An exact combination can't also use `-` or `~`.");
-            }
-            boolean isNmOnly = parsed.required().size() == 1 && "NM".equals(parsed.required().getFirst());
-            if (!isNmOnly && !Mods.MOD_COMBINATIONS.contains(new LinkedHashSet<>(parsed.required()))) {
-                throw new OptionException(String.join("", parsed.required()) + " isn't a mod combination in the database.");
-            }
-            return new ModFilter(List.copyOf(parsed.required()), List.of(), true);
+            return exactModSettings(parsed);
         }
 
         List<String> excludedMods = new ArrayList<>();
@@ -206,6 +202,20 @@ public final class BotOptions {
             }
         }
         return new ModFilter(List.copyOf(parsed.required()), List.copyOf(excludedMods), false);
+    }
+
+    private static ModFilter exactModSettings(ParsedMods parsed) {
+        if (parsed.required().isEmpty()) {
+            throw new OptionException("`exact_mods` needs `mods`, e.g. `mods: HDDT exact_mods: True`.");
+        }
+        if (!parsed.excluded().isEmpty() || !parsed.allowed().isEmpty()) {
+            throw new OptionException("An exact combination can't also use `-` or `~`.");
+        }
+        boolean isNmOnly = parsed.required().size() == 1 && "NM".equals(parsed.required().getFirst());
+        if (!isNmOnly && !Mods.MOD_COMBINATIONS.contains(new LinkedHashSet<>(parsed.required()))) {
+            throw new OptionException(String.join("", parsed.required()) + " isn't a mod combination in the database.");
+        }
+        return new ModFilter(List.copyOf(parsed.required()), List.of(), true);
     }
 
     /**
@@ -226,7 +236,8 @@ public final class BotOptions {
             bounds = op.operator() == RangeOperator.LOWER_BOUND ? new RangeBounds(bound, null) : new RangeBounds(null, bound);
         } else if (compact.contains("-")) {
             int dash = compact.indexOf('-');
-            String lowText = compact.substring(0, dash), highText = compact.substring(dash + 1);
+            String lowText = compact.substring(0, dash);
+            String highText = compact.substring(dash + 1);
             if (lowText.isEmpty() && highText.isEmpty()) {
                 throw invalidRangeException(name, text);
             }
@@ -259,11 +270,11 @@ public final class BotOptions {
         try {
             return switch (name) {
                 case "year" -> parseYear(boundText);
-                case "combo" -> parseInteger(boundText);
-                case "length" -> parseLength(boundText);
+                case FILTER_COMBO -> parseInteger(boundText);
+                case FILTER_LENGTH -> parseLength(boundText);
                 default -> parseNumber(boundText);
             };
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             throw invalidRangeException(name, rawText);
         }
     }
@@ -370,8 +381,8 @@ public final class BotOptions {
             case "cs"     -> { s.minCs = orKeep(lo, s.minCs);         s.maxCs = orKeep(hi, s.maxCs); }
             case "ar"     -> { s.minAr = orKeep(lo, s.minAr);         s.maxAr = orKeep(hi, s.maxAr); }
             case "od"     -> { s.minOd = orKeep(lo, s.minOd);         s.maxOd = orKeep(hi, s.maxOd); }
-            case "length" -> { s.minLength = orKeep(lo, s.minLength); s.maxLength = orKeep(hi, s.maxLength); }
-            case "combo"  -> { s.minCombo = orKeep(lo, s.minCombo);   s.maxCombo = orKeep(hi, s.maxCombo); }
+            case FILTER_LENGTH -> { s.minLength = orKeep(lo, s.minLength); s.maxLength = orKeep(hi, s.maxLength); }
+            case FILTER_COMBO  -> { s.minCombo = orKeep(lo, s.minCombo);   s.maxCombo = orKeep(hi, s.maxCombo); }
             default -> throw new OptionException("Unknown range option: " + name);
         }
     }
@@ -463,7 +474,7 @@ public final class BotOptions {
                 out = out.replace(ch, e.getValue());
             }
         }
-        return hasValidLinkBrackets(out) ? out : out.replace('[', '\uff3b').replace(']', '\uff3d');
+        return hasValidLinkBrackets(out) ? out : out.replace('[', '［').replace(']', '］');
     }
 
     /** Discord's {@code [label](url)} syntax tolerates balanced brackets up to nesting depth 1. */
@@ -498,11 +509,12 @@ public final class BotOptions {
      */
     public static String formatRecommendation(int rank, Recommendation row) {
         String mods = "NM".equals(row.mods()) ? "NM" : "+" + row.mods();
-        String rawName = row.artist() + " - " + row.title(), url = beatmapUrl(row.beatmapId());
+        String rawName = row.artist() + " - " + row.title();
+        String url = beatmapUrl(row.beatmapId());
         String name = url != null ? "[" + linkText(rawName) + "](" + url + ")" : escapeMarkdown(rawName);
 
         List<String> stats = new ArrayList<>();
-        stats.add(String.format(Locale.US, "\u2605%.2f", row.starRating()));
+        stats.add(String.format(Locale.US, "★%.2f", row.starRating()));
         if (row.pp() != null) {
             stats.add(String.format(Locale.US, "%.0fpp", row.pp()));
         }
@@ -512,7 +524,7 @@ public final class BotOptions {
         stats.add(formatLength(row.lengthSeconds()));
         stats.add("AR" + truncateDecimals(row.ar(), 2) + " OD" + truncateDecimals(row.od(), 2) + " CS" + truncateDecimals(row.circleSize(), 2));
         stats.add("by " + escapeMarkdown(row.creator()));
-        return "**" + rank + ".** " + name + " [" + escapeMarkdown(row.version()) + "] **" + mods + "**\n" + String.join(" \u00b7 ", stats);
+        return "**" + rank + ".** " + name + " [" + escapeMarkdown(row.version()) + "] **" + mods + "**\n" + String.join(" · ", stats);
     }
 
     /**
@@ -524,7 +536,7 @@ public final class BotOptions {
      */
     public static String probabilityBar(double probability, int width) {
         int filled = Math.clamp((int) Math.round(probability * width), 0, width);
-        return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
+        return "█".repeat(filled) + "░".repeat(width - filled);
     }
 
     /**
@@ -535,14 +547,15 @@ public final class BotOptions {
      */
     public static FormattedPredictions formatPredictions(Map<String, Double> predictions) {
         String bestLabel = Mods.NM_LABELS.stream()
-                .max((a, b) -> Double.compare(predictions.getOrDefault(a, 0.0), predictions.getOrDefault(b, 0.0)))
+                .max(Comparator.comparingDouble(label -> predictions.getOrDefault(label, 0.0)))
                 .orElse(Mods.NM_LABELS.getFirst());
         int width = Mods.NM_SKILLS.values().stream().mapToInt(String::length).max().orElse(7);
         List<String> lines = new ArrayList<>(Mods.NM_LABELS.size());
         for (String label : Mods.NM_LABELS) {
             double p = predictions.getOrDefault(label, 0.0);
-            String line = "`" + String.format(Locale.US, "%-" + width + "s", Mods.NM_SKILLS.get(label)) + "` "
-                    + probabilityBar(p, PROBABILITY_BAR_WIDTH) + String.format(Locale.US, " %5.1f%%", p * 100.0);
+            String skill = Mods.NM_SKILLS.get(label);
+            String paddedSkill = skill + " ".repeat(Math.max(0, width - skill.length()));
+            String line = String.format(Locale.US, "`%s` %s %5.1f%%", paddedSkill, probabilityBar(p, PROBABILITY_BAR_WIDTH), p * 100.0);
             lines.add(label.equals(bestLabel) ? "**" + line + "**" : line);
         }
         return new FormattedPredictions(Mods.NM_SKILLS.get(bestLabel), String.join("\n", lines));
@@ -560,6 +573,6 @@ public final class BotOptions {
         for (int i = 0; i < keyValues.length; i += 2) {
             map.put(keyValues[i], keyValues[i + 1]);
         }
-        return Collections.unmodifiableMap(map);
+        return map;
     }
 }

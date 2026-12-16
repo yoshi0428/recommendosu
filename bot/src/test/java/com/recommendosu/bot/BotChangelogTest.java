@@ -1,6 +1,6 @@
 package com.recommendosu.bot;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.type.TypeReference;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import org.junit.jupiter.api.Assumptions;
