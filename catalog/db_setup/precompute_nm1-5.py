@@ -21,6 +21,7 @@ from tqdm import tqdm
 
 from classifier.core import features
 from classifier.core.inference import (
+    Classifier,
     STAT_MODS,
     classify_batch,
     load_classifier,
@@ -200,13 +201,73 @@ def save_predictions_batch(conn, prediction_rows, clear_variant_ids, status_rows
         )
 
 
+def _extract_batch_features(chunk, files_by_md5, stats_by_beatmap, executor):
+    """Resolve local files and extract combined variant + `.osu` feature vectors for one batch."""
+    present_variants = []
+    present_paths = []
+    clear_ids = []
+    status_rows = []
+    skipped = 0
+    failed = 0
+
+    for v in chunk:
+        file_path = files_by_md5.get(v["md5"])
+        if file_path is None:
+            failed += 1
+            clear_ids.append(v["variant_id"])
+            status_rows.append(
+                (v["variant_id"], "failed", f"FileNotFoundError: Local .osu file not found for md5 {v['md5']}")
+            )
+        else:
+            present_variants.append(v)
+            present_paths.append(file_path)
+
+    if executor is not None:
+        extracted = list(executor.map(features.extract_osu_features_safe, present_paths, chunksize=32))
+    else:
+        extracted = [features.extract_osu_features_safe(p) for p in present_paths]
+
+    ready_ids = []
+    feature_rows = []
+    for v, (outcome, payload) in zip(present_variants, extracted):
+        vid = v["variant_id"]
+        if outcome == "ok":
+            var_vec = features.extract_variant_features(stats_by_beatmap.get(v["beatmap_id"]))
+            feature_rows.append(np.concatenate([var_vec, payload]))
+            ready_ids.append(vid)
+        elif outcome == "skipped":
+            skipped += 1
+            clear_ids.append(vid)
+            status_rows.append((vid, "skipped", payload))
+        else:
+            failed += 1
+            clear_ids.append(vid)
+            status_rows.append((vid, "failed", payload))
+
+    return ready_ids, feature_rows, clear_ids, status_rows, skipped, failed
+
+
+def _classify_feature_rows(classifier: Classifier, ready_ids, feature_rows, status_rows):
+    """Run batched classifier inference and format prediction rows."""
+    if not feature_rows:
+        return [], 0
+    X_batch = np.stack(feature_rows).astype(np.float32)
+    preds = classify_batch(classifier, X_batch)
+    prediction_rows = []
+    for vid, pred in zip(ready_ids, preds):
+        probs = pred["probabilities"]
+        prediction_rows.append((vid, *(probs.get(label, 0.0) for label in NM_LABELS)))
+        status_rows.append((vid, "success", None))
+    return prediction_rows, len(prediction_rows)
+
+
 def precompute(
     db_path=DB_PATH,
     data_root=DATA_ROOT,
     mode=SELECTION_MODE,
     batch_size=BATCH_SIZE,
     workers=NUM_WORKERS,
-    classifier=None,
+    classifier: Classifier | None = None,
 ):
     """Classify selected NM variants in parallel batches and persist probabilities and statuses.
 
@@ -264,58 +325,16 @@ def precompute(
             with tqdm(total=total, desc="Classifying NM variants") as pbar:
                 for start in range(0, total, batch_size):
                     chunk = variants[start : start + batch_size]
+                    ready_ids, feature_rows, clear_ids, status_rows, batch_skipped, batch_failed = (
+                        _extract_batch_features(chunk, files_by_md5, stats_by_beatmap, executor)
+                    )
+                    skipped += batch_skipped
+                    failed += batch_failed
 
-                    present_variants = []
-                    present_paths = []
-                    clear_ids = []
-                    status_rows = []
-
-                    for v in chunk:
-                        file_path = files_by_md5.get(v["md5"])
-                        if file_path is None:
-                            failed += 1
-                            clear_ids.append(v["variant_id"])
-                            status_rows.append(
-                                (v["variant_id"], "failed", f"FileNotFoundError: Local .osu file not found for md5 {v['md5']}")
-                            )
-                        else:
-                            present_variants.append(v)
-                            present_paths.append(file_path)
-
-                    if present_paths:
-                        if executor is not None:
-                            extracted = list(executor.map(features.extract_osu_features_safe, present_paths, chunksize=32))
-                        else:
-                            extracted = [features.extract_osu_features_safe(p) for p in present_paths]
-                    else:
-                        extracted = []
-
-                    ready_ids = []
-                    feature_rows = []
-                    for v, (outcome, payload) in zip(present_variants, extracted):
-                        vid = v["variant_id"]
-                        if outcome == "ok":
-                            var_vec = features.extract_variant_features(stats_by_beatmap.get(v["beatmap_id"]))
-                            feature_rows.append(np.concatenate([var_vec, payload]))
-                            ready_ids.append(vid)
-                        elif outcome == "skipped":
-                            skipped += 1
-                            clear_ids.append(vid)
-                            status_rows.append((vid, "skipped", payload))
-                        else:
-                            failed += 1
-                            clear_ids.append(vid)
-                            status_rows.append((vid, "failed", payload))
-
-                    prediction_rows = []
-                    if feature_rows:
-                        X_batch = np.stack(feature_rows).astype(np.float32)
-                        preds = classify_batch(classifier, X_batch)
-                        for vid, pred in zip(ready_ids, preds):
-                            probs = pred["probabilities"]
-                            prediction_rows.append((vid, *(probs.get(label, 0.0) for label in NM_LABELS)))
-                            status_rows.append((vid, "success", None))
-                            successful += 1
+                    prediction_rows, batch_successful = _classify_feature_rows(
+                        classifier, ready_ids, feature_rows, status_rows
+                    )
+                    successful += batch_successful
 
                     save_predictions_batch(conn, prediction_rows, clear_ids, status_rows)
                     conn.commit()

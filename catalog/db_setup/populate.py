@@ -249,6 +249,65 @@ def initialize_app_database(app_db_path):
         app_conn.close()
 
 
+def _build_log_row(header, outcome, log_rows, resolutions):
+    """Build a final populate-log row merging resolution metadata and insertion outcome."""
+    base = log_rows.get(header["md5"])
+    row = dict(base) if base else dict.fromkeys(LOG_FIELDS, "")
+    resolution = resolutions.get(header["md5"], {})
+    row.update(
+        file=header["path"],
+        md5=header["md5"],
+        file_beatmap_id=header["file_beatmap_id"] or "",
+        beatmap_id=row["beatmap_id"] or resolution.get("beatmap_id", ""),
+        outcome=outcome or row["outcome"],
+    )
+    if not row["source"] and resolution:
+        row["source"] = "file"
+    return row
+
+
+def _insert_tasks(conn, tasks, resolutions, log_rows, final_rows, workers):
+    """Run difficulty calculation workers and insert all resolved beatmaps into `conn`."""
+    if not tasks:
+        return 0, 0
+
+    if workers == 1:
+        init_worker()
+        results_iter = map(process_difficulty, [h["path"] for h in tasks])
+        executor = None
+    else:
+        print(f"Starting {workers} difficulty workers...")
+        executor = ProcessPoolExecutor(max_workers=workers, initializer=init_worker)
+        # chunksize=1 keeps heavy marathon maps from stalling a worker behind a large static chunk.
+        results_iter = executor.map(process_difficulty, [h["path"] for h in tasks], chunksize=1)
+
+    inserted = 0
+    failed = 0
+    try:
+        for processed, (header, result) in enumerate(
+            tqdm(zip(tasks, results_iter), total=len(tasks), desc="Processing beatmaps"), start=1
+        ):
+            outcome = insert_file(conn, header["path"], result, resolutions[header["md5"]])
+
+            if outcome == "inserted":
+                inserted += 1
+                if header["md5"] in log_rows:
+                    final_rows.append(_build_log_row(header, outcome, log_rows, resolutions))
+            else:
+                failed += 1
+                final_rows.append(_build_log_row(header, outcome, log_rows, resolutions))
+                print(f"\n{outcome}: {header['path']}")
+
+            if processed % BATCH_SIZE == 0:
+                conn.commit()
+                print(f"\nProgress: {processed:,}/{len(tasks):,} | inserted={inserted:,} | failed={failed:,}")
+    finally:
+        if executor is not None:
+            executor.shutdown(wait=True)
+
+    return inserted, failed
+
+
 def populate_databases(
     db_path=DATABASE_PATH,
     app_db_path=APP_DATABASE_PATH,
@@ -314,25 +373,10 @@ def populate_databases(
     rejected = [h for h in standard if h["md5"] not in resolutions]
     print(f"Resolved {len(tasks):,} files, rejected {len(rejected):,} (see log).")
 
-    def log_row(header, outcome):
-        base = log_rows.get(header["md5"])
-        row = dict(base) if base else {field: "" for field in LOG_FIELDS}
-        resolution = resolutions.get(header["md5"], {})
-        row.update(
-            file=header["path"],
-            md5=header["md5"],
-            file_beatmap_id=header["file_beatmap_id"] or "",
-            beatmap_id=row["beatmap_id"] or resolution.get("beatmap_id", ""),
-            outcome=outcome or row["outcome"],
-        )
-        if not row["source"] and resolution:
-            row["source"] = "file"
-        return row
-
-    final_rows = [log_row(h, None) for h in rejected]
+    final_rows = [_build_log_row(h, None, log_rows, resolutions) for h in rejected]
 
     if resolve_only:
-        final_rows += [log_row(h, "resolved") for h in tasks if h["md5"] in log_rows]
+        final_rows += [_build_log_row(h, "resolved", log_rows, resolutions) for h in tasks if h["md5"] in log_rows]
         write_log(final_rows, log_path)
         print(f"\nLog: {log_path}")
         return {"standard": len(standard), "rejected": len(rejected), "inserted": 0, "failed": 0}
@@ -348,43 +392,8 @@ def populate_databases(
 
     create_catalog_tables(conn)
 
-    inserted = 0
-    failed = 0
-
     try:
-        if tasks:
-            if workers == 1:
-                init_worker()
-                results_iter = map(process_difficulty, [h["path"] for h in tasks])
-                executor = None
-            else:
-                print(f"Starting {workers} difficulty workers...")
-                executor = ProcessPoolExecutor(max_workers=workers, initializer=init_worker)
-                # chunksize=1 keeps heavy marathon maps from stalling a worker behind a large static chunk.
-                results_iter = executor.map(process_difficulty, [h["path"] for h in tasks], chunksize=1)
-
-            try:
-                for processed, (header, result) in enumerate(
-                    tqdm(zip(tasks, results_iter), total=len(tasks), desc="Processing beatmaps"), start=1
-                ):
-                    outcome = insert_file(conn, header["path"], result, resolutions[header["md5"]])
-
-                    if outcome == "inserted":
-                        inserted += 1
-                        if header["md5"] in log_rows:
-                            final_rows.append(log_row(header, outcome))
-                    else:
-                        failed += 1
-                        final_rows.append(log_row(header, outcome))
-                        print(f"\n{outcome}: {header['path']}")
-
-                    if processed % BATCH_SIZE == 0:
-                        conn.commit()
-                        print(f"\nProgress: {processed:,}/{len(tasks):,} | inserted={inserted:,} | failed={failed:,}")
-            finally:
-                if executor is not None:
-                    executor.shutdown(wait=True)
-
+        inserted, failed = _insert_tasks(conn, tasks, resolutions, log_rows, final_rows, workers)
         conn.commit()
         # Flush WAL and switch to DELETE mode so the catalog DB is a single
         # self-contained file safe for read-only mounts and stable cache stats.
