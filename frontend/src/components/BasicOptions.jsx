@@ -140,6 +140,7 @@ function BasicOptions({ settings, updateSetting }) {
 
               <div className="d-flex gap-2">
                 <YearInput
+                  key={`min-${settings.min_year ?? ""}`}
                   id="min-year"
                   label="From year"
                   placeholder="From"
@@ -149,6 +150,7 @@ function BasicOptions({ settings, updateSetting }) {
                   onCommit={(year) => updateSetting("min_year", year)}
                 />
                 <YearInput
+                  key={`max-${settings.max_year ?? ""}`}
                   id="max-year"
                   label="To year"
                   placeholder="To"
