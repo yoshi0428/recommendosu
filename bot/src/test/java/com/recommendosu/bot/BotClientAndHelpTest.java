@@ -1,5 +1,6 @@
 package com.recommendosu.bot;
 
+import com.recommendosu.shared.dto.BotPresetResponse;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import com.recommendosu.shared.dto.RecommendationResponse;
 import com.recommendosu.shared.dto.RecommendationSettings;
@@ -8,6 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 import net.dv8tion.jda.api.interactions.commands.build.CommandData;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData;
+import net.dv8tion.jda.api.interactions.commands.build.SubcommandData;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -51,6 +53,26 @@ class BotClientAndHelpTest {
         });
         server.createContext("/api/v1/changelog", ex ->
                 respond(ex, 200, "[{\"date\":\"2026-11-01\",\"title\":\"Bot\",\"changes\":[\"Added /changelog\"]}]"));
+        AtomicReference<String> savedPreset = new AtomicReference<>();
+        server.createContext("/api/v1/bot/presets/99", ex -> {
+            String path = ex.getRequestURI().getRawPath();
+            switch (ex.getRequestMethod()) {
+                case "PUT" -> {
+                    savedPreset.set("{\"name\":\"DT Farm\",\"settings\":{\"beatmap_status\":\"ranked\",\"mods\":[\"DT\"]},\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\"}");
+                    respond(ex, 200, savedPreset.get());
+                }
+                case "GET" -> {
+                    if (path.endsWith("/99")) {
+                        respond(ex, 200, savedPreset.get() == null ? "[]" : "[" + savedPreset.get() + "]");
+                    } else {
+                        respond(ex, savedPreset.get() == null ? 404 : 200,
+                                savedPreset.get() == null ? "{\"detail\":\"Preset not found.\"}" : savedPreset.get());
+                    }
+                }
+                case "DELETE" -> respond(ex, 200, "{\"deleted\":" + (savedPreset.getAndSet(null) != null) + "}");
+                default -> respond(ex, 405, "{}");
+            }
+        });
         server.start();
         try {
             BackendClient client = new BackendClient("http://127.0.0.1:" + server.getAddress().getPort(), "secret-key");
@@ -75,6 +97,15 @@ class BotClientAndHelpTest {
             List<ChangelogEntry> cl = client.changelog();
             assertEquals(1, cl.size());
             assertEquals("Bot", cl.getFirst().title());
+
+            assertEquals(List.of(), client.listPresets(99L));
+            assertEquals(Optional.empty(), client.getPreset(99L, "DT Farm"));
+            BotPresetResponse preset = client.savePreset(99L, "DT Farm", new RecommendationSettings());
+            assertEquals("DT Farm", preset.name());
+            assertEquals(1, client.listPresets(99L).size());
+            assertEquals("DT Farm", client.getPreset(99L, "DT Farm").orElseThrow().name());
+            assertTrue(client.deletePreset(99L, "DT Farm"));
+            assertEquals(Optional.empty(), client.getPreset(99L, "DT Farm"));
         } finally {
             server.stop(0);
         }
@@ -86,10 +117,14 @@ class BotClientAndHelpTest {
     @Test
     void helpExamplesAndSlashCommandsMatchAndFitDiscordLimits() {
         List<CommandData> commands = RecommendOsuBot.buildCommands();
-        assertEquals(6, commands.size());
+        assertEquals(7, commands.size());
+        SlashCommandData presetCmd = (SlashCommandData) commands.stream()
+                .filter(c -> c.getName().equals("preset")).findFirst().orElseThrow();
+        assertEquals(List.of("save", "list", "delete"),
+                presetCmd.getSubcommands().stream().map(SubcommandData::getName).toList());
         SlashCommandData rec = (SlashCommandData) commands.stream()
                 .filter(c -> c.getName().equals("rec")).findFirst().orElseThrow();
-        assertEquals(14, rec.getOptions().size());
+        assertEquals(15, rec.getOptions().size());
 
         BotHelp.HelpParts parts = BotHelp.helpEmbedParts();
         assertTrue(parts.title().length() <= 256);

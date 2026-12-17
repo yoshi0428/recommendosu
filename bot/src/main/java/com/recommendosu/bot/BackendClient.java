@@ -8,6 +8,9 @@ import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotLinkDeleteResponse;
 import com.recommendosu.shared.dto.BotLinkRequest;
 import com.recommendosu.shared.dto.BotPlayerResponse;
+import com.recommendosu.shared.dto.BotPresetDeleteResponse;
+import com.recommendosu.shared.dto.BotPresetRequest;
+import com.recommendosu.shared.dto.BotPresetResponse;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
@@ -35,6 +38,7 @@ public final class BackendClient {
     private static final String HEADER_DISCORD_USER_ID = "X-Discord-User-Id";
     private static final String HEADER_LINKED_PLAYER = "X-Linked-Player";
     private static final String LINKS_PATH = "/api/v1/bot/links/";
+    private static final String PRESETS_PATH = "/api/v1/bot/presets/";
     private static final String SERVER_ERROR = "Something went wrong on the server. Try again in a bit.";
     private static final String UNREACHABLE_ERROR = "The recommender is unreachable right now. Try again in a bit.";
 
@@ -144,6 +148,70 @@ public final class BackendClient {
     public boolean deleteLink(long discordUserId) {
         BotLinkDeleteResponse resp = parseJson(send("DELETE", LINKS_PATH + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
         return resp != null && resp.deleted();
+    }
+
+    /**
+     * Lists all saved filter presets for {@code discordUserId} via {@code GET /api/v1/bot/presets/{discordUserId}}.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @return ordered list of saved presets
+     * @throws BackendException if the backend request or JSON parsing fails
+     */
+    public List<BotPresetResponse> listPresets(long discordUserId) {
+        String body = send("GET", PRESETS_PATH + discordUserId, null, Map.of(), false);
+        try {
+            return JsonSupport.MAPPER.readValue(body, new TypeReference<>() {});
+        } catch (JacksonException e) {
+            throw new BackendException(SERVER_ERROR, e);
+        }
+    }
+
+    /**
+     * Looks up a single saved filter preset by name via {@code GET /api/v1/bot/presets/{discordUserId}/{name}}.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @param name preset name (matched case-insensitively)
+     * @return matching preset, or {@link Optional#empty()} on HTTP 404
+     * @throws BackendException if the backend is unreachable or returns a non-404 error
+     */
+    public Optional<BotPresetResponse> getPreset(long discordUserId, String name) {
+        String encoded = encodePathSegment(name);
+        String body = send("GET", PRESETS_PATH + discordUserId + "/" + encoded, null, Map.of(), true);
+        return body == null ? Optional.empty() : Optional.of(parseJson(body, BotPresetResponse.class));
+    }
+
+    /**
+     * Creates or updates a named filter preset via {@code PUT /api/v1/bot/presets/{discordUserId}}.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @param name preset name (1..24 characters)
+     * @param settings recommendation filter settings to persist
+     * @return stored preset
+     * @throws BackendException if validation or the backend request fails
+     */
+    public BotPresetResponse savePreset(long discordUserId, String name, RecommendationSettings settings) {
+        return parseJson(send("PUT", PRESETS_PATH + discordUserId,
+                new BotPresetRequest(name, settings), Map.of(), false), BotPresetResponse.class);
+    }
+
+    /**
+     * Deletes a saved filter preset by name via {@code DELETE /api/v1/bot/presets/{discordUserId}/{name}}.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @param name preset name to remove
+     * @return {@code true} if a matching preset existed and was deleted
+     * @throws BackendException if the backend request fails
+     */
+    public boolean deletePreset(long discordUserId, String name) {
+        String encoded = encodePathSegment(name);
+        BotPresetDeleteResponse resp = parseJson(
+                send("DELETE", PRESETS_PATH + discordUserId + "/" + encoded, null, Map.of(), false),
+                BotPresetDeleteResponse.class);
+        return resp != null && resp.deleted();
+    }
+
+    private static String encodePathSegment(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     /**

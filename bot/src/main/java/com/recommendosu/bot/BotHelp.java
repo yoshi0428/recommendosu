@@ -105,6 +105,7 @@ public final class BotHelp {
                 new Field("Examples", formatExamples()),
                 new Field("Browsing and other commands", """
                         **« 10 / Previous / Next / 10 »** move through the list. Only the person who ran `/rec` can use them, and they stop working after 10 minutes without a click.
+                        `/preset save name: DT Farm mods: DT status: Ranked`: save a named filter preset (reuse it with `/rec preset: DT Farm`, optionally overriding any filter). `/preset list` and `/preset delete` manage your presets.
                         `/classify index: 12`: what #12 of your last `/rec` mostly tests (aim, streams, alt, tech, or speed & stamina). Also takes a beatmap link.
                         `/link username: peppy`: use this account for `/rec` by default. `/unlink` removes it.
                         `/changelog`: what's new on the website and in the bot.""".strip())

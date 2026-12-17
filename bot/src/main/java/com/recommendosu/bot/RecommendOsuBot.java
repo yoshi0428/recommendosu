@@ -2,6 +2,8 @@ package com.recommendosu.bot;
 
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotPlayerResponse;
+import com.recommendosu.shared.dto.BotPresetRequest;
+import com.recommendosu.shared.dto.BotPresetResponse;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
@@ -11,14 +13,17 @@ import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.JDABuilder;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.MessageEmbed;
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.commands.Command;
 import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.CommandData;
 import net.dv8tion.jda.api.interactions.commands.build.Commands;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
+import net.dv8tion.jda.api.interactions.commands.build.SubcommandData;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import org.slf4j.Logger;
@@ -34,13 +39,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
- * Stateless JDA 6 Discord bot supporting {@code /rec}, {@code /link}, {@code /unlink},
+ * Stateless JDA 6 Discord bot supporting {@code /rec}, {@code /preset}, {@code /link}, {@code /unlink},
  * {@code /classify}, {@code /changelog}, and {@code /help}, with 4-button pagination,
  * 50-row chunk prefetch, 10-minute view expiry, and 10s per-user {@code /rec} cooldown.
  */
@@ -55,11 +61,15 @@ public final class RecommendOsuBot extends ListenerAdapter {
     public static final String SITE_HOST = "recommendosu.com";
     private static final String OSU_USER_URL = "https://osu.ppy.sh/users/";
     private static final String OSU_AVATAR_URL = "https://a.ppy.sh/";
+    private static final String PRESET_DELETE_CONFIRM_PREFIX = "presetdel:confirm:";
+    private static final String PRESET_DELETE_CANCEL_PREFIX = "presetdel:cancel:";
+    private static final int MAX_AUTOCOMPLETE_CHOICES = 25;
 
     private final BackendClient backend;
     private final Map<Long, String> lastRecommendationIds = new ConcurrentHashMap<>();
     private final Map<Long, Long> recCooldownUntilMs = new ConcurrentHashMap<>();
     private final Map<String, PaginationSession> activeViews = new ConcurrentHashMap<>();
+    private final Map<String, PendingPresetDelete> pendingPresetDeletes = new ConcurrentHashMap<>();
 
     /**
      * Creates a bot listener backed by the given HTTP backend client.
@@ -76,28 +86,26 @@ public final class RecommendOsuBot extends ListenerAdapter {
      * @return immutable list of JDA {@link CommandData} definitions
      */
     public static List<CommandData> buildCommands() {
-        OptionData hideOpt = new OptionData(OptionType.STRING, "hide", "Maps to leave out (default: already played)");
-        BotOptions.HIDE_CHOICES.forEach(hideOpt::addChoice);
-        OptionData statusOpt = new OptionData(OptionType.STRING, "status", "Ranked, loved, or both (default: both)");
-        BotOptions.STATUS_CHOICES.forEach(statusOpt::addChoice);
-
         CommandData rec = Commands.slash("rec", "Recommend beatmaps. With no options, uses the website's default settings.")
                 .addOption(OptionType.STRING, "user", "osu! username (defaults to the account you linked with /link)")
-                .addOption(OptionType.STRING, "mods", "e.g. HD HR. -FL excludes, ~EZ allows EZ/HT/FL (off by default), =HDDT is that exact combination")
-                .addOption(OptionType.BOOLEAN, "exact_mods", "Only the exact combination in mods, e.g. mods: HDDT gives HDDT but not HD or DT")
-                .addOptions(hideOpt, statusOpt)
-                .addOption(OptionType.STRING, "year", "Year ranked, e.g. 2015, 2015-2020 or 2020+")
-                .addOption(OptionType.STRING, "stars", "Star rating range, e.g. 5.5-6.5, 6+ or <7")
-                .addOption(OptionType.STRING, "bpm", "BPM range, e.g. 180-220, 200+ or <240")
-                .addOption(OptionType.STRING, "pp", "SS pp range, e.g. 300-400, 300+ or <450")
-                .addOption(OptionType.STRING, "cs", "Circle size range, e.g. 4-5 or <4.5")
-                .addOption(OptionType.STRING, "ar", "Approach rate range, e.g. 9-10 or 9.5+")
-                .addOption(OptionType.STRING, "od", "Overall difficulty range, e.g. 8-10 or 9+")
-                .addOption(OptionType.STRING, "length", "Length in seconds or m:ss, e.g. 1:30-3:00 or <120")
-                .addOption(OptionType.STRING, "combo", "Max combo range, e.g. 500-1500 or <1000");
+                .addOptions(new OptionData(OptionType.STRING, "preset", "Saved filter preset from /preset save (other options override it)")
+                        .setAutoComplete(true))
+                .addOptions(buildFilterOptions());
+
+        SubcommandData presetSave = new SubcommandData("save", "Save or update a named filter preset")
+                .addOptions(new OptionData(OptionType.STRING, "name", "Preset name (up to " + BotPresetRequest.MAX_NAME_LENGTH + " characters)", true)
+                        .setMaxLength(BotPresetRequest.MAX_NAME_LENGTH))
+                .addOptions(buildFilterOptions());
+        SubcommandData presetList = new SubcommandData("list", "List your saved filter presets");
+        SubcommandData presetDelete = new SubcommandData("delete", "Delete a saved filter preset")
+                .addOptions(new OptionData(OptionType.STRING, "name", "Preset name to delete", true)
+                        .setAutoComplete(true));
+        CommandData preset = Commands.slash("preset", "Save, list, or delete named /rec filter presets")
+                .addSubcommands(presetSave, presetList, presetDelete);
 
         return List.of(
                 rec,
+                preset,
                 Commands.slash("link", "Link your osu! account, so /rec uses it by default")
                         .addOption(OptionType.STRING, "username", "Your osu! username", true),
                 Commands.slash("unlink", "Remove your linked osu! account and forget your last /rec"),
@@ -106,6 +114,28 @@ public final class RecommendOsuBot extends ListenerAdapter {
                         .addOptions(new OptionData(OptionType.INTEGER, "index", "A map from your last /rec, by its number in the list").setMinValue(1)),
                 Commands.slash("changelog", "What's new on recommendosu.com and in the bot"),
                 Commands.slash("help", "What /rec can do, with examples"));
+    }
+
+    private static List<OptionData> buildFilterOptions() {
+        OptionData hideOpt = new OptionData(OptionType.STRING, "hide", "Maps to leave out (default: already played)");
+        BotOptions.HIDE_CHOICES.forEach(hideOpt::addChoice);
+        OptionData statusOpt = new OptionData(OptionType.STRING, "status", "Ranked, loved, or both (default: both)");
+        BotOptions.STATUS_CHOICES.forEach(statusOpt::addChoice);
+        return List.of(
+                new OptionData(OptionType.STRING, "mods", "e.g. HD HR. -FL excludes, ~EZ allows EZ/HT/FL (off by default), =HDDT is that exact combination"),
+                new OptionData(OptionType.BOOLEAN, "exact_mods", "Only the exact combination in mods, e.g. mods: HDDT gives HDDT but not HD or DT"),
+                hideOpt,
+                statusOpt,
+                new OptionData(OptionType.STRING, "year", "Year ranked, e.g. 2015, 2015-2020 or 2020+"),
+                new OptionData(OptionType.STRING, "stars", "Star rating range, e.g. 5.5-6.5, 6+ or <7"),
+                new OptionData(OptionType.STRING, "bpm", "BPM range, e.g. 180-220, 200+ or <240"),
+                new OptionData(OptionType.STRING, "pp", "SS pp range, e.g. 300-400, 300+ or <450"),
+                new OptionData(OptionType.STRING, "cs", "Circle size range, e.g. 4-5 or <4.5"),
+                new OptionData(OptionType.STRING, "ar", "Approach rate range, e.g. 9-10 or 9.5+"),
+                new OptionData(OptionType.STRING, "od", "Overall difficulty range, e.g. 8-10 or 9+"),
+                new OptionData(OptionType.STRING, "length", "Length in seconds or m:ss, e.g. 1:30-3:00 or <120"),
+                new OptionData(OptionType.STRING, "combo", "Max combo range, e.g. 500-1500 or <1000")
+        );
     }
 
     /**
@@ -120,6 +150,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
             try {
                 switch (event.getName()) {
                     case "rec" -> handleRec(event);
+                    case "preset" -> handlePreset(event);
                     case "link" -> handleLink(event);
                     case "unlink" -> handleUnlink(event);
                     case "classify" -> handleClassify(event);
@@ -137,13 +168,52 @@ public final class RecommendOsuBot extends ListenerAdapter {
     }
 
     /**
-     * Handles {@code /rec} pagination button clicks, enforcing view expiry and command-owner isolation.
+     * Provides live autocomplete suggestions for saved preset names in {@code /rec preset:}
+     * and {@code /preset delete name:}.
+     *
+     * @param event incoming JDA autocomplete event
+     */
+    @Override
+    public void onCommandAutoCompleteInteraction(@NotNull CommandAutoCompleteInteractionEvent event) {
+        boolean isRecPreset = "rec".equals(event.getName()) && "preset".equals(event.getFocusedOption().getName());
+        boolean isDeletePreset = "preset".equals(event.getName())
+                && "delete".equals(event.getSubcommandName())
+                && "name".equals(event.getFocusedOption().getName());
+        if (!isRecPreset && !isDeletePreset) {
+            return;
+        }
+        String query = event.getFocusedOption().getValue().trim().toLowerCase(Locale.ROOT);
+        long userId = event.getUser().getIdLong();
+        Thread.ofVirtual().start(() -> {
+            try {
+                List<Command.Choice> choices = backend.listPresets(userId).stream()
+                        .map(BotPresetResponse::name)
+                        .filter(name -> query.isEmpty() || name.toLowerCase(Locale.ROOT).contains(query))
+                        .limit(MAX_AUTOCOMPLETE_CHOICES)
+                        .map(name -> new Command.Choice(name, name))
+                        .toList();
+                event.replyChoices(choices).queue();
+            } catch (Exception e) {
+                log.debug("Preset autocomplete failed for user {}", userId, e);
+                event.replyChoices(List.of()).queue();
+            }
+        });
+    }
+
+    /**
+     * Handles {@code /rec} pagination and {@code /preset delete} confirmation button clicks,
+     * enforcing view expiry and command-owner isolation.
      *
      * @param event incoming JDA button interaction event
      */
     @Override
     public void onButtonInteraction(ButtonInteractionEvent event) {
-        Optional<ParsedButtonAction> parsed = PaginationAction.parseCustomId(event.getComponentId());
+        String componentId = event.getComponentId();
+        if (componentId.startsWith(PRESET_DELETE_CONFIRM_PREFIX) || componentId.startsWith(PRESET_DELETE_CANCEL_PREFIX)) {
+            handlePresetDeleteButton(event, componentId);
+            return;
+        }
+        Optional<ParsedButtonAction> parsed = PaginationAction.parseCustomId(componentId);
         if (parsed.isEmpty()) {
             return;
         }
@@ -183,20 +253,23 @@ public final class RecommendOsuBot extends ListenerAdapter {
         }
 
         // Validate options before deferring so mistakes get an ephemeral reply.
-        Map<String, String> ranges = new LinkedHashMap<>();
-        for (String name : BotOptions.RANGE_FILTER_NAMES) {
-            String value = opt(event, name, OptionMapping::getAsString);
-            if (value != null) {
-                ranges.put(name, value);
-            }
+        Map<String, String> ranges = extractRanges(event);
+        String modsArg = opt(event, "mods", OptionMapping::getAsString);
+        Boolean exactModsArg = opt(event, "exact_mods", OptionMapping::getAsBoolean);
+        String hideArg = opt(event, "hide", OptionMapping::getAsString);
+        String statusArg = opt(event, "status", OptionMapping::getAsString);
+        String presetArg = opt(event, "preset", OptionMapping::getAsString);
+
+        RecommendationSettings settings;
+        if (presetArg != null && !presetArg.isBlank()) {
+            String presetName = BotOptions.validatePresetName(presetArg);
+            BotPresetResponse preset = backend.getPreset(userId, presetName)
+                    .orElseThrow(() -> new BotOptions.OptionException(
+                            "Preset `" + presetName + "` was not found. Use `/preset list` to see your saved presets."));
+            settings = BotOptions.applyOverrides(preset.settings(), modsArg, exactModsArg, hideArg, statusArg, ranges);
+        } else {
+            settings = BotOptions.buildSettings(null, modsArg, exactModsArg, hideArg, statusArg, ranges);
         }
-        RecommendationSettings settings = BotOptions.buildSettings(
-                null,
-                opt(event, "mods", OptionMapping::getAsString),
-                opt(event, "exact_mods", OptionMapping::getAsBoolean),
-                opt(event, "hide", OptionMapping::getAsString),
-                opt(event, "status", OptionMapping::getAsString),
-                ranges);
 
         String userArg = opt(event, "user", OptionMapping::getAsString);
         Optional<BotPlayerResponse> linked = backend.getLink(userId);
@@ -223,6 +296,140 @@ public final class RecommendOsuBot extends ListenerAdapter {
         activeViews.put(result.recommendationId(), session);
         RenderedPage firstPage = session.initialPage(backend);
         event.getHook().sendMessageEmbeds(firstPage.embed()).setComponents(firstPage.buttons()).queue();
+    }
+
+    private void handlePreset(SlashCommandInteractionEvent event) {
+        String subcommand = event.getSubcommandName();
+        if (subcommand == null) {
+            throw new BotOptions.OptionException("Choose a subcommand: `/preset save`, `/preset list`, or `/preset delete`.");
+        }
+        switch (subcommand) {
+            case "save" -> handlePresetSave(event);
+            case "list" -> handlePresetList(event);
+            case "delete" -> handlePresetDelete(event);
+            default -> throw new BotOptions.OptionException("Unknown preset subcommand.");
+        }
+    }
+
+    private void handlePresetSave(SlashCommandInteractionEvent event) {
+        String name = BotOptions.validatePresetName(opt(event, "name", OptionMapping::getAsString));
+        RecommendationSettings settings = BotOptions.buildSettings(
+                null,
+                opt(event, "mods", OptionMapping::getAsString),
+                opt(event, "exact_mods", OptionMapping::getAsBoolean),
+                opt(event, "hide", OptionMapping::getAsString),
+                opt(event, "status", OptionMapping::getAsString),
+                extractRanges(event));
+
+        event.deferReply(true).complete();
+        BotPresetResponse saved = backend.savePreset(event.getUser().getIdLong(), name, settings);
+        String summary = BotOptions.summarizePresetSettings(saved.settings());
+        MessageEmbed embed = new EmbedBuilder()
+                .setTitle("Saved preset: " + saved.name())
+                .setDescription(summary + "\n\nUse it with `/rec preset: " + saved.name() + "`.")
+                .setColor(EMBED_COLOR)
+                .build();
+        event.getHook().sendMessageEmbeds(embed).setEphemeral(true).queue();
+    }
+
+    private void handlePresetList(SlashCommandInteractionEvent event) {
+        event.deferReply(true).complete();
+        List<BotPresetResponse> presets = backend.listPresets(event.getUser().getIdLong());
+        if (presets.isEmpty()) {
+            event.getHook().sendMessage(
+                    "You don't have any saved presets yet. Create one with `/preset save name: DT Farm mods: DT status: Ranked`.")
+                    .setEphemeral(true).queue();
+            return;
+        }
+        StringBuilder desc = new StringBuilder();
+        for (BotPresetResponse preset : presets) {
+            String line = "**" + BotOptions.escapeMarkdown(preset.name()) + "** — "
+                    + BotOptions.summarizePresetSettings(preset.settings()) + "\n";
+            if (desc.length() + line.length() > 3900) {
+                desc.append("…and more.");
+                break;
+            }
+            desc.append(line);
+        }
+        MessageEmbed embed = new EmbedBuilder()
+                .setTitle("Your saved presets (" + presets.size() + ")")
+                .setDescription(desc.toString().strip())
+                .setFooter("Run /rec preset:<name> to use one, or /preset delete to remove one.")
+                .setColor(EMBED_COLOR)
+                .build();
+        event.getHook().sendMessageEmbeds(embed).setEphemeral(true).queue();
+    }
+
+    private void handlePresetDelete(SlashCommandInteractionEvent event) {
+        String name = BotOptions.validatePresetName(opt(event, "name", OptionMapping::getAsString));
+        long userId = event.getUser().getIdLong();
+        event.deferReply(true).complete();
+
+        BotPresetResponse existing = backend.getPreset(userId, name)
+                .orElseThrow(() -> new BotOptions.OptionException(
+                        "Preset `" + name + "` was not found. Use `/preset list` to see your saved presets."));
+
+        String token = UUID.randomUUID().toString().replace("-", "");
+        pendingPresetDeletes.put(token, new PendingPresetDelete(userId, existing.name(), System.currentTimeMillis()));
+
+        MessageEmbed embed = new EmbedBuilder()
+                .setTitle("Delete preset \"" + existing.name() + "\"?")
+                .setDescription("Are you sure? This action can't be undone.\n\n**Saved settings**\n"
+                        + BotOptions.summarizePresetSettings(existing.settings()))
+                .setColor(new Color(0xDC3545))
+                .build();
+        ActionRow buttons = ActionRow.of(
+                Button.secondary(PRESET_DELETE_CANCEL_PREFIX + token, "Cancel"),
+                Button.danger(PRESET_DELETE_CONFIRM_PREFIX + token, "Delete")
+        );
+        event.getHook().sendMessageEmbeds(embed).setComponents(buttons).setEphemeral(true).queue();
+    }
+
+    private void handlePresetDeleteButton(ButtonInteractionEvent event, String componentId) {
+        boolean confirm = componentId.startsWith(PRESET_DELETE_CONFIRM_PREFIX);
+        String token = componentId.substring(confirm ? PRESET_DELETE_CONFIRM_PREFIX.length() : PRESET_DELETE_CANCEL_PREFIX.length());
+        PendingPresetDelete pending = pendingPresetDeletes.get(token);
+        if (pending == null || pending.isExpired()) {
+            pendingPresetDeletes.remove(token);
+            event.editMessage("This confirmation expired. Run `/preset delete` again.")
+                    .setEmbeds().setComponents().queue();
+            return;
+        }
+        if (event.getUser().getIdLong() != pending.ownerId()) {
+            event.reply("This confirmation belongs to another user.").setEphemeral(true).queue();
+            return;
+        }
+        pendingPresetDeletes.remove(token);
+        if (!confirm) {
+            event.editMessage("Canceled. Preset **" + BotOptions.escapeMarkdown(pending.presetName()) + "** was kept.")
+                    .setEmbeds().setComponents().queue();
+            return;
+        }
+        Thread.ofVirtual().start(() -> {
+            try {
+                boolean deleted = backend.deletePreset(pending.ownerId(), pending.presetName());
+                String msg = deleted
+                        ? "Deleted preset **" + BotOptions.escapeMarkdown(pending.presetName()) + "**."
+                        : "Preset **" + BotOptions.escapeMarkdown(pending.presetName()) + "** was already deleted.";
+                event.editMessage(msg).setEmbeds().setComponents().queue();
+            } catch (BackendClient.BackendException e) {
+                event.reply(e.getMessage()).setEphemeral(true).queue();
+            } catch (Exception e) {
+                log.error("Preset deletion failed", e);
+                event.reply("Something went wrong deleting that preset.").setEphemeral(true).queue();
+            }
+        });
+    }
+
+    private static Map<String, String> extractRanges(SlashCommandInteractionEvent event) {
+        Map<String, String> ranges = new LinkedHashMap<>();
+        for (String name : BotOptions.RANGE_FILTER_NAMES) {
+            String value = opt(event, name, OptionMapping::getAsString);
+            if (value != null) {
+                ranges.put(name, value);
+            }
+        }
+        return ranges;
     }
 
     private void handleLink(SlashCommandInteractionEvent event) {
@@ -313,6 +520,11 @@ public final class RecommendOsuBot extends ListenerAdapter {
 
     private record ParsedButtonAction(String recommendationId, PaginationAction action) {}
     private record RenderedPage(MessageEmbed embed, ActionRow buttons) {}
+    private record PendingPresetDelete(long ownerId, String presetName, long createdAtMs) {
+        boolean isExpired() {
+            return System.currentTimeMillis() - createdAtMs > VIEW_TIMEOUT_MS;
+        }
+    }
 
     private enum PaginationAction {
         BACK_10("back10", "« 10", -10, true),
@@ -450,6 +662,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
             return t;
         }).scheduleAtFixedRate(() -> {
             bot.activeViews.entrySet().removeIf(e -> e.getValue().isExpired());
+            bot.pendingPresetDeletes.entrySet().removeIf(e -> e.getValue().isExpired());
             long now = System.currentTimeMillis();
             bot.recCooldownUntilMs.entrySet().removeIf(e -> e.getValue() <= now);
         }, 5, 5, TimeUnit.MINUTES);
