@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Form, Modal } from "react-bootstrap";
+import { Button, Modal } from "react-bootstrap";
 import { Plus, Trash3, X } from "react-bootstrap-icons";
 
 import {
   DEFAULT_PRESET_ID,
-  MAX_PRESET_NAME_LENGTH,
-  normalizePresetName,
   summarizePresetFilters,
 } from "../../utils/filterPresets";
+import PresetSaveControl from "./PresetSaveControl";
 
 import "./FilterPresetBar.css";
 
@@ -33,18 +32,9 @@ function FilterPresetBar({
   onSavePreset,
   onDeletePreset,
 }) {
-  const [saving, setSaving] = useState(false);
-  const [draftName, setDraftName] = useState("");
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const inputRef = useRef(null);
   const scrollRef = useRef(null);
-
-  useEffect(() => {
-    if (saving) {
-      inputRef.current?.focus();
-    }
-  }, [saving]);
 
   // Translate vertical mouse-wheel scrolling over the preset strip into
   // horizontal scrolling (up -> left, down -> right).
@@ -67,25 +57,6 @@ function FilterPresetBar({
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
   }, []);
-
-  const trimmedName = normalizePresetName(draftName);
-
-  const handleCloseSave = () => {
-    setSaving(false);
-    setDraftName("");
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!trimmedName) {
-      return;
-    }
-
-    const result = onSavePreset(trimmedName);
-    if (result?.ok) {
-      handleCloseSave();
-    }
-  };
 
   const isDefaultActive = activePresetId === DEFAULT_PRESET_ID;
   const pendingSummary = pendingDelete
@@ -156,60 +127,13 @@ function FilterPresetBar({
       </div>
 
       <div className="filter-preset-actions">
-        {saving ? (
-          <Form
-            onSubmit={handleSubmit}
-            className="filter-preset-save-form d-flex align-items-center gap-1"
-          >
-            <Form.Control
-              ref={inputRef}
-              type="text"
-              size="sm"
-              value={draftName}
-              maxLength={MAX_PRESET_NAME_LENGTH}
-              placeholder="Preset name..."
-              aria-label="Preset name"
-              className="filter-preset-name-input"
-              onChange={(e) => setDraftName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  handleCloseSave();
-                }
-              }}
-            />
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              disabled={!trimmedName}
-              className="text-nowrap"
-            >
-              Save
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline-secondary"
-              aria-label="Cancel saving preset"
-              onClick={handleCloseSave}
-              className="filter-preset-cancel-btn d-inline-flex align-items-center justify-content-center"
-            >
-              <X aria-hidden="true" />
-            </Button>
-          </Form>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline-secondary"
-            className="filter-preset-add-btn d-inline-flex align-items-center gap-1 text-nowrap"
-            onClick={() => setSaving(true)}
-          >
-            <Plus aria-hidden="true" />
-            Save filters
-          </Button>
-        )}
+        <PresetSaveControl
+          onSave={onSavePreset}
+          triggerLabel="Save filters"
+          triggerIcon={<Plus aria-hidden="true" />}
+          triggerSize="sm"
+          triggerClassName="filter-preset-add-btn"
+        />
       </div>
     </section>
 

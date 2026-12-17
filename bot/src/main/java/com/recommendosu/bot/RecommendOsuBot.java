@@ -674,14 +674,20 @@ public final class RecommendOsuBot extends ListenerAdapter {
         if (devGuildId != null && !devGuildId.isBlank()) {
             Guild guild = jda.getGuildById(devGuildId.trim());
             if (guild != null) {
-                guild.updateCommands().addCommands(commands).queue();
-                log.info("Synced {} slash commands to dev guild {}", commands.size(), devGuildId);
+                guild.updateCommands().addCommands(commands).queue(
+                        synced -> log.info("Synced {} slash commands to dev guild {}", synced.size(), devGuildId.trim()),
+                        err -> log.error("Failed to sync slash commands to dev guild {}", devGuildId.trim(), err));
+                // Clear any stale global commands on the dev bot so they don't duplicate guild commands.
+                jda.updateCommands().queue(
+                        _ -> {},
+                        err -> log.warn("Failed to clear global commands on dev bot", err));
                 return;
             }
             log.warn("BOT_DEV_GUILD_ID={} not found; falling back to global sync.", devGuildId);
         }
-        jda.updateCommands().addCommands(commands).queue();
-        log.info("Synced {} slash commands globally.", commands.size());
+        jda.updateCommands().addCommands(commands).queue(
+                synced -> log.info("Synced {} slash commands globally.", synced.size()),
+                err -> log.error("Failed to sync slash commands globally.", err));
     }
 
     private static String requireEnv(String key) {

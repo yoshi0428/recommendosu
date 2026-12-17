@@ -1,16 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { Button, Form, Modal } from "react-bootstrap";
-import { BookmarkPlus, Check2, X } from "react-bootstrap-icons";
+import { useState } from "react";
+import { Button, Modal } from "react-bootstrap";
+import { BookmarkPlus } from "react-bootstrap-icons";
 
 import BasicOptions from "../BasicOptions";
 import ModOptions from "../ModOptions";
 import CandidateFilters from "../CandidateFilters";
 import DifficultyProfile from "../DifficultyProfile";
 import ScoringOptions from "../ScoringOptions";
-import {
-  MAX_PRESET_NAME_LENGTH,
-  normalizePresetName,
-} from "../../utils/filterPresets";
+import PresetSaveControl from "./PresetSaveControl";
 
 /**
  * Trigger button and modal dialog containing all advanced recommendation settings
@@ -36,45 +33,9 @@ function RecommendationSettingsModal({
   loading,
 }) {
   const [show, setShow] = useState(false);
-  const [savingPreset, setSavingPreset] = useState(false);
-  const [presetName, setPresetName] = useState("");
-  const [savedNotice, setSavedNotice] = useState("");
-  const presetInputRef = useRef(null);
-
-  useEffect(() => {
-    if (savingPreset) {
-      presetInputRef.current?.focus();
-    }
-  }, [savingPreset]);
-
-  useEffect(() => {
-    if (!savedNotice) {
-      return;
-    }
-    const timer = setTimeout(() => setSavedNotice(""), 2000);
-    return () => clearTimeout(timer);
-  }, [savedNotice]);
 
   const handleClose = () => {
     setShow(false);
-    setSavingPreset(false);
-    setPresetName("");
-    setSavedNotice("");
-  };
-
-  const trimmedPresetName = normalizePresetName(presetName);
-
-  const handleSavePreset = (e) => {
-    e.preventDefault();
-    if (!trimmedPresetName || !onSavePreset) {
-      return;
-    }
-    const result = onSavePreset(trimmedPresetName);
-    if (result?.ok) {
-      setSavingPreset(false);
-      setPresetName("");
-      setSavedNotice(`Saved "${trimmedPresetName}"`);
-    }
   };
 
   const footerButtonStyle = { minWidth: "min(160px, 40vw)" };
@@ -118,71 +79,17 @@ function RecommendationSettingsModal({
 
         <Modal.Footer className="justify-content-between flex-wrap gap-2">
           {onSavePreset ? (
-            <div className="d-flex align-items-center gap-2">
-              {savingPreset ? (
-                <Form
-                  onSubmit={handleSavePreset}
-                  className="d-flex align-items-center gap-1"
-                >
-                  <Form.Control
-                    ref={presetInputRef}
-                    type="text"
-                    size="sm"
-                    value={presetName}
-                    maxLength={MAX_PRESET_NAME_LENGTH}
-                    placeholder="Preset name..."
-                    aria-label="Modal preset name"
-                    style={{ width: "11rem" }}
-                    onChange={(e) => setPresetName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setSavingPreset(false);
-                        setPresetName("");
-                      }
-                    }}
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    variant="primary"
-                    disabled={!trimmedPresetName}
-                  >
-                    Save
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline-secondary"
-                    aria-label="Cancel saving preset in modal"
-                    onClick={() => {
-                      setSavingPreset(false);
-                      setPresetName("");
-                    }}
-                  >
-                    <X aria-hidden="true" />
-                  </Button>
-                </Form>
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline-secondary"
-                  className="d-inline-flex align-items-center gap-1"
-                  onClick={() => setSavingPreset(true)}
-                >
-                  <BookmarkPlus aria-hidden="true" />
-                  Save as Preset
-                </Button>
-              )}
-
-              {savedNotice && (
-                <span className="small text-success d-inline-flex align-items-center gap-1">
-                  <Check2 aria-hidden="true" />
-                  {savedNotice}
-                </span>
-              )}
-            </div>
+            <PresetSaveControl
+              onSave={onSavePreset}
+              triggerLabel="Save as Preset"
+              triggerIcon={<BookmarkPlus aria-hidden="true" />}
+              inputAriaLabel="Modal preset name"
+              cancelAriaLabel="Cancel saving preset in modal"
+              inputClassName=""
+              inputStyle={{ width: "11rem" }}
+              stopEscapePropagation
+              showSavedNotice
+            />
           ) : (
             <div />
           )}

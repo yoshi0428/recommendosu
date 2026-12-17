@@ -1,5 +1,14 @@
 [
   {
+    "date": "2026-12-16",
+    "title": "saved filter presets for website & Discord bot",
+    "changes": [
+      "Website: added saved filter presets in localStorage as one-click chips in the results toolbar (with a built-in Default reset chip, 3 removable starter presets, and unlimited custom presets). Clicking a preset applies all of its saved settings (mods, candidate filters, difficulty profile, and scoring weights) and runs recommendations immediately.",
+      "Website: you can save presets directly from the toolbar or from inside the Advanced Settings modal, scroll horizontally through presets with your mouse wheel, and review a preset's saved settings in a confirmation prompt before deleting it.",
+      "Discord bot: added /preset save, /preset list, and /preset delete (with an interactive confirmation prompt showing saved settings), plus a preset option with live autocomplete on /rec that lets you reuse any saved preset and optionally override individual filters on the fly."
+    ]
+  },
+  {
     "date": "2026-12-04",
     "title": "Java 25 + Spring Boot backend & JDA 5 Discord bot",
     "changes": [

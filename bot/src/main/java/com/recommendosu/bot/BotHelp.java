@@ -103,9 +103,14 @@ public final class BotHelp {
                         `length` takes seconds or minutes:seconds, e.g. `1:30-3:00`
                         `pp` is the pp for an SS, and `combo` the map's max combo.""".strip()),
                 new Field("Examples", formatExamples()),
+                new Field("Presets (/preset)", """
+                        Save reusable filter sets (up to 24 characters per name, unlimited presets):
+                        `/preset save name: DT Farm mods: DT status: Ranked`: save or overwrite a preset
+                        `/preset list`: show all your saved presets and their filters
+                        `/preset delete name: DT Farm`: remove a preset (asks to confirm first)
+                        Reuse one with `/rec preset: DT Farm` (autocomplete supported). Any extra `/rec` options override that preset for that run.""".strip()),
                 new Field("Browsing and other commands", """
                         **« 10 / Previous / Next / 10 »** move through the list. Only the person who ran `/rec` can use them, and they stop working after 10 minutes without a click.
-                        `/preset save name: DT Farm mods: DT status: Ranked`: save a named filter preset (reuse it with `/rec preset: DT Farm`, optionally overriding any filter). `/preset list` and `/preset delete` manage your presets.
                         `/classify index: 12`: what #12 of your last `/rec` mostly tests (aim, streams, alt, tech, or speed & stamina). Also takes a beatmap link.
                         `/link username: peppy`: use this account for `/rec` by default. `/unlink` removes it.
                         `/changelog`: what's new on the website and in the bot.""".strip())
