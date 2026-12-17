@@ -13,7 +13,7 @@ function Terms() {
   return (
     <ContentPage
       title="Terms of Service"
-      subtitle="Effective: November 24, 2026"
+      subtitle="Effective: December 16, 2026"
       navLinks={[{ to: "/privacy", label: "Privacy Policy" }]}
     >
       <MarkdownContent>{TERMS_SOURCE}</MarkdownContent>

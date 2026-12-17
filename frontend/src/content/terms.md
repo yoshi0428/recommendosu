@@ -4,7 +4,7 @@ The Discord bot has its own [Terms of Service](https://github.com/yoshi0428/reco
 
 ## What the site does
 
-The site recommends osu! beatmaps from the public scores of a player. You need an osu! account to log in. The [Privacy Policy](/privacy) tells what the site stores.
+The site recommends osu! beatmaps from the public scores of a player, and lets you save filter presets locally in your browser. You need an osu! account to log in. The [Privacy Policy](/privacy) tells what the site stores.
 
 ## Using the site
 

@@ -1,6 +1,6 @@
 # recommendosu Discord bot: Privacy Policy
 
-Effective: November 24, 2026
+Effective: December 16, 2026
 
 This policy covers the recommendosu Discord bot (the "bot"), which yoshi0428 runs. It tells what the bot stores about your use, why, for how long, and how to have it removed. It does not cover the recommendosu.com website.
 
@@ -9,6 +9,7 @@ This policy covers the recommendosu Discord bot (the "bot"), which yoshi0428 run
 | What | When | Where | How long |
 |---|---|---|---|
 | Your Discord user ID, the osu! player ID and username that you linked, and the time of the link | You run `/link` | The link database of the bot | Until you run `/unlink` (a new `/link` replaces it) |
+| Your Discord user ID, the names and filter settings of your saved presets, and when they were created and updated | You run `/preset save` | The recommender database | Until you delete them with `/preset delete` (saving with the same name replaces it) |
 | Your Discord user ID and the ID of your latest `/rec` result | You run `/rec` | The memory of the bot | Until you run `/unlink`, you run `/rec` again, or the bot restarts |
 | Your `/rec` result (the list of recommended maps), labeled with your Discord user ID | You run `/rec` | The memory of the recommender server | 30 minutes after your last use of it, or until your next `/rec` |
 | The public top and recent scores of the osu! player | `/rec` runs for that player | The recommender database | Kept, and refreshed on later requests (see "osu! scores" below) |
@@ -32,6 +33,7 @@ For the account that you linked only, the bot also stores its full play history 
 The data is used only to run the commands that you use:
 
 - to remember the account that you linked for `/rec`.
+- to store, list, autocomplete and apply your saved filter presets in `/preset` and `/rec`.
 - to page through your results.
 - to let `/classify index` find a map from your last `/rec`.
 
@@ -48,12 +50,13 @@ No one else receives data from the bot. In particular, the bot sends nothing to 
 
 ## Who can see your results
 
-The bot posts `/rec` replies in the channel. Thus anyone who can read the channel sees the recommendations and the osu! username that they are for. This includes `/rec` messages that tell, for example, that a player was not found or that no maps matched. Only you can see the replies to `/classify`, `/link`, `/unlink` and `/help`. Only you can also see the messages about mistakes in the options of a command.
+The bot posts `/rec` replies in the channel. Thus anyone who can read the channel sees the recommendations and the osu! username that they are for. This includes `/rec` messages that tell, for example, that a player was not found or that no maps matched. Only you can see the replies to `/preset`, `/classify`, `/link`, `/unlink` and `/help`. Only you can also see the messages about mistakes in the options of a command.
 
 ## Removing your data
 
 - Run `/unlink`. It deletes your link from the bot and forgets your latest `/rec`. After that, nothing can get to your cached `/rec` result, and it is deleted within 30 minutes.
-- To have anything else removed, use the contacts below. For example, log entries, or the stored scores and play history of your osu! account. `/unlink` does not delete these. If someone later runs `/rec` for that account, the bot fetches its scores again. If the account is linked again, the bot also fetches its play history again.
+- Run `/preset delete` to remove any saved filter preset. `/unlink` does not delete your saved presets.
+- To have anything else removed, use the contacts below. For example, log entries, saved presets, or the stored scores and play history of your osu! account. `/unlink` does not delete these. If someone later runs `/rec` for that account, the bot fetches its scores again. If the account is linked again, the bot also fetches its play history again.
 
 ## Children
 

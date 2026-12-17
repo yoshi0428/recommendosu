@@ -40,6 +40,7 @@ The site then looks for a play of that map by you in the next 7 days. It uses th
 
 - The `session_id` cookie keeps you logged in for at most 30 days. The site needs it.
 - Your browser stores the volume of the audio preview until you clear it.
+- Your browser stores your saved filter presets (names, filter settings and creation times) locally until you delete them or clear site data. Presets stay on your device and are not stored on the server.
 - If a page does not load, your browser stores a marker for that tab. The marker stops endless reloads.
 
 The site has no advertising cookies and no third-party analytics.
@@ -57,6 +58,7 @@ The data is used to log you in, to make recommendations, to improve them, and to
 ## Removing your data
 
 - To delete your current login session and its osu! tokens from the server, log out. This does not end your sessions on other devices.
+- To remove saved filter presets, delete them from the preset bar or clear site data in your browser.
 - To stop the access of the site to your osu! account, remove the app in your osu! account settings.
 - To have other data removed, use the contacts below. This includes scores, play history, clicks, previews and log entries. You can also ask which data the site stores about you.
 - If someone runs the recommender for your account later, the site gets your public scores again.

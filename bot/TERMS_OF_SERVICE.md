@@ -1,12 +1,12 @@
 # recommendosu Discord bot: Terms of Service
 
-Effective: October 19, 2026
+Effective: December 16, 2026
 
 These terms cover your use of the recommendosu Discord bot (the "bot"), which yoshi0428 runs. When you use the bot or add it to a server, you agree to these terms. If you do not agree, do not use the bot.
 
 ## What the bot does
 
-The bot recommends osu! beatmaps from the public scores of a player (`/rec`). It estimates which skill a beatmap tests (`/classify`). It remembers which osu! account you use (`/link`, `/unlink`). The [Privacy Policy](PRIVACY_POLICY.md) tells what the bot stores.
+The bot recommends osu! beatmaps from the public scores of a player (`/rec`). It estimates which skill a beatmap tests (`/classify`). It remembers which osu! account you use (`/link`, `/unlink`) and any filter presets that you save (`/preset`). The [Privacy Policy](PRIVACY_POLICY.md) tells what the bot stores.
 
 ## Using the bot
 
