@@ -5,7 +5,7 @@
 // real layout to render rows).
 
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -104,7 +104,7 @@ describe("RecommendationsPage", () => {
     await act(async () => {});
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("0 results")).toBeInTheDocument();
+    expect(screen.getAllByText("0 results")).toHaveLength(2);
   });
 
   it("shows a logout failure", async () => {
@@ -138,13 +138,14 @@ describe("RecommendationsPage", () => {
 
     const user = renderPage();
 
-    // Hidden before any recommendations exist.
-    expect(screen.queryByRole("searchbox", { name: "Search recommendations" })).not.toBeInTheDocument();
+    // Visible but disabled before any recommendations exist (prevents layout shift).
+    expect(screen.getByRole("searchbox", { name: "Search recommendations" })).toBeDisabled();
 
     await user.click(screen.getByText("Apply & Run"));
     await screen.findByText("3 results: Alpha");
 
     const searchInput = screen.getByRole("searchbox", { name: "Search recommendations" });
+    expect(searchInput).toBeEnabled();
     await user.type(searchInput, "ralse swrd");
 
     // Wait for debounce + API response.
@@ -207,5 +208,92 @@ describe("RecommendationsPage", () => {
       await screen.findByText('No recommendations match "nomatch".')
     ).toBeInTheDocument();
     expect(screen.getByText("0 of 1")).toBeInTheDocument();
+  });
+
+  it("applies starter presets, highlights active chip, and resets via Default", async () => {
+    getRecommendations.mockClear();
+    getRecommendations.mockResolvedValue({
+      recommendation_id: "rec-preset",
+      player_id: 42,
+      total_count: 1,
+      recommendations: [{ title: "Freedom Dive" }],
+    });
+
+    const user = renderPage();
+
+    const defaultChip = screen.getByRole("button", { name: "Default" });
+    const streamsChip = screen.getByRole("button", { name: "200+ BPM Streams" });
+
+    expect(defaultChip).toHaveAttribute("aria-pressed", "true");
+    expect(streamsChip).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(streamsChip);
+
+    expect(getRecommendations).toHaveBeenCalledTimes(1);
+    expect(getRecommendations.mock.calls[0][0]).toMatchObject({
+      player_id: 42,
+      min_bpm: 200,
+    });
+    expect(streamsChip).toHaveAttribute("aria-pressed", "true");
+    expect(defaultChip).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(defaultChip);
+
+    expect(getRecommendations).toHaveBeenCalledTimes(2);
+    expect(getRecommendations.mock.calls[1][0]).toMatchObject({
+      player_id: 42,
+      min_bpm: null,
+      mods: [],
+    });
+    expect(defaultChip).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("saves a custom preset from the bar and deletes presets persistently", async () => {
+    getRecommendations.mockResolvedValue({
+      recommendation_id: "rec-custom",
+      player_id: 42,
+      total_count: 1,
+      recommendations: [{ title: "Custom Map" }],
+    });
+
+    const user = renderPage();
+
+    // Tweak a quick filter in the header and save it as a new preset.
+    await user.type(screen.getByLabelText("Minimum BPM"), "215");
+    await user.click(screen.getByRole("button", { name: /Save filters/i }));
+    await user.type(screen.getByLabelText("Preset name"), "  Speed Maps  ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const savedChip = screen.getByRole("button", { name: "Speed Maps" });
+    expect(savedChip).toHaveAttribute("aria-pressed", "true");
+
+    // Clicking delete opens a confirmation prompt showing the preset's settings.
+    await user.click(screen.getByRole("button", { name: "Delete preset DT Farm" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Are you sure\?/i)).toBeInTheDocument();
+    expect(within(dialog).getByText("Ranked")).toBeInTheDocument();
+    expect(within(dialog).getByText("DT")).toBeInTheDocument();
+
+    // Canceling keeps the preset intact.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "DT Farm" })).toBeInTheDocument();
+
+    // Confirming deletes it.
+    await user.click(screen.getByRole("button", { name: "Delete preset DT Farm" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect(screen.queryByRole("button", { name: "DT Farm" })).not.toBeInTheDocument();
+  });
+
+  it("allows saving a preset from inside the Advanced Settings modal", async () => {
+    const user = renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.click(screen.getByRole("button", { name: /Save as Preset/i }));
+    await user.type(screen.getByLabelText("Modal preset name"), "Modal Preset");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText('Saved "Modal Preset"')).toBeInTheDocument();
+    await user.click(screen.getByText("Close"));
+    expect(screen.getByRole("button", { name: "Modal Preset" })).toBeInTheDocument();
   });
 });

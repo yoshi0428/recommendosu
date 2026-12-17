@@ -1,0 +1,169 @@
+/* Horizontally scrollable preset chip bar rendered inside the results toolbar. */
+.filter-preset-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.filter-preset-scroll {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.375rem;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.filter-preset-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-preset-chip,
+.filter-preset-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--bs-border-color);
+  background-color: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+  font-size: 0.8125rem;
+  line-height: 1.2;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.filter-preset-chip {
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+
+.filter-preset-chip:hover,
+.filter-preset-pill:hover {
+  border-color: #8f969d;
+  background-color: var(--bs-secondary-bg);
+}
+
+.filter-preset-chip.is-active,
+.filter-preset-pill.is-active {
+  border-color: #6ea8fe;
+  background-color: #263954;
+  color: #cfe2ff;
+}
+
+.filter-preset-pill-select {
+  padding: 0.3rem 0.35rem 0.3rem 0.7rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filter-preset-pill-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-right: 0.2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--bs-secondary-color);
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.filter-preset-pill-delete:hover,
+.filter-preset-pill-delete:focus-visible {
+  color: #ea868f;
+  background-color: #3b262a;
+}
+
+.filter-preset-chip:focus-visible,
+.filter-preset-pill-select:focus-visible {
+  outline: 2px solid #6ea8fe;
+  outline-offset: 1px;
+  border-radius: 999px;
+}
+
+.filter-preset-actions {
+  flex-shrink: 0;
+}
+
+.filter-preset-name-input {
+  width: 11rem;
+}
+
+.filter-preset-cancel-btn {
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+}
+
+@media (max-width: 767.98px) {
+  .filter-preset-bar {
+    gap: 0.375rem;
+  }
+
+  .filter-preset-name-input {
+    width: 8.5rem;
+  }
+}
+
+.filter-preset-delete-modal {
+  border-color: var(--bs-border-color);
+}
+
+.filter-preset-delete-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 999px;
+  color: #ea868f;
+  background-color: #3b262a;
+  border: 1px solid rgba(234, 134, 143, 0.3);
+}
+
+.filter-preset-delete-summary {
+  background-color: var(--bs-tertiary-bg);
+}
+
+.filter-preset-summary-heading {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.filter-preset-summary-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--bs-border-color);
+  background-color: var(--bs-body-bg);
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+
+.filter-preset-summary-label {
+  color: var(--bs-secondary-color);
+}
+
+.filter-preset-summary-value {
+  color: var(--bs-body-color);
+  font-weight: 600;
+}

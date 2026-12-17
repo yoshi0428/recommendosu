@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Button, Modal } from "react-bootstrap";
+import { BookmarkPlus } from "react-bootstrap-icons";
 
 import BasicOptions from "../BasicOptions";
 import ModOptions from "../ModOptions";
 import CandidateFilters from "../CandidateFilters";
 import DifficultyProfile from "../DifficultyProfile";
 import ScoringOptions from "../ScoringOptions";
+import PresetSaveControl from "./PresetSaveControl";
 
 /**
  * Trigger button and modal dialog containing all advanced recommendation settings
@@ -17,6 +19,7 @@ import ScoringOptions from "../ScoringOptions";
  * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested difficulty setting.
  * @param {() => void} props.onRunRecommendations - Starts recommendation generation.
  * @param {() => void} props.onCancelRecommendations - Cancels an in-flight recommendation run.
+ * @param {(name: string) => { ok: boolean }} [props.onSavePreset] - Saves current settings as a named preset.
  * @param {boolean} props.loading - Whether a recommendation request is currently running.
  * @returns {import("react").JSX.Element} Advanced settings trigger button and modal.
  */
@@ -26,6 +29,7 @@ function RecommendationSettingsModal({
   updateNestedSetting,
   onRunRecommendations,
   onCancelRecommendations,
+  onSavePreset,
   loading,
 }) {
   const [show, setShow] = useState(false);
@@ -73,7 +77,23 @@ function RecommendationSettingsModal({
           <ScoringOptions settings={settings} updateSetting={updateSetting} />
         </Modal.Body>
 
-        <Modal.Footer className="justify-content-center">
+        <Modal.Footer className="justify-content-between flex-wrap gap-2">
+          {onSavePreset ? (
+            <PresetSaveControl
+              onSave={onSavePreset}
+              triggerLabel="Save as Preset"
+              triggerIcon={<BookmarkPlus aria-hidden="true" />}
+              inputAriaLabel="Modal preset name"
+              cancelAriaLabel="Cancel saving preset in modal"
+              inputClassName=""
+              inputStyle={{ width: "11rem" }}
+              stopEscapePropagation
+              showSavedNotice
+            />
+          ) : (
+            <div />
+          )}
+
           <div className="d-flex gap-2 justify-content-center">
             <Button variant="secondary" onClick={handleClose} style={footerButtonStyle}>
               Close

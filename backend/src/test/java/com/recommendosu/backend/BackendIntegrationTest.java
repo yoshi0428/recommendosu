@@ -255,6 +255,58 @@ class BackendIntegrationTest {
         assertTrue(swaggerUi.body().contains("swagger-ui"));
     }
 
+    @Test
+    void botPresetCrudPersistsCaseInsensitivelyStripsPlayerIdAndValidatesName() throws Exception {
+        String key = "X-Bot-Key";
+        String secret = "test-bot-key";
+
+        // Empty initially
+        HttpResponse<String> initial = send("GET", "/api/v1/bot/presets/55501", null, key, secret);
+        assertEquals(200, initial.statusCode());
+        assertEquals("[]", initial.body());
+
+        // Missing preset -> 404
+        assertEquals(404, send("GET", "/api/v1/bot/presets/55501/DT%20Farm", null, key, secret).statusCode());
+
+        // Blank and overlong names -> 400
+        assertEquals(400, send("PUT", "/api/v1/bot/presets/55501",
+                "{\"name\":\"   \",\"settings\":{}}", key, secret).statusCode());
+        assertEquals(400, send("PUT", "/api/v1/bot/presets/55501",
+                "{\"name\":\"" + "A".repeat(25) + "\",\"settings\":{}}", key, secret).statusCode());
+
+        // Save a preset (player_id must be stripped to null)
+        HttpResponse<String> saved = send("PUT", "/api/v1/bot/presets/55501",
+                "{\"name\":\"  DT Farm  \",\"settings\":{\"player_id\":999,\"beatmap_status\":\"ranked\",\"mods\":[\"DT\"],\"min_bpm\":220}}",
+                key, secret);
+        assertEquals(200, saved.statusCode());
+        assertTrue(saved.body().contains("\"name\":\"DT Farm\""));
+        assertTrue(saved.body().contains("\"player_id\":null"));
+        assertTrue(saved.body().contains("\"min_bpm\":220.0"));
+
+        // Case-insensitive lookup and update in place
+        HttpResponse<String> fetched = send("GET", "/api/v1/bot/presets/55501/dt%20farm", null, key, secret);
+        assertEquals(200, fetched.statusCode());
+        assertTrue(fetched.body().contains("\"name\":\"DT Farm\""));
+
+        HttpResponse<String> updated = send("PUT", "/api/v1/bot/presets/55501",
+                "{\"name\":\"dt farm\",\"settings\":{\"beatmap_status\":\"loved\",\"min_bpm\":250}}",
+                key, secret);
+        assertEquals(200, updated.statusCode());
+        assertTrue(updated.body().contains("\"min_bpm\":250.0"));
+
+        // Still only 1 preset for this user; another user's list is isolated
+        HttpResponse<String> list = send("GET", "/api/v1/bot/presets/55501", null, key, secret);
+        assertEquals(200, list.statusCode());
+        assertEquals(1, JsonSupport.MAPPER.readTree(list.body()).size());
+        assertEquals("[]", send("GET", "/api/v1/bot/presets/55502", null, key, secret).body());
+
+        // Delete case-insensitively
+        HttpResponse<String> deleted = send("DELETE", "/api/v1/bot/presets/55501/DT%20FARM", null, key, secret);
+        assertEquals(200, deleted.statusCode());
+        assertTrue(deleted.body().contains("\"deleted\":true"));
+        assertTrue(send("DELETE", "/api/v1/bot/presets/55501/DT%20FARM", null, key, secret).body().contains("\"deleted\":false"));
+    }
+
     private void seedPlayer777(String prefix) {
         scores.upsertScores(List.of(
                 new ScoreRepository.ScoreRecord(prefix + "1", 777L, "100", "ranked", 900_000L, 600, 0.985, 310.0, "S", "", "2026-12-01T00:00:00Z", "top"),

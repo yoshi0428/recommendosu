@@ -61,6 +61,7 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
  * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested difficulty setting.
  * @param {() => void} props.onRunRecommendations - Starts recommendation generation with current settings.
  * @param {() => void} props.onCancelRecommendations - Cancels an in-flight recommendation request.
+ * @param {(name: string) => { ok: boolean }} [props.onSavePreset] - Saves current settings as a named preset.
  * @param {boolean} props.loading - Whether a recommendation run is currently in progress.
  * @param {boolean} [props.showSearchToggle=false] - Shows the mobile search toggle button when results are present.
  * @param {boolean} [props.searchOpen=false] - Whether the mobile search bar is currently expanded.
@@ -74,6 +75,7 @@ function SiteHeader({
   updateNestedSetting,
   onRunRecommendations,
   onCancelRecommendations,
+  onSavePreset,
   loading,
   showSearchToggle = false,
   searchOpen = false,
@@ -169,6 +171,7 @@ function SiteHeader({
                     updateNestedSetting={updateNestedSetting}
                     onRunRecommendations={onRunRecommendations}
                     onCancelRecommendations={onCancelRecommendations}
+                    onSavePreset={onSavePreset}
                     loading={loading}
                   />
 

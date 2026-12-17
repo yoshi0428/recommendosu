@@ -1,9 +1,12 @@
 package com.recommendosu.bot;
 
+import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.Mods;
 import com.recommendosu.shared.dto.BotClassifyResponse;
+import com.recommendosu.shared.dto.BotPresetRequest;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationSettings;
+import tools.jackson.core.JacksonException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -361,6 +364,184 @@ public final class BotOptions {
             });
         }
         return s;
+    }
+
+    /**
+     * Clones a saved preset's {@link RecommendationSettings} and applies any explicitly
+     * provided {@code /rec} override options on top of it.
+     *
+     * @param base saved preset settings (never mutated)
+     * @param mods optional {@code mods} override string
+     * @param exactMods optional {@code exact_mods} override flag
+     * @param hide optional {@code hide} choice override
+     * @param status optional {@code status} override
+     * @param ranges optional range filter overrides (replaces both bounds of any specified range)
+     * @return merged {@link RecommendationSettings}
+     * @throws OptionException if any override option value is invalid
+     */
+    public static RecommendationSettings applyOverrides(
+            RecommendationSettings base,
+            String mods,
+            Boolean exactMods,
+            String hide,
+            String status,
+            Map<String, String> ranges
+    ) {
+        RecommendationSettings s;
+        try {
+            String json = JsonSupport.MAPPER.writeValueAsString(base != null ? base : new RecommendationSettings());
+            s = JsonSupport.MAPPER.readValue(json, RecommendationSettings.class);
+        } catch (JacksonException e) {
+            throw new OptionException("Saved preset settings could not be loaded: " + e.getMessage());
+        }
+        s.playerId = null;
+
+        if (mods != null || exactMods != null) {
+            ModFilter filter = modSettings(mods, exactMods);
+            s.mods = new ArrayList<>(filter.mods());
+            s.excludedMods = new ArrayList<>(filter.excludedMods());
+            s.exactMods = filter.exactMods();
+        }
+        if (hide != null) {
+            HideFlags flags = HIDE_OPTIONS.get(hide);
+            if (flags == null) {
+                throw new OptionException("Unknown hide option: " + hide);
+            }
+            s.excludeAlreadyPlayed = flags.excludeAlreadyPlayed();
+            s.excludeRecentPlays = flags.excludeRecentPlays();
+        }
+        if (status != null) {
+            s.beatmapStatus = status;
+        }
+        if (ranges != null) {
+            ranges.forEach((name, value) -> {
+                if (value != null && !value.isBlank()) {
+                    replaceRange(s, name, parseRange(name, value));
+                }
+            });
+        }
+        return s;
+    }
+
+    /**
+     * Trims and validates a user-provided preset name ({@code 1..24} characters).
+     *
+     * @param rawName raw Discord option string
+     * @return trimmed preset name
+     * @throws OptionException if blank or longer than {@link BotPresetRequest#MAX_NAME_LENGTH}
+     */
+    public static String validatePresetName(String rawName) {
+        String trimmed = rawName == null ? "" : rawName.trim();
+        if (trimmed.isEmpty()) {
+            throw new OptionException("Preset name can't be empty.");
+        }
+        if (trimmed.length() > BotPresetRequest.MAX_NAME_LENGTH) {
+            throw new OptionException("Preset name must be at most " + BotPresetRequest.MAX_NAME_LENGTH + " characters.");
+        }
+        return trimmed;
+    }
+
+    /**
+     * Formats a concise, human-readable summary of all non-default filter settings stored in a preset.
+     *
+     * @param settings preset settings to summarize
+     * @return middot-separated summary string, or {@code "Default settings"} if nothing differs from defaults
+     */
+    public static String summarizePresetSettings(RecommendationSettings settings) {
+        RecommendationSettings s = settings != null ? settings : new RecommendationSettings();
+        List<String> parts = new ArrayList<>();
+
+        if (s.beatmapStatus != null && !"all".equals(s.beatmapStatus)) {
+            String label = s.beatmapStatus.substring(0, 1).toUpperCase(Locale.ROOT) + s.beatmapStatus.substring(1);
+            parts.add("Status: " + label);
+        }
+        if (!s.excludeAlreadyPlayed || s.excludeRecentPlays) {
+            parts.add("Hide: " + formatHideSummary(s.excludeAlreadyPlayed, s.excludeRecentPlays));
+        }
+        appendModSummary(parts, s);
+        appendRangeSummary(parts, "Year", s.minYear, s.maxYear, false);
+        appendRangeSummary(parts, "Stars", s.minStars, s.maxStars, false);
+        appendRangeSummary(parts, "BPM", s.minBpm, s.maxBpm, false);
+        appendRangeSummary(parts, "PP", s.minPp, s.maxPp, false);
+        appendRangeSummary(parts, "CS", s.minCs, s.maxCs, false);
+        appendRangeSummary(parts, "AR", s.minAr, s.maxAr, false);
+        appendRangeSummary(parts, "OD", s.minOd, s.maxOd, false);
+        appendRangeSummary(parts, "Length", s.minLength, s.maxLength, true);
+        appendRangeSummary(parts, "Combo", s.minCombo, s.maxCombo, false);
+
+        return parts.isEmpty() ? "Default settings" : String.join(" · ", parts);
+    }
+
+    private static String formatHideSummary(boolean excludePlayed, boolean excludeRecent) {
+        if (excludePlayed && excludeRecent) {
+            return "Played & recent";
+        }
+        if (excludeRecent) {
+            return "Recent only";
+        }
+        return "Nothing";
+    }
+
+    private static void appendModSummary(List<String> parts, RecommendationSettings s) {
+        List<String> mods = s.mods == null ? List.of() : s.mods;
+        List<String> excluded = s.excludedMods == null ? Mods.DEFAULT_EXCLUDED_MODS : s.excludedMods;
+        if (s.exactMods) {
+            parts.add("Exact mods: " + (mods.isEmpty() ? "Any" : String.join("", mods)));
+            return;
+        }
+        if (!mods.isEmpty()) {
+            parts.add("Mods: " + String.join(", ", mods));
+        }
+        if (!new LinkedHashSet<>(excluded).equals(new LinkedHashSet<>(Mods.DEFAULT_EXCLUDED_MODS))) {
+            parts.add("Excluded: " + (excluded.isEmpty() ? "None" : String.join(", ", excluded)));
+        }
+    }
+
+    private static void appendRangeSummary(List<String> parts, String label, Number min, Number max, boolean isLength) {
+        if (min == null && max == null) {
+            return;
+        }
+        String minText = min == null ? null : formatSummaryBound(min, isLength);
+        String maxText = max == null ? null : formatSummaryBound(max, isLength);
+        if (minText != null && maxText != null) {
+            parts.add(label + ": " + (minText.equals(maxText) ? minText : minText + "–" + maxText));
+        } else if (minText != null) {
+            parts.add(label + ": ≥ " + minText);
+        } else {
+            parts.add(label + ": ≤ " + maxText);
+        }
+    }
+
+    private static String formatSummaryBound(Number value, boolean isLength) {
+        if (isLength) {
+            int totalSeconds = (int) Math.round(value.doubleValue());
+            return String.format(Locale.US, "%d:%02d", totalSeconds / 60, totalSeconds % 60);
+        }
+        double d = value.doubleValue();
+        if (d == Math.rint(d)) {
+            return Long.toString(Math.round(d));
+        }
+        return BigDecimal.valueOf(d).stripTrailingZeros().toPlainString();
+    }
+
+    private static void replaceRange(RecommendationSettings s, String name, RangeBounds b) {
+        Double lo = b.low() == null ? null : b.low().doubleValue();
+        Double hi = b.high() == null ? null : b.high().doubleValue();
+        switch (name) {
+            case "year" -> {
+                s.minYear = b.low() == null ? null : b.low().intValue();
+                s.maxYear = b.high() == null ? null : b.high().intValue();
+            }
+            case "stars"  -> { s.minStars = lo;  s.maxStars = hi; }
+            case "bpm"    -> { s.minBpm = lo;    s.maxBpm = hi; }
+            case "pp"     -> { s.minPp = lo;     s.maxPp = hi; }
+            case "cs"     -> { s.minCs = lo;     s.maxCs = hi; }
+            case "ar"     -> { s.minAr = lo;     s.maxAr = hi; }
+            case "od"     -> { s.minOd = lo;     s.maxOd = hi; }
+            case FILTER_LENGTH -> { s.minLength = lo; s.maxLength = hi; }
+            case FILTER_COMBO  -> { s.minCombo = lo;  s.maxCombo = hi; }
+            default -> throw new OptionException("Unknown range option: " + name);
+        }
     }
 
     private static <T> T orKeep(T incoming, T existing) {

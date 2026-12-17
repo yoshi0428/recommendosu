@@ -108,7 +108,7 @@ function RecommendationBody({
 
   if (totalCount === 0) {
     return (
-      <div className="flex-grow-1 d-flex flex-column">
+      <div className="flex-grow-1 d-flex flex-column pt-2">
         <Alert variant="secondary" className="mb-0">
           {emptyMessage}
         </Alert>

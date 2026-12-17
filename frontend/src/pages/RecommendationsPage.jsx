@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Container } from "react-bootstrap";
 
 import { AudioPreviewProvider } from "../components/recommendations/AudioPreview";
+import FilterPresetBar from "../components/recommendations/FilterPresetBar";
 import RecommendationBody from "../components/recommendations/RecommendationBody";
 import RecommendationSearchBar from "../components/recommendations/RecommendationSearchBar";
 import SiteHeader from "../components/SiteHeader.jsx";
+import { useFilterPresets } from "../hooks/useFilterPresets";
 import { useRecommendationResults } from "../hooks/useRecommendationResults";
+import { applyPresetFilters, createDefaultFilters } from "../utils/filterPresets";
 import { createDefaultSettings } from "../utils/recommendation";
 
 import "./RecommendationsPage.css";
@@ -55,6 +58,13 @@ function RecommendationsPage({ user, logout }) {
     resetSearch,
     handleFeedback,
   } = useRecommendationResults();
+
+  const {
+    presets,
+    activePresetId,
+    savePreset,
+    deletePreset,
+  } = useFilterPresets(settings);
 
   const openMobileSearch = useCallback(() => {
     setMobileSearchOpen(true);
@@ -120,6 +130,21 @@ function RecommendationsPage({ user, logout }) {
       onSuccess: () => setMobileSearchOpen(false),
     });
 
+  const applyAndRunFilters = (filters) => {
+    const nextSettings = applyPresetFilters(
+      filters,
+      settings.player_id ?? user?.player_id ?? null
+    );
+    setSettings(nextSettings);
+    void runRecommendations(nextSettings, {
+      onSuccess: () => setMobileSearchOpen(false),
+    });
+  };
+
+  const handleSelectDefault = () => applyAndRunFilters(createDefaultFilters());
+
+  const handleSelectPreset = (preset) => applyAndRunFilters(preset.filters);
+
   const isMobileSearchShown = mobileSearchOpen || searchQuery.length > 0;
 
   const handleToggleMobileSearch = useCallback(() => {
@@ -151,6 +176,7 @@ function RecommendationsPage({ user, logout }) {
           updateNestedSetting={updateNestedSetting}
           onRunRecommendations={handleSubmit}
           onCancelRecommendations={cancelRecommendations}
+          onSavePreset={savePreset}
           loading={loading}
           showSearchToggle={hasResults && !loading}
           searchOpen={isMobileSearchShown}
@@ -176,20 +202,29 @@ function RecommendationsPage({ user, logout }) {
             </Alert>
           )}
 
-          {hasResults && !loading && (
-            <RecommendationSearchBar
-              query={searchQuery}
-              onChange={handleSearchChange}
-              onClear={resetSearch}
-              onCloseMobile={() => setMobileSearchOpen(false)}
-              mobileOpen={mobileSearchOpen}
-              inputRef={searchInputRef}
-              totalCount={result.totalCount}
-              filteredCount={searchResult.totalCount}
-              isFiltered={isSearchActive}
-              searching={searchResult.loading}
-            />
-          )}
+          <RecommendationSearchBar
+            disabled={!hasResults || loading}
+            presetsBar={
+              <FilterPresetBar
+                presets={presets}
+                activePresetId={activePresetId}
+                onSelectDefault={handleSelectDefault}
+                onSelectPreset={handleSelectPreset}
+                onSavePreset={savePreset}
+                onDeletePreset={deletePreset}
+              />
+            }
+            query={searchQuery}
+            onChange={handleSearchChange}
+            onClear={resetSearch}
+            onCloseMobile={() => setMobileSearchOpen(false)}
+            mobileOpen={mobileSearchOpen}
+            inputRef={searchInputRef}
+            totalCount={result.totalCount}
+            filteredCount={searchResult.totalCount}
+            isFiltered={isSearchActive}
+            searching={searchResult.loading}
+          />
 
           <RecommendationBody
             recommendations={activeRows}

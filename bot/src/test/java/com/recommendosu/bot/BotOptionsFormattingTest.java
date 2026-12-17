@@ -182,4 +182,27 @@ class BotOptionsFormattingTest {
         assertFalse(sparseFormatted.contains("https://osu.ppy.sh/b/") || sparseFormatted.contains("pp") || sparseFormatted.contains("BPM"));
         assertTrue(sparseFormatted.contains("**NM**"));
     }
+
+    @Test
+    void presetValidationOverridesAndSummaryWorkAsExpected() {
+        assertEquals("DT Farm", BotOptions.validatePresetName("  DT Farm  "));
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.validatePresetName("   "));
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.validatePresetName("A".repeat(25)));
+
+        RecommendationSettings base = BotOptions.buildSettings(
+                null, "DT", false, "played", "ranked", Map.of("bpm", "180-220", "stars", "6+"));
+        assertEquals("Status: Ranked · Mods: DT · Stars: ≥ 6 · BPM: 180–220",
+                BotOptions.summarizePresetSettings(base));
+        assertEquals("Default settings", BotOptions.summarizePresetSettings(new RecommendationSettings()));
+
+        // Overriding bpm replaces both min and max bounds without mutating base.
+        RecommendationSettings merged = BotOptions.applyOverrides(
+                base, null, null, null, null, Map.of("bpm", "240+"));
+        assertEquals(240.0, merged.minBpm, 1e-9);
+        assertNull(merged.maxBpm);
+        assertEquals("ranked", merged.beatmapStatus);
+        assertEquals(List.of("DT"), merged.mods);
+        assertEquals(180.0, base.minBpm, 1e-9);
+        assertEquals(220.0, base.maxBpm, 1e-9);
+    }
 }

@@ -9,10 +9,14 @@ import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
 import com.recommendosu.backend.repository.DiscordLinkRepository;
+import com.recommendosu.backend.repository.DiscordPresetRepository;
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotLinkDeleteResponse;
 import com.recommendosu.shared.dto.BotLinkRequest;
 import com.recommendosu.shared.dto.BotPlayerResponse;
+import com.recommendosu.shared.dto.BotPresetDeleteResponse;
+import com.recommendosu.shared.dto.BotPresetRequest;
+import com.recommendosu.shared.dto.BotPresetResponse;
 import com.recommendosu.shared.dto.ErrorResponse;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
@@ -36,6 +40,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -50,6 +55,7 @@ public class BotController {
 
     private final VariantTable catalog;
     private final DiscordLinkRepository discordLinks;
+    private final DiscordPresetRepository discordPresets;
     private final OsuApiClientFactory apiClientFactory;
     private final RecommenderService recommenderService;
     private final ResultCache resultCache;
@@ -60,17 +66,20 @@ public class BotController {
      *
      * @param catalog read-only beatmap variant catalog
      * @param discordLinks repository storing Discord-to-osu! account links
+     * @param discordPresets repository storing per-user Discord filter presets
      * @param apiClientFactory factory providing osu! application API clients
      * @param recommenderService core recommendation pipeline service
      * @param resultCache in-memory recommendation cache shared with pagination
      * @param properties application properties controlling online score refreshes
      */
     public BotController(
-            VariantTable catalog, DiscordLinkRepository discordLinks, OsuApiClientFactory apiClientFactory,
-            RecommenderService recommenderService, ResultCache resultCache, RecommendOsuProperties properties
+            VariantTable catalog, DiscordLinkRepository discordLinks, DiscordPresetRepository discordPresets,
+            OsuApiClientFactory apiClientFactory, RecommenderService recommenderService,
+            ResultCache resultCache, RecommendOsuProperties properties
     ) {
         this.catalog = catalog;
         this.discordLinks = discordLinks;
+        this.discordPresets = discordPresets;
         this.apiClientFactory = apiClientFactory;
         this.recommenderService = recommenderService;
         this.resultCache = resultCache;
@@ -249,6 +258,83 @@ public class BotController {
             @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId
     ) {
         return new BotLinkDeleteResponse(discordLinks.deleteDiscordLink(discordUserId));
+    }
+
+    /**
+     * Lists all saved filter presets for a Discord user.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @return ordered list of saved presets
+     */
+    @Operation(summary = "List Discord user presets", description = "Returns all named filter presets saved by a Discord user.")
+    @ApiResponse(responseCode = "200", description = "Presets returned")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @GetMapping("/presets/{discordUserId}")
+    public List<BotPresetResponse> listPresets(
+            @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId
+    ) {
+        return discordPresets.listPresets(discordUserId);
+    }
+
+    /**
+     * Retrieves a single named filter preset for a Discord user (case-insensitive).
+     *
+     * @param discordUserId Discord snowflake ID
+     * @param name preset name
+     * @return saved preset
+     * @throws ApiHttpException with {@code 404 Not Found} if no preset matches
+     */
+    @Operation(summary = "Get Discord user preset", description = "Returns a single named filter preset (matched case-insensitively) for a Discord user.")
+    @ApiResponse(responseCode = "200", description = "Preset returned")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Preset not found", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @GetMapping("/presets/{discordUserId}/{name}")
+    public BotPresetResponse getPreset(
+            @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId,
+            @Parameter(description = "Preset name") @PathVariable("name") String name
+    ) {
+        return discordPresets.getPreset(discordUserId, name)
+                .orElseThrow(() -> new ApiHttpException(HttpStatus.NOT_FOUND, "Preset '" + name + "' was not found."));
+    }
+
+    /**
+     * Creates or updates a named filter preset for a Discord user.
+     *
+     * @param discordUserId Discord snowflake ID
+     * @param body preset name and filter settings
+     * @return saved preset
+     */
+    @Operation(summary = "Save Discord user preset", description = "Creates or updates a named filter preset for a Discord user (matched case-insensitively).")
+    @ApiResponse(responseCode = "200", description = "Preset saved")
+    @ApiResponse(responseCode = "400", description = "Invalid preset name or settings", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PutMapping("/presets/{discordUserId}")
+    public BotPresetResponse savePreset(
+            @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId,
+            @RequestBody BotPresetRequest body
+    ) {
+        if (body == null) {
+            throw new ApiHttpException(HttpStatus.BAD_REQUEST, "Preset body is required.");
+        }
+        return discordPresets.savePreset(discordUserId, body.name(), body.settings());
+    }
+
+    /**
+     * Deletes a named filter preset for a Discord user (case-insensitive).
+     *
+     * @param discordUserId Discord snowflake ID
+     * @param name preset name to remove
+     * @return deletion result indicating whether a preset existed
+     */
+    @Operation(summary = "Delete Discord user preset", description = "Deletes a named filter preset (matched case-insensitively) for a Discord user.")
+    @ApiResponse(responseCode = "200", description = "Deletion result returned")
+    @ApiResponse(responseCode = "401", description = "Invalid or missing X-Bot-Key", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @DeleteMapping("/presets/{discordUserId}/{name}")
+    public BotPresetDeleteResponse deletePreset(
+            @Parameter(description = "Discord snowflake ID") @PathVariable("discordUserId") long discordUserId,
+            @Parameter(description = "Preset name") @PathVariable("name") String name
+    ) {
+        return new BotPresetDeleteResponse(discordPresets.deletePreset(discordUserId, name));
     }
 
     private static long parseDiscordUserId(String raw) {
