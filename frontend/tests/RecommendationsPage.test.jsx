@@ -23,10 +23,19 @@ vi.mock("@/api/client", () => ({
 }));
 
 vi.mock("@/components/recommendations/RecommendationBody", () => ({
-  default: ({ recommendations, totalCount, onFeedback, emptyMessage }) => (
+  default: ({
+    recommendations,
+    totalCount,
+    onFeedback,
+    onDirectOpen,
+    emptyMessage,
+  }) => (
     <div>
       <button onClick={() => onFeedback("open", recommendations[1] ?? recommendations[0])}>
         open item
+      </button>
+      <button onClick={() => onDirectOpen?.(recommendations[0])}>
+        direct open item
       </button>
       {totalCount === 0 && emptyMessage ? <div>{emptyMessage}</div> : null}
       {totalCount} results{recommendations[0] ? `: ${recommendations[0].title}` : ""}
@@ -295,5 +304,44 @@ describe("RecommendationsPage", () => {
     expect(await screen.findByText('Saved "Modal Preset"')).toBeInTheDocument();
     await user.click(screen.getByText("Close"));
     expect(screen.getByRole("button", { name: "Modal Preset" })).toBeInTheDocument();
+  });
+
+  it("shows a one-time dismissible hint with mirror and web fallbacks on first .osz download click", async () => {
+    getRecommendations.mockResolvedValue({
+      recommendation_id: "rec-direct",
+      player_id: 42,
+      total_count: 1,
+      recommendations: [
+        { title: "Freedom Dive", beatmap_id: 129891, beatmapset_id: 39804 },
+      ],
+    });
+
+    const user = renderPage();
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("1 results: Freedom Dive");
+
+    await user.click(screen.getByText("direct open item"));
+
+    const hintAlert = screen.getByRole("alert");
+    expect(hintAlert).toHaveTextContent(/osu\.direct/i);
+    const mirrorFallback = within(hintAlert).getByRole("link", {
+      name: /Try Beatconnect/i,
+    });
+    expect(mirrorFallback).toHaveAttribute(
+      "href",
+      "https://beatconnect.io/b/39804"
+    );
+    const webFallback = within(hintAlert).getByRole("link", {
+      name: /open on osu\.ppy\.sh/i,
+    });
+    expect(webFallback).toHaveAttribute("href", "https://osu.ppy.sh/b/129891");
+    expect(webFallback).toHaveAttribute("target", "_blank");
+
+    // Dismissing hides the banner and persists so future clicks do not re-show it.
+    await user.click(within(hintAlert).getByRole("button", { name: "Close alert" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("direct open item"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

@@ -214,7 +214,7 @@ describe("feedback", () => {
   it("reports link clicks, middle clicks and row clicks", () => {
     const onFeedback = vi.fn();
     const { container } = renderPreview({ onFeedback });
-    const link = container.querySelector("a");
+    const link = screen.getByRole("link", { name: "Artist - Title [Insane]" });
 
     fireEvent.click(link);
     fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 1 }));

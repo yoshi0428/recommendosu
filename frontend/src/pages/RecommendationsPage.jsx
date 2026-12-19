@@ -22,6 +22,24 @@ const SCORE_BREAKDOWN = [
   ["Classifier", "classifier_score"],
 ];
 
+const DIRECT_HINT_DISMISSED_KEY = "recommendosu:directLinkHintDismissed";
+
+const loadDirectHintDismissed = () => {
+  try {
+    return localStorage.getItem(DIRECT_HINT_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const saveDirectHintDismissed = () => {
+  try {
+    localStorage.setItem(DIRECT_HINT_DISMISSED_KEY, "1");
+  } catch {
+    // Storage can be unavailable (private mode or blocked site data).
+  }
+};
+
 /**
  * Authenticated main workspace displaying recommendation filters, searchable
  * virtualized results, audio previews, and click-to-inspect score breakdowns.
@@ -37,6 +55,10 @@ function RecommendationsPage({ user, logout }) {
     player_id: user?.player_id ?? null,
   }));
   const [selectedRecommendation, setSelectedRecommendation] = useState(null);
+  const [directHintDismissed, setDirectHintDismissed] = useState(
+    loadDirectHintDismissed
+  );
+  const [directHintRecommendation, setDirectHintRecommendation] = useState(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const searchInputRef = useRef(null);
 
@@ -164,6 +186,24 @@ function RecommendationsPage({ user, logout }) {
     }
   };
 
+  const handleDirectOpen = useCallback(
+    (recommendation) => {
+      if (
+        !directHintDismissed &&
+        (recommendation?.beatmapset_id || recommendation?.beatmap_id)
+      ) {
+        setDirectHintRecommendation(recommendation);
+      }
+    },
+    [directHintDismissed]
+  );
+
+  const dismissDirectHint = useCallback(() => {
+    setDirectHintRecommendation(null);
+    setDirectHintDismissed(true);
+    saveDirectHintDismissed();
+  }, []);
+
   return (
     <AudioPreviewProvider playlist={activeRows} onFeedback={handleFeedback}>
       <div
@@ -226,6 +266,44 @@ function RecommendationsPage({ user, logout }) {
             searching={searchResult.loading}
           />
 
+          {directHintRecommendation && (
+            <Alert
+              variant="secondary"
+              dismissible
+              onClose={dismissDirectHint}
+              className="direct-hint-alert flex-shrink-0 mb-2 py-2 small"
+            >
+              Downloading <code>.osz</code> via osu.direct mirror. Didn&apos;t
+              start?{" "}
+              {directHintRecommendation.beatmapset_id && (
+                <>
+                  <a
+                    href={`https://beatconnect.io/b/${directHintRecommendation.beatmapset_id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="alert-link"
+                  >
+                    Try Beatconnect
+                  </a>
+                  {directHintRecommendation.beatmap_id ? " or " : "."}
+                </>
+              )}
+              {directHintRecommendation.beatmap_id && (
+                <>
+                  <a
+                    href={`https://osu.ppy.sh/b/${directHintRecommendation.beatmap_id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="alert-link"
+                  >
+                    open on osu.ppy.sh
+                  </a>
+                  .
+                </>
+              )}
+            </Alert>
+          )}
+
           <RecommendationBody
             recommendations={activeRows}
             totalCount={activeTotalCount}
@@ -233,6 +311,7 @@ function RecommendationsPage({ user, logout }) {
             loading={loading}
             onSelectRecommendation={setSelectedRecommendation}
             onFeedback={handleFeedback}
+            onDirectOpen={handleDirectOpen}
             emptyMessage={
               isSearchActive
                 ? `No recommendations match "${searchResult.query}".`

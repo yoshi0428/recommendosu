@@ -23,7 +23,7 @@ For more details, see:
 
 I went with content similarity instead of user-user or item-item collaborative filtering, since collaborative filtering needs play data from a huge number of users across every country and collecting all of that takes way too long.
 
-[osu!Oracle](https://github.com/token03/osu_oracle) was the starting point for the beatmap classifier in this repo. Ideas for the recommender also came from [AlphaOSU](https://github.com/AlphaOSU/AlphaOSU), [pupsbot](https://github.com/Pupariaa/pupsbot), [osu-pps](https://osu-pps.com/#/osu/maps), and [Bryan Chan's recommender](https://bryanchan.org/blog/pp-recommender).
+[osu!Oracle](https://github.com/token03/osu_oracle) was the starting point for the beatmap classifier in this repo. Ideas for the recommender also came from [AlphaOSU](https://github.com/AlphaOSU/AlphaOSU), [pupsbot](https://github.com/Pupariaa/pupsbot), [osu-pps](https://osu-pps.com/#/osu/maps), and [Bryan Chan's recommender](https://bryanchan.org/blog/pp-recommender). Direct `.osz` beatmap downloads on recommendation rows are powered by [osu.direct](https://osu.direct/), with [Beatconnect](https://beatconnect.io/) provided as a fallback mirror.
 
 I developed everything on the PC below. The recommender doesn't need a GPU. The classifier sorts maps into the tournament slots NM1–NM5 using a single-pass 50/50 ensemble of multi-output XGBoost and a small 2-layer tabular MLP (a GPU helps speed up training, while inference runs on CPU in pure NumPy + XGBoost without PyTorch). I precomputed the classifier predictions for all ranked and loved maps from 2007 to 2026 before deployment, and stored them in `catalog/recommender.local.db` (same data as `catalog/recommender.db`).
 
