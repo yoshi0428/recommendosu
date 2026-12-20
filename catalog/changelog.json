@@ -1,6 +1,14 @@
 [
   {
     "date": "2026-12-19",
+    "title": "matched-play attribution and simplified mobile layout",
+    "changes": [
+      "Website & Backend: each recommendation now exposes the top or recent play that produced its highest content similarity, shown as a compact subtitle under the beatmap title (e.g., 60% match - Mou Ii kai? NM) with a hover tooltip showing Top/Recent Play and difficulty name, and clicking it links directly to that exact osu! score.",
+      "Website: simplified the mobile header by removing the collapsible filters dropdown and search toggle. Mobile now shows a single row of Buy me a coffee!, Apply & Run, Filters, About, and Logout, while keeping the search bar and result count always visible."
+    ]
+  },
+  {
+    "date": "2026-12-19",
     "title": "direct .osz beatmap downloads and optimistic row dismissal",
     "changes": [
       "Website: added a compact download button next to each beatmap cover to grab the .osz file directly via osu.direct (with a 2-second per-row cooldown to prevent accidental double-clicks and a one-time dismissible notice linking to Beatconnect and osu.ppy.sh as fallbacks).",
