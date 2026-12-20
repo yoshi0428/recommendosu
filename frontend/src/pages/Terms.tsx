@@ -6,8 +6,6 @@ const TERMS_SOURCE = `${termsMd}\n\n${contactMd}`;
 
 /**
  * Static Terms of Service page rendered from Markdown content.
- *
- * @returns {import("react").JSX.Element} Terms of Service page layout.
  */
 function Terms() {
   return (

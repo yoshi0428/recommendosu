@@ -8,13 +8,29 @@ import RecommendationSearchBar from "../components/recommendations/Recommendatio
 import SiteHeader from "../components/SiteHeader";
 import { useFilterPresets } from "../hooks/useFilterPresets";
 import { useRecommendationResults } from "../hooks/useRecommendationResults";
+import type {
+  FilterPreset,
+  Recommendation,
+  RecommendationFilters,
+  RecommendationSettings,
+  UpdateNestedSettingFn,
+  UpdateSettingFn,
+  User,
+} from "../types/recommendation";
 import { applyPresetFilters, createDefaultFilters } from "../utils/filterPresets";
 import { createDefaultSettings } from "../utils/recommendation";
 
 import "./RecommendationsPage.css";
 
+type ScoreBreakdownKey =
+  | "final_score"
+  | "content_similarity"
+  | "difficulty_score"
+  | "mod_preference"
+  | "classifier_score";
+
 // The scores of a variant that the breakdown shows when the user clicks a row.
-const SCORE_BREAKDOWN = [
+const SCORE_BREAKDOWN: ReadonlyArray<readonly [string, ScoreBreakdownKey]> = [
   ["Final", "final_score"],
   ["Content", "content_similarity"],
   ["Difficulty", "difficulty_score"],
@@ -24,7 +40,7 @@ const SCORE_BREAKDOWN = [
 
 const DIRECT_HINT_DISMISSED_KEY = "recommendosu:directLinkHintDismissed";
 
-const loadDirectHintDismissed = () => {
+const loadDirectHintDismissed = (): boolean => {
   try {
     return localStorage.getItem(DIRECT_HINT_DISMISSED_KEY) === "1";
   } catch {
@@ -32,7 +48,7 @@ const loadDirectHintDismissed = () => {
   }
 };
 
-const saveDirectHintDismissed = () => {
+const saveDirectHintDismissed = (): void => {
   try {
     localStorage.setItem(DIRECT_HINT_DISMISSED_KEY, "1");
   } catch {
@@ -40,26 +56,28 @@ const saveDirectHintDismissed = () => {
   }
 };
 
+export interface RecommendationsPageProps {
+  user: User;
+  logout: () => Promise<void>;
+}
+
 /**
  * Authenticated main workspace displaying recommendation filters, searchable
  * virtualized results, audio previews, and click-to-inspect score breakdowns.
- *
- * @param {object} props
- * @param {{ player_id?: number }} props.user - Authenticated osu! user profile.
- * @param {() => Promise<void>} props.logout - Callback to sign out the current session.
- * @returns {import("react").JSX.Element} Recommendations workspace view.
  */
-function RecommendationsPage({ user, logout }) {
-  const [settings, setSettings] = useState(() => ({
+function RecommendationsPage({ user, logout }: RecommendationsPageProps) {
+  const [settings, setSettings] = useState<RecommendationSettings>(() => ({
     ...createDefaultSettings(),
     player_id: user?.player_id ?? null,
   }));
-  const [selectedRecommendation, setSelectedRecommendation] = useState(null);
+  const [selectedRecommendation, setSelectedRecommendation] =
+    useState<Recommendation | null>(null);
   const [directHintDismissed, setDirectHintDismissed] = useState(
     loadDirectHintDismissed
   );
-  const [directHintRecommendation, setDirectHintRecommendation] = useState(null);
-  const searchInputRef = useRef(null);
+  const [directHintRecommendation, setDirectHintRecommendation] =
+    useState<Recommendation | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
     result,
@@ -85,12 +103,8 @@ function RecommendationsPage({ user, logout }) {
     handleUndoDismiss,
   } = useRecommendationResults();
 
-  const {
-    presets,
-    activePresetId,
-    savePreset,
-    deletePreset,
-  } = useFilterPresets(settings);
+  const { presets, activePresetId, savePreset, deletePreset } =
+    useFilterPresets(settings);
 
   // Press "/" to focus the search bar when recommendations are visible.
   useEffect(() => {
@@ -98,17 +112,18 @@ function RecommendationsPage({ user, logout }) {
       return;
     }
 
-    const handleGlobalKeyDown = (e) => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) {
         return;
       }
 
-      const tag = e.target?.tagName;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
       if (
         tag === "INPUT" ||
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
-        e.target?.isContentEditable
+        target?.isContentEditable
       ) {
         return;
       }
@@ -134,20 +149,22 @@ function RecommendationsPage({ user, logout }) {
     return () => clearTimeout(timer);
   }, [selectedRecommendation]);
 
-  const updateSetting = (key, value) => {
+  const updateSetting: UpdateSettingFn = (key, value) => {
     setSettings((current) => ({ ...current, [key]: value }));
   };
 
-  const updateNestedSetting = (key, name, value) => {
+  const updateNestedSetting: UpdateNestedSettingFn = (key, name, value) => {
     setSettings((current) => ({
       ...current,
       [key]: { ...current[key], [name]: value },
     }));
   };
 
-  const handleSubmit = () => runRecommendations(settings);
+  const handleSubmit = () => {
+    void runRecommendations(settings);
+  };
 
-  const applyAndRunFilters = (filters) => {
+  const applyAndRunFilters = (filters: RecommendationFilters) => {
     const nextSettings = applyPresetFilters(
       filters,
       settings.player_id ?? user?.player_id ?? null
@@ -158,18 +175,19 @@ function RecommendationsPage({ user, logout }) {
 
   const handleSelectDefault = () => applyAndRunFilters(createDefaultFilters());
 
-  const handleSelectPreset = (preset) => applyAndRunFilters(preset.filters);
+  const handleSelectPreset = (preset: FilterPreset) =>
+    applyAndRunFilters(preset.filters);
 
   const handleLogout = async () => {
     try {
       await logout();
     } catch (err) {
-      setError(err.message || "Failed to log out.");
+      setError(err instanceof Error ? err.message : "Failed to log out.");
     }
   };
 
   const handleDirectOpen = useCallback(
-    (recommendation) => {
+    (recommendation: Recommendation) => {
       if (
         !directHintDismissed &&
         (recommendation?.beatmapset_id || recommendation?.beatmap_id)
@@ -197,7 +215,9 @@ function RecommendationsPage({ user, logout }) {
           updateSetting={updateSetting}
           updateNestedSetting={updateNestedSetting}
           onRunRecommendations={handleSubmit}
-          onCancelRecommendations={cancelRecommendations}
+          onCancelRecommendations={() => {
+            void cancelRecommendations();
+          }}
           onSavePreset={savePreset}
           loading={loading}
           logout={handleLogout}

@@ -15,7 +15,7 @@ const Changelog = lazy(() => import("./pages/Changelog"));
 const Terms = lazy(() => import("./pages/Terms"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 
-function LoadingScreen({ label }) {
+function LoadingScreen({ label }: { label: string }) {
   return (
     <PageShell containerClassName="text-center">
       <Spinner animation="border" />
@@ -42,8 +42,6 @@ function HomeRoute() {
 /**
  * Root application router that code-splits pages and guards each route with
  * an error boundary.
- *
- * @returns {import("react").JSX.Element} Routed application shell.
  */
 function App() {
   const { pathname } = useLocation();

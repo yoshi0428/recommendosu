@@ -6,7 +6,7 @@ import ContentPage, { MarkdownContent } from "../components/ContentPage";
 
 // "2026-11-01" -> "November 1, 2026". The date is parsed and shown as UTC, so
 // the day does not change with the time zone of the visitor.
-const formatDate = (date) =>
+const formatDate = (date: string): string =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", {
     year: "numeric",
     month: "long",
@@ -16,8 +16,6 @@ const formatDate = (date) =>
 
 /**
  * Public changelog page backed by `GET /api/v1/changelog`.
- *
- * @returns {import("react").JSX.Element} Changelog page layout.
  */
 function Changelog() {
   const {
