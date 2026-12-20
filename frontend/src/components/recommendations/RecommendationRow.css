@@ -44,6 +44,16 @@
   opacity: 1;
 }
 
+.recommendation-row {
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.recommendation-row.is-dismissing {
+  opacity: 0;
+  transform: translateX(-10px);
+  pointer-events: none;
+}
+
 .recommendation-direct-link {
   width: 1.5rem;
   padding: 0;
@@ -52,6 +62,19 @@
 .recommendation-direct-link.is-cooling-down {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.recommendation-action-btn {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+}
+
+.recommendation-row:hover .recommendation-action-btn,
+.recommendation-action-btn:focus-visible {
+  opacity: 1;
 }
 
 .recommendation-mobile-stats {
@@ -88,7 +111,8 @@
 
 /* Touch screens cannot hover, so always show the play button on the covers. */
 @media (hover: none) {
-  .recommendation-cover-overlay {
+  .recommendation-cover-overlay,
+  .recommendation-action-btn {
     opacity: 1;
   }
 }

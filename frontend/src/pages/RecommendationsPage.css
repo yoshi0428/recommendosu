@@ -23,3 +23,8 @@
   transform: translateY(-50%);
   padding: 0.5rem 0.75rem;
 }
+
+.feedback-toast-container {
+  position: fixed;
+  z-index: 1080;
+}

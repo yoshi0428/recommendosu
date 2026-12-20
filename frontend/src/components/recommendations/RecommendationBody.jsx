@@ -3,6 +3,7 @@ import { Alert, Spinner } from "react-bootstrap";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import RecommendationRow from "./RecommendationRow";
 import { useAudioPreview } from "./AudioPreview";
+import { variantKeyOf } from "../../hooks/useRecommendationResults";
 
 const COLUMNS = [
   "Artist - Title",
@@ -57,6 +58,8 @@ function RecommendationBody({
   onSelectRecommendation,
   onFeedback,
   onDirectOpen,
+  onDismiss,
+  dismissingIds,
   emptyMessage = "No recommendations yet. Apply some settings and run the recommender.",
   listKey = "",
 }) {
@@ -167,17 +170,16 @@ function RecommendationBody({
                 );
               }
 
+              const variantKey = variantKeyOf(recommendation);
               return (
                 <RecommendationRow
-                  key={
-                    recommendation.variant_id ??
-                    recommendation.beatmap_id ??
-                    virtualRow.index
-                  }
+                  key={variantKey ?? virtualRow.index}
                   recommendation={recommendation}
                   onSelectRecommendation={onSelectRecommendation}
                   onFeedback={onFeedback}
                   onDirectOpen={onDirectOpen}
+                  onDismiss={onDismiss}
+                  isDismissing={dismissingIds?.has(variantKey) ?? false}
                   virtualRow={virtualRow}
                   rowVirtualizer={rowVirtualizer}
                 />

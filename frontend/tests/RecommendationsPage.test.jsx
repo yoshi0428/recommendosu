@@ -10,7 +10,12 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getRecommendationPage, getRecommendations, sendFeedback } from "@/api/client";
+import {
+  getRecommendationPage,
+  getRecommendations,
+  sendFeedback,
+  submitFeedback,
+} from "@/api/client";
 import RecommendationsPage from "@/pages/RecommendationsPage";
 import { createQueryClient } from "@/queryClient";
 import { stubStorage } from "./setup";
@@ -20,6 +25,7 @@ vi.mock("@/api/client", () => ({
   getRecommendationPage: vi.fn(async () => ({ recommendations: [] })),
   cancelRecommendation: vi.fn(async () => ({})),
   sendFeedback: vi.fn(async () => {}),
+  submitFeedback: vi.fn(async () => {}),
 }));
 
 vi.mock("@/components/recommendations/RecommendationBody", () => ({
@@ -28,6 +34,8 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
     totalCount,
     onFeedback,
     onDirectOpen,
+    onDismiss,
+    dismissingIds,
     emptyMessage,
   }) => (
     <div>
@@ -37,6 +45,19 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
       <button onClick={() => onDirectOpen?.(recommendations[0])}>
         direct open item
       </button>
+      {recommendations.filter(Boolean).map((rec) => {
+        const key = rec.variant_id ?? rec.beatmap_id ?? rec.title;
+        return (
+          <div
+            key={key}
+            data-testid={`row-${key}`}
+            data-dismissing={dismissingIds?.has(key) ? "true" : "false"}
+          >
+            <span>{rec.title}</span>
+            <button onClick={() => onDismiss?.(rec)}>dismiss {rec.title}</button>
+          </div>
+        );
+      })}
       {totalCount === 0 && emptyMessage ? <div>{emptyMessage}</div> : null}
       {totalCount} results{recommendations[0] ? `: ${recommendations[0].title}` : ""}
     </div>
@@ -343,5 +364,96 @@ describe("RecommendationsPage", () => {
 
     await user.click(screen.getByText("direct open item"));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("optimistically dismisses a card with an Undo toast that restores it", async () => {
+    submitFeedback.mockReset();
+    submitFeedback.mockResolvedValue();
+    getRecommendations.mockResolvedValue({
+      recommendation_id: "rec-dismiss",
+      player_id: 42,
+      total_count: 2,
+      recommendations: [
+        { title: "Alpha", artist: "A", variant_id: 101, beatmap_id: 1, final_score: 0.9 },
+        { title: "Beta", artist: "B", variant_id: 102, beatmap_id: 2, final_score: 0.8 },
+      ],
+    });
+
+    const user = renderPage();
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("2 results: Alpha");
+
+    await user.click(screen.getByRole("button", { name: "dismiss Alpha" }));
+
+    // Immediately marked dismissing and shows Undo toast before the 180ms transition finishes.
+    expect(screen.getByTestId("row-101")).toHaveAttribute("data-dismissing", "true");
+    expect(screen.getByText(/Dismissed A - Alpha/i)).toBeInTheDocument();
+    expect(submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event_type: "dismiss",
+        variant_id: 101,
+        position: 0,
+      })
+    );
+
+    // After the 180ms transition, the row is removed from the visible list.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 210));
+    });
+    expect(screen.queryByTestId("row-101")).not.toBeInTheDocument();
+    expect(screen.getByText("1 results: Beta")).toBeInTheDocument();
+
+    // Clicking Undo restores the row immediately and sends undo_dismiss.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByTestId("row-101")).toBeInTheDocument();
+    expect(submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event_type: "undo_dismiss",
+        variant_id: 101,
+        position: 0,
+      })
+    );
+  });
+
+  it("rolls back only the failed card when rapidly dismissing multiple cards", async () => {
+    submitFeedback.mockReset();
+    submitFeedback.mockImplementation(async (payload) => {
+      if (payload.variant_id === 202) {
+        throw new Error("Server error 500");
+      }
+    });
+
+    getRecommendations.mockResolvedValue({
+      recommendation_id: "rec-rapid",
+      player_id: 42,
+      total_count: 3,
+      recommendations: [
+        { title: "One", artist: "A", variant_id: 201, beatmap_id: 11, final_score: 0.9 },
+        { title: "Two", artist: "B", variant_id: 202, beatmap_id: 12, final_score: 0.8 },
+        { title: "Three", artist: "C", variant_id: 203, beatmap_id: 13, final_score: 0.7 },
+      ],
+    });
+
+    const user = renderPage();
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("3 results: One");
+
+    await user.click(screen.getByRole("button", { name: "dismiss One" }));
+    await user.click(screen.getByRole("button", { name: "dismiss Two" }));
+    await user.click(screen.getByRole("button", { name: "dismiss Three" }));
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 220));
+    });
+
+    // Cards One and Three stay dismissed; only Two is restored with an error toast
+    // (and Two's Undo toast is removed rather than stacked alongside its error).
+    expect(screen.queryByTestId("row-201")).not.toBeInTheDocument();
+    expect(screen.getByTestId("row-202")).toBeInTheDocument();
+    expect(screen.queryByTestId("row-203")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dismissed B - Two/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Couldn't dismiss B - Two\. Restored to list\./i)
+    ).toBeInTheDocument();
   });
 });

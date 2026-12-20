@@ -194,3 +194,23 @@ export async function sendFeedback(event) {
     // Telemetry is best-effort; drop failed events silently.
   }
 }
+
+/**
+ * Submits an explicit user feedback mutation (dismiss, undo_dismiss, like, unlike)
+ * and throws on HTTP or network failure so optimistic UI updates can roll back cleanly.
+ *
+ * @param {object} event - Validated feedback payload for `POST /feedback`.
+ * @returns {Promise<void>}
+ * @throws {Error} When the backend returns a non-OK status or the network fails.
+ */
+export async function submitFeedback(event) {
+  const response = await fetch(`${API_BASE}/feedback`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(event),
+  });
+  if (!response.ok) {
+    throw await responseError(response, "Feedback request");
+  }
+}

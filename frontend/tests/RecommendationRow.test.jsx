@@ -30,6 +30,8 @@ function renderRow({
   onSelectRecommendation = vi.fn(),
   onFeedback = vi.fn(),
   onDirectOpen = vi.fn(),
+  onDismiss = vi.fn(),
+  isDismissing = false,
 } = {}) {
   const user = userEvent.setup();
   render(
@@ -41,6 +43,8 @@ function renderRow({
             onSelectRecommendation={onSelectRecommendation}
             onFeedback={onFeedback}
             onDirectOpen={onDirectOpen}
+            onDismiss={onDismiss}
+            isDismissing={isDismissing}
             virtualRow={{ index: 0 }}
             rowVirtualizer={{ measureElement: () => {} }}
           />
@@ -48,7 +52,13 @@ function renderRow({
       </table>
     </AudioPreviewProvider>
   );
-  return { user, onSelectRecommendation, onFeedback, onDirectOpen };
+  return {
+    user,
+    onSelectRecommendation,
+    onFeedback,
+    onDirectOpen,
+    onDismiss,
+  };
 }
 
 describe("RecommendationRow", () => {
@@ -150,5 +160,39 @@ describe("RecommendationRow", () => {
     expect(
       screen.queryByRole("link", { name: /Download .* \(\.osz\)/i })
     ).not.toBeInTheDocument();
+  });
+
+  it("invokes dismiss callback without selecting the row", async () => {
+    const { user, onSelectRecommendation, onDismiss } = renderRow();
+
+    const dismissBtn = screen.getByRole("button", {
+      name: "Not interested in Freedom Dive",
+    });
+    await user.click(dismissBtn);
+    expect(onDismiss).toHaveBeenCalledWith(RECOMMENDATION);
+    expect(onSelectRecommendation).not.toHaveBeenCalled();
+  });
+
+  it("applies the dismissing class and disables the dismiss button while dismissing", () => {
+    const { container } = render(
+      <AudioPreviewProvider playlist={[RECOMMENDATION]}>
+        <table>
+          <tbody>
+            <RecommendationRow
+              recommendation={RECOMMENDATION}
+              onDismiss={vi.fn()}
+              isDismissing
+              virtualRow={{ index: 0 }}
+              rowVirtualizer={{ measureElement: () => {} }}
+            />
+          </tbody>
+        </table>
+      </AudioPreviewProvider>
+    );
+
+    expect(container.querySelector("tr")).toHaveClass("is-dismissing");
+    expect(
+      screen.getByRole("button", { name: "Not interested in Freedom Dive" })
+    ).toBeDisabled();
   });
 });
