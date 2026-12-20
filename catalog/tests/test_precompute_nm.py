@@ -27,10 +27,11 @@ CLASSES = ["NM1", "NM2", "NM3", "NM4", "NM5"]
 class _DeterministicStub:
     """Returns distinct probabilities per row based on feature values."""
 
-    def predict_proba(self, X):
-        X = np.asarray(X, dtype=np.float32)
+    @staticmethod
+    def predict_proba(x):
+        arr = np.asarray(x, dtype=np.float32)
         base = np.linspace(0.1, 0.5, 5, dtype=np.float32)[None, :]
-        bump = (np.abs(X[:, :5]) % 0.4).astype(np.float32)
+        bump = (np.abs(arr[:, :5]) % 0.4).astype(np.float32)
         return np.clip(base + bump, 0.01, 0.99)
 
 

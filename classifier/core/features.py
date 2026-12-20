@@ -193,7 +193,7 @@ def _populate_slider_fields(obj, parts, x, y):
     dx, dy = last_x - x, last_y - y
     straight = math.hypot(dx, dy)
     # Control points can extend past the declared slider pixel length; scale tail back to length.
-    if straight > 0 and length > 0 and straight > length:
+    if straight > length > 0:
         dx, dy = dx * length / straight, dy * length / straight
 
     obj.update(
@@ -235,7 +235,7 @@ def _parse_hit_object_line(line):
 
 def _resolve_object_timings(objects, timing, slider_multiplier):
     """Attach active beat length, SV, duration in beats, and end time to each object."""
-    objects.sort(key=lambda o: o["t"])
+    objects.sort(key=lambda item: item["t"])
     timing.sort(key=lambda p: p[0])
 
     beat_length = next(bl for _, bl, _ in timing if bl)
@@ -676,10 +676,10 @@ def extract_osu_features_safe(path):
     try:
         vec = extract_osu_features(path)
     except Exception as exc:
-        return ("failed", f"{type(exc).__name__}: {exc}")
+        return "failed", f"{type(exc).__name__}: {exc}"
     if vec is None:
-        return ("skipped", "Not an osu!standard map with at least 4 objects and a timing point")
-    return ("ok", vec)
+        return "skipped", "Not an osu!standard map with at least 4 objects and a timing point"
+    return "ok", vec
 
 
 # Derive canonical feature lists directly from the builders (single source of truth).

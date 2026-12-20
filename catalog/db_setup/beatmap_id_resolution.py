@@ -378,11 +378,11 @@ def _deduplicate_resolved_ids(resolutions, first_by_md5, api_confirmed, log_rows
         if len(md5s) == 1:
             continue
 
-        def rank(md5, beatmap_id=beatmap_id):
+        def rank(candidate_md5, target_id=beatmap_id):
             return (
-                md5 not in api_confirmed,
-                first_by_md5[md5]["file_beatmap_id"] != beatmap_id,
-                first_by_md5[md5]["path"],
+                candidate_md5 not in api_confirmed,
+                first_by_md5[candidate_md5]["file_beatmap_id"] != target_id,
+                first_by_md5[candidate_md5]["path"],
             )
 
         keep, *drop = sorted(md5s, key=rank)
