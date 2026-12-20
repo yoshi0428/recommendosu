@@ -70,12 +70,18 @@ def require_map(beatmap):
 @pytest.fixture(scope="module")
 def calculator():
     # One calculator for the full file, because its creation starts the .NET runtime.
-    return VersionAwareOsuCalculator()
+    try:
+        return VersionAwareOsuCalculator()
+    except RuntimeError as exc:
+        pytest.skip(f"osu-tools-py .NET runtime unavailable: {exc}")
 
 
 @pytest.fixture(scope="module")
 def plain_calculator():
-    return osu_tools.OsuCalculator()
+    try:
+        return osu_tools.OsuCalculator()
+    except RuntimeError as exc:
+        pytest.skip(f"osu-tools-py .NET runtime unavailable: {exc}")
 
 
 def stars(calc, path, mods=()):
