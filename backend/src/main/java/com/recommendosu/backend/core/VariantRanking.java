@@ -243,15 +243,33 @@ public final class VariantRanking {
     }
 
     /**
+     * Weighting parameters governing how top plays, recent plays, pp, and recency contribute to ability estimates.
+     *
+     * @param recencyHalfLifeDays exponential recency half-life in days
+     * @param abilityTopWeight multiplier for top plays
+     * @param abilityRecentWeight multiplier for recent-only plays
+     * @param abilityPpWeight pp scaling weight
+     */
+    public record AbilityWeightParams(
+            double recencyHalfLifeDays,
+            double abilityTopWeight,
+            double abilityRecentWeight,
+            double abilityPpWeight
+    ) {
+        /** Extracts ability weight parameters from a {@link RecommendationSettings} payload. */
+        public static AbilityWeightParams fromSettings(RecommendationSettings s) {
+            return new AbilityWeightParams(
+                    s.recencyHalfLifeDays, s.abilityTopWeight, s.abilityRecentWeight, s.abilityPpWeight);
+        }
+    }
+
+    /**
      * Estimates weighted mean and standard deviation for {@code star_rating}, {@code ar}, {@code od},
      * {@code bpm}, and {@code pp} from the player's matched plays.
      *
      * @param table loaded beatmap variant catalog
      * @param playerScores player's stored scores
-     * @param recencyHalfLifeDays exponential recency half-life in days
-     * @param abilityTopWeight multiplier for top plays
-     * @param abilityRecentWeight multiplier for recent-only plays
-     * @param abilityPpWeight pp scaling weight
+     * @param params recency and ability weighting parameters
      * @param excludeRecentPlays when {@code true}, ignores recent-only plays
      * @param cancelled optional cooperative cancellation flag
      * @return map containing {@code <feature>_mean} and {@code <feature>_std} keys for each computable feature
@@ -259,8 +277,7 @@ public final class VariantRanking {
      */
     public static Map<String, Double> getPlayerDifficultyProfiles(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores,
-            double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight,
-            double abilityPpWeight, boolean excludeRecentPlays, AtomicBoolean cancelled
+            AbilityWeightParams params, boolean excludeRecentPlays, AtomicBoolean cancelled
     ) {
         List<PlayedVariant> variants = getPlayerPlayedVariants(table, playerScores, excludeRecentPlays, cancelled);
         if (variants.isEmpty()) {
@@ -278,8 +295,7 @@ public final class VariantRanking {
         for (String feature : PROFILE_FEATURES) {
             ContentSimilarity.checkCancelled(cancelled);
             List<PlayedVariant> sourceList = "pp".equals(feature) ? topPlays : variants;
-            AbilityMath.MeanStd ms = computeFeatureProfile(
-                    feature, sourceList, topPp, recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight, cancelled);
+            AbilityMath.MeanStd ms = computeFeatureProfile(feature, sourceList, topPp, params, cancelled);
             if (ms != null) {
                 profile.put(feature + "_mean", ms.mean());
                 profile.put(feature + "_std", ms.std());
@@ -290,8 +306,7 @@ public final class VariantRanking {
 
     private static AbilityMath.MeanStd computeFeatureProfile(
             String feature, List<PlayedVariant> sourceList, double topPp,
-            double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight,
-            AtomicBoolean cancelled
+            AbilityWeightParams params, AtomicBoolean cancelled
     ) {
         List<Double> values = new ArrayList<>(sourceList.size());
         List<Double> weights = new ArrayList<>(sourceList.size());
@@ -303,7 +318,7 @@ public final class VariantRanking {
             PlayedVariant v = sourceList.get(i);
             double val = v.featureValue(feature);
             double weight = Double.isFinite(val)
-                    ? computeFeatureWeight(feature, v, i, topPp, recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight)
+                    ? computeFeatureWeight(feature, v, i, topPp, params)
                     : Double.NaN;
             if (Double.isFinite(weight)) {
                 values.add(val);
@@ -314,14 +329,14 @@ public final class VariantRanking {
     }
 
     private static double computeFeatureWeight(
-            String feature, PlayedVariant v, int rankIndex, double topPp,
-            double recencyHalfLifeDays, double abilityTopWeight, double abilityRecentWeight, double abilityPpWeight
+            String feature, PlayedVariant v, int rankIndex, double topPp, AbilityWeightParams params
     ) {
         if ("pp".equals(feature)) {
             return Math.pow(PP_RANK_DECAY, rankIndex);
         }
         double weight = AbilityMath.getAbilityScoreWeight(v.source(), v.pp(), v.createdAt(),
-                recencyHalfLifeDays, abilityTopWeight, abilityRecentWeight, abilityPpWeight);
+                params.recencyHalfLifeDays(), params.abilityTopWeight(),
+                params.abilityRecentWeight(), params.abilityPpWeight());
         if (STAR_RATING.equals(feature)) {
             // Scale star-rating contributions by sqrt(pp / topPp) so low-pp passes do not drag down ability SR.
             if (v.pp() == null || !Double.isFinite(v.pp()) || topPp <= 0.0) {

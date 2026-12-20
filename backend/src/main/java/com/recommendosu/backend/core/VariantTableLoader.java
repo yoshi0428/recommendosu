@@ -143,10 +143,12 @@ final class VariantTableLoader {
             }
         }
 
-        var columns = new VariantTable.VariantColumns(
-                row, variantIds, beatmapCodes, beatmapsetCodes, modCodes, statusCodes, year,
-                hpDrain, circleSize, od, ar, starRating, maxCombo, bpm, lengthSeconds, objectCount,
-                pp, ppAim, ppSpeed, ppAcc, ppFlashlight);
+        var columns = VariantTable.VariantColumns.builder(row)
+                .ids(variantIds, beatmapCodes, beatmapsetCodes, modCodes, statusCodes, year)
+                .difficulty(hpDrain, circleSize, od, ar, starRating)
+                .rhythm(maxCombo, bpm, lengthSeconds, objectCount)
+                .pp(pp, ppAim, ppSpeed, ppAcc, ppFlashlight)
+                .build();
         return new LoadedVariants(
                 columns, beatmaps.toArray(), beatmapsets.toArray(), mods.toArray(), statuses.toArray(), beatmaps.map);
     }
@@ -171,9 +173,10 @@ final class VariantTableLoader {
                 }
             }
         }
-        return new VariantTable.BeatmapDictionaries(
-                variants.beatmapIds, variants.beatmapsetIds, variants.modNames, variants.statusNames,
-                Map.copyOf(variants.beatmapCodeById), titles, artists, creators, versions);
+        return VariantTable.BeatmapDictionaries.builder()
+                .codes(variants.beatmapIds, variants.beatmapsetIds, variants.modNames, variants.statusNames, Map.copyOf(variants.beatmapCodeById))
+                .metadata(titles, artists, creators, versions)
+                .build();
     }
 
     private static VariantTable.NmPredictionColumns loadNmPredictions(

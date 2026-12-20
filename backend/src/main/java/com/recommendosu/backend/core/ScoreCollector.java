@@ -148,25 +148,28 @@ public class ScoreCollector {
             throw new IllegalArgumentException("Score " + score.get("id") + " is missing beatmap_id");
         }
 
-        StringBuilder modsJoined = new StringBuilder();
-        JsonNode modsNode = score.get("mods");
-        if (modsNode != null && modsNode.isArray()) {
-            for (int i = 0; i < modsNode.size(); i++) {
-                if (i > 0) {
-                    modsJoined.append(',');
-                }
-                JsonNode m = modsNode.get(i);
-                modsJoined.append(m.isObject() && m.has("acronym") ? m.get("acronym").asString() : m.asString());
-            }
-        }
-
         return new ScoreRepository.ScoreRecord(
                 score.get("id").asString(), playerId, beatmap.get("id").asString(),
                 textOrNull(beatmap, "status"),
-                score.hasNonNull("score") ? score.get("score").asLong() : null,
-                score.hasNonNull("max_combo") ? score.get("max_combo").asInt() : null,
+                longOrNull(score, "score"),
+                intOrNull(score, "max_combo"),
                 doubleOrNull(score, "accuracy"), doubleOrNull(score, "pp"), textOrNull(score, "rank"),
-                modsJoined.toString(), textOrNull(score, "created_at"), source);
+                extractMods(score.get("mods")), textOrNull(score, "created_at"), source);
+    }
+
+    private static String extractMods(JsonNode modsNode) {
+        if (modsNode == null || !modsNode.isArray()) {
+            return "";
+        }
+        StringBuilder modsJoined = new StringBuilder();
+        for (int i = 0; i < modsNode.size(); i++) {
+            if (i > 0) {
+                modsJoined.append(',');
+            }
+            JsonNode m = modsNode.get(i);
+            modsJoined.append(m.isObject() && m.has("acronym") ? m.get("acronym").asString() : m.asString());
+        }
+        return modsJoined.toString();
     }
 
     private static Long extractPlayerId(JsonNode score) {
@@ -225,6 +228,8 @@ public class ScoreCollector {
     }
 
     private static String textOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asString() : null; }
+    private static Long longOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asLong() : null; }
+    private static Integer intOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asInt() : null; }
     private static Double doubleOrNull(JsonNode n, String f) { return n.hasNonNull(f) ? n.get(f).asDouble() : null; }
 
     /** Raised when osu! API v2 returns HTTP 404 while fetching scores for a player ID. */

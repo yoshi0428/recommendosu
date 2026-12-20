@@ -100,34 +100,100 @@ public final class VariantTable {
         final float[] ppAcc;
         final float[] ppFlashlight;
 
-        VariantColumns(
-                int rowCount, long[] variantIds, int[] beatmapCodes, int[] beatmapsetCodes,
-                byte[] modCodes, byte[] statusCodes, short[] year,
-                float[] hpDrain, float[] circleSize, float[] od, float[] ar, float[] starRating,
-                int[] maxCombo, float[] bpm, float[] lengthSeconds, int[] objectCount,
-                float[] pp, float[] ppAim, float[] ppSpeed, float[] ppAcc, float[] ppFlashlight
-        ) {
-            this.rowCount = rowCount;
-            this.variantIds = variantIds;
-            this.beatmapCodes = beatmapCodes;
-            this.beatmapsetCodes = beatmapsetCodes;
-            this.modCodes = modCodes;
-            this.statusCodes = statusCodes;
-            this.year = year;
-            this.hpDrain = hpDrain;
-            this.circleSize = circleSize;
-            this.od = od;
-            this.ar = ar;
-            this.starRating = starRating;
-            this.maxCombo = maxCombo;
-            this.bpm = bpm;
-            this.lengthSeconds = lengthSeconds;
-            this.objectCount = objectCount;
-            this.pp = pp;
-            this.ppAim = ppAim;
-            this.ppSpeed = ppSpeed;
-            this.ppAcc = ppAcc;
-            this.ppFlashlight = ppFlashlight;
+        private VariantColumns(Builder b) {
+            this.rowCount = b.rowCount;
+            this.variantIds = b.variantIds;
+            this.beatmapCodes = b.beatmapCodes;
+            this.beatmapsetCodes = b.beatmapsetCodes;
+            this.modCodes = b.modCodes;
+            this.statusCodes = b.statusCodes;
+            this.year = b.year;
+            this.hpDrain = b.hpDrain;
+            this.circleSize = b.circleSize;
+            this.od = b.od;
+            this.ar = b.ar;
+            this.starRating = b.starRating;
+            this.maxCombo = b.maxCombo;
+            this.bpm = b.bpm;
+            this.lengthSeconds = b.lengthSeconds;
+            this.objectCount = b.objectCount;
+            this.pp = b.pp;
+            this.ppAim = b.ppAim;
+            this.ppSpeed = b.ppSpeed;
+            this.ppAcc = b.ppAcc;
+            this.ppFlashlight = b.ppFlashlight;
+        }
+
+        static Builder builder(int rowCount) {
+            return new Builder(rowCount);
+        }
+
+        static final class Builder {
+            private final int rowCount;
+            private long[] variantIds;
+            private int[] beatmapCodes;
+            private int[] beatmapsetCodes;
+            private byte[] modCodes;
+            private byte[] statusCodes;
+            private short[] year;
+            private float[] hpDrain;
+            private float[] circleSize;
+            private float[] od;
+            private float[] ar;
+            private float[] starRating;
+            private int[] maxCombo;
+            private float[] bpm;
+            private float[] lengthSeconds;
+            private int[] objectCount;
+            private float[] pp;
+            private float[] ppAim;
+            private float[] ppSpeed;
+            private float[] ppAcc;
+            private float[] ppFlashlight;
+
+            private Builder(int rowCount) {
+                this.rowCount = rowCount;
+            }
+
+            Builder ids(long[] variantIds, int[] beatmapCodes, int[] beatmapsetCodes, byte[] modCodes, byte[] statusCodes, short[] year) {
+                this.variantIds = variantIds;
+                this.beatmapCodes = beatmapCodes;
+                this.beatmapsetCodes = beatmapsetCodes;
+                this.modCodes = modCodes;
+                this.statusCodes = statusCodes;
+                this.year = year;
+                return this;
+            }
+
+            Builder difficulty(float[] hpDrain, float[] circleSize, float[] od, float[] ar, float[] starRating) {
+                this.hpDrain = hpDrain;
+                this.circleSize = circleSize;
+                this.od = od;
+                this.ar = ar;
+                this.starRating = starRating;
+                return this;
+            }
+
+            Builder rhythm(int[] maxCombo, float[] bpm, float[] lengthSeconds, int[] objectCount) {
+                this.maxCombo = maxCombo;
+                this.bpm = bpm;
+                this.lengthSeconds = lengthSeconds;
+                this.objectCount = objectCount;
+                return this;
+            }
+
+            Builder pp(float[] pp, float[] ppAim, float[] ppSpeed, float[] ppAcc, float[] ppFlashlight) {
+                this.pp = pp;
+                this.ppAim = ppAim;
+                this.ppSpeed = ppSpeed;
+                this.ppAcc = ppAcc;
+                this.ppFlashlight = ppFlashlight;
+                return this;
+            }
+
+            VariantColumns build() {
+                return new VariantColumns(this);
+            }
         }
     }
 
@@ -142,20 +208,53 @@ public final class VariantTable {
         final String[] creators;
         final String[] versions;
 
-        BeatmapDictionaries(
-                String[] beatmapIds, String[] beatmapsetIds, String[] modNames, String[] statusNames,
-                Map<String, Integer> beatmapCodeById,
-                String[] titles, String[] artists, String[] creators, String[] versions
-        ) {
-            this.beatmapIds = beatmapIds;
-            this.beatmapsetIds = beatmapsetIds;
-            this.modNames = modNames;
-            this.statusNames = statusNames;
-            this.beatmapCodeById = beatmapCodeById;
-            this.titles = titles;
-            this.artists = artists;
-            this.creators = creators;
-            this.versions = versions;
+        private BeatmapDictionaries(Builder b) {
+            this.beatmapIds = b.beatmapIds;
+            this.beatmapsetIds = b.beatmapsetIds;
+            this.modNames = b.modNames;
+            this.statusNames = b.statusNames;
+            this.beatmapCodeById = b.beatmapCodeById;
+            this.titles = b.titles;
+            this.artists = b.artists;
+            this.creators = b.creators;
+            this.versions = b.versions;
+        }
+
+        static Builder builder() {
+            return new Builder();
+        }
+
+        static final class Builder {
+            private String[] beatmapIds;
+            private String[] beatmapsetIds;
+            private String[] modNames;
+            private String[] statusNames;
+            private Map<String, Integer> beatmapCodeById;
+            private String[] titles;
+            private String[] artists;
+            private String[] creators;
+            private String[] versions;
+
+            Builder codes(String[] beatmapIds, String[] beatmapsetIds, String[] modNames, String[] statusNames, Map<String, Integer> beatmapCodeById) {
+                this.beatmapIds = beatmapIds;
+                this.beatmapsetIds = beatmapsetIds;
+                this.modNames = modNames;
+                this.statusNames = statusNames;
+                this.beatmapCodeById = beatmapCodeById;
+                return this;
+            }
+
+            Builder metadata(String[] titles, String[] artists, String[] creators, String[] versions) {
+                this.titles = titles;
+                this.artists = artists;
+                this.creators = creators;
+                this.versions = versions;
+                return this;
+            }
+
+            BeatmapDictionaries build() {
+                return new BeatmapDictionaries(this);
+            }
         }
     }
 

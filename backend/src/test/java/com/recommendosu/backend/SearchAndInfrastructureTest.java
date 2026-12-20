@@ -75,7 +75,7 @@ class SearchAndInfrastructureTest {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
             VariantTable table = db.loadTable();
             AtomicLong nowNanos = new AtomicLong(1_000_000_000L);
-            ResultCache cache = new ResultCache(10_000_000_000L, nowNanos::get);
+            ResultCache cache = ResultCache.withClock(10_000_000_000L, nowNanos::get);
             float[] s = {0.9f, 0.8f, 0.7f, 0.6f, 0.5f};
             cache.store("r1", "100", new VariantTable.VariantRows(table, new int[]{0, 1, 2, 3, 4}, s, s, s, s, s));
 

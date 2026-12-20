@@ -24,18 +24,19 @@ public final class BenchmarkRunner {
 
     private record TimedQuery(VariantTable.VariantRows rows, double bestMs) {}
 
-    /**
-     * Runs the full offline benchmark against the catalog and runtime SQLite databases and prints timing metrics.
-     *
-     * @param args optional positional overrides: {@code args[0]} = catalog DB path (default {@code catalog/recommender.db}),
-     *             {@code args[1]} = app DB path (default {@code catalog/app.db})
-     * @throws Exception if database loading, cache I/O, or SQL queries fail
-     */
-    public static void main(String[] args) throws Exception {
-        Path dbPath = Path.of(args.length > 0 ? args[0] : "catalog/recommender.db");
-        Path appDbPath = Path.of(args.length > 1 ? args[1] : "catalog/app.db");
-        Path cachePath = VariantTable.cachePathFor(dbPath);
+    private record ColdLoadMetrics(
+            double loadSec, double searchIdxSec, double scaleSec, double saveSec, long cacheMb
+    ) {}
 
+    private static Path resolveDbPath(String rawPath) {
+        Path normalized = Path.of(rawPath).toAbsolutePath().normalize();
+        if (!Files.isRegularFile(normalized)) {
+            throw new IllegalArgumentException("Database file does not exist: " + normalized);
+        }
+        return normalized;
+    }
+
+    private static ColdLoadMetrics benchmarkColdLoad(Path dbPath, Path cachePath) throws Exception {
         long t0 = System.nanoTime();
         VariantTable cold = VariantTable.loadFromSqlite(dbPath);
         long tLoad = System.nanoTime();
@@ -46,8 +47,24 @@ public final class BenchmarkRunner {
         cold.saveCache(dbPath);
         long tSave = System.nanoTime();
         long cacheMb = Files.exists(cachePath) ? Files.size(cachePath) / (1024L * 1024L) : 0;
-        // Release the cold table before warm loads so heap measurements reflect a single catalog instance.
-        cold = null;
+        return new ColdLoadMetrics(
+                (tLoad - t0) / 1e9, (tSearchIdx - tLoad) / 1e9,
+                (tScale - tSearchIdx) / 1e9, (tSave - tScale) / 1e9, cacheMb);
+    }
+
+    /**
+     * Runs the full offline benchmark against the catalog and runtime SQLite databases and prints timing metrics.
+     *
+     * @param args optional positional overrides: {@code args[0]} = catalog DB path (default {@code catalog/recommender.db}),
+     *             {@code args[1]} = app DB path (default {@code catalog/app.db})
+     * @throws Exception if database loading, cache I/O, or SQL queries fail
+     */
+    public static void main(String[] args) throws Exception {
+        Path dbPath = resolveDbPath(args.length > 0 ? args[0] : "catalog/recommender.db");
+        Path appDbPath = resolveDbPath(args.length > 1 ? args[1] : "catalog/app.db");
+        Path cachePath = VariantTable.cachePathFor(dbPath);
+
+        ColdLoadMetrics coldMetrics = benchmarkColdLoad(dbPath, cachePath);
 
         long w1 = System.nanoTime();
         VariantTable table = VariantTable.loadCached(dbPath, true);
@@ -106,8 +123,8 @@ public final class BenchmarkRunner {
                         JVM heap used:     %d MB
                         """,
                 table.rowCount, table.beatmapCount, table.searchIndex().wordCount(),
-                (tLoad - t0) / 1e9, (tSearchIdx - tLoad) / 1e9, (tScale - tSearchIdx) / 1e9,
-                (tSave - tScale) / 1e9, cacheMb, cachePath.getFileName(),
+                coldMetrics.loadSec(), coldMetrics.searchIdxSec(), coldMetrics.scaleSec(),
+                coldMetrics.saveSec(), coldMetrics.cacheMb(), cachePath.getFileName(),
                 Math.min(warm1Sec, warm2Sec), warm1Sec, warm2Sec,
                 typRes.bestMs(), typRes.rows().size(), worstRes.bestMs(), worstRes.rows().size(),
                 searchMs, searchRes.rows().size(), SAMPLE_QUERY, heapMb);

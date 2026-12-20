@@ -3,7 +3,6 @@ package com.recommendosu.backend.cache;
 import com.recommendosu.backend.core.BeatmapSearchIndex;
 import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.shared.dto.Recommendation;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -61,7 +60,6 @@ public class ResultCache {
     private final LongSupplier clockNanos;
 
     /** Creates a cache with the default 30-minute idle TTL using {@link System#nanoTime()}. */
-    @Autowired
     public ResultCache() {
         this(RESULT_TTL_NANOS, System::nanoTime);
     }
@@ -71,8 +69,13 @@ public class ResultCache {
      *
      * @param ttlNanos idle expiration duration in nanoseconds
      * @param clockNanos monotonic nanosecond clock supplier
+     * @return configured {@link ResultCache}
      */
-    public ResultCache(long ttlNanos, LongSupplier clockNanos) {
+    public static ResultCache withClock(long ttlNanos, LongSupplier clockNanos) {
+        return new ResultCache(ttlNanos, clockNanos);
+    }
+
+    private ResultCache(long ttlNanos, LongSupplier clockNanos) {
         this.ttlNanos = ttlNanos;
         this.clockNanos = clockNanos;
     }

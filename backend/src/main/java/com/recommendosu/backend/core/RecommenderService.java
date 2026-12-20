@@ -221,7 +221,7 @@ public class RecommenderService {
         ContentSimilarity.checkCancelled(cancelToken);
 
         Map<String, Double> diffProfile = VariantRanking.getPlayerDifficultyProfiles(
-                catalog, playerScores, s.recencyHalfLifeDays, s.abilityTopWeight, s.abilityRecentWeight, s.abilityPpWeight, s.excludeRecentPlays, cancelToken
+                catalog, playerScores, VariantRanking.AbilityWeightParams.fromSettings(s), s.excludeRecentPlays, cancelToken
         );
         ContentSimilarity.checkCancelled(cancelToken);
 

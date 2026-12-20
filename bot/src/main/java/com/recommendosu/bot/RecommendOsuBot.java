@@ -63,6 +63,10 @@ public final class RecommendOsuBot extends ListenerAdapter {
     private static final String OSU_AVATAR_URL = "https://a.ppy.sh/";
     private static final String PRESET_DELETE_CONFIRM_PREFIX = "presetdel:confirm:";
     private static final String PRESET_DELETE_CANCEL_PREFIX = "presetdel:cancel:";
+    private static final String CMD_PRESET = "preset";
+    private static final String SUBCMD_DELETE = "delete";
+    private static final String OPT_EXACT_MODS = "exact_mods";
+    private static final String OPT_STATUS = "status";
     private static final int MAX_AUTOCOMPLETE_CHOICES = 25;
 
     private final BackendClient backend;
@@ -88,7 +92,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
     public static List<CommandData> buildCommands() {
         CommandData rec = Commands.slash("rec", "Recommend beatmaps. With no options, uses the website's default settings.")
                 .addOption(OptionType.STRING, "user", "osu! username (defaults to the account you linked with /link)")
-                .addOptions(new OptionData(OptionType.STRING, "preset", "Saved filter preset from /preset save (other options override it)")
+                .addOptions(new OptionData(OptionType.STRING, CMD_PRESET, "Saved filter preset from /preset save (other options override it)")
                         .setAutoComplete(true))
                 .addOptions(buildFilterOptions());
 
@@ -97,10 +101,10 @@ public final class RecommendOsuBot extends ListenerAdapter {
                         .setMaxLength(BotPresetRequest.MAX_NAME_LENGTH))
                 .addOptions(buildFilterOptions());
         SubcommandData presetList = new SubcommandData("list", "List your saved filter presets");
-        SubcommandData presetDelete = new SubcommandData("delete", "Delete a saved filter preset")
+        SubcommandData presetDelete = new SubcommandData(SUBCMD_DELETE, "Delete a saved filter preset")
                 .addOptions(new OptionData(OptionType.STRING, "name", "Preset name to delete", true)
                         .setAutoComplete(true));
-        CommandData preset = Commands.slash("preset", "Save, list, or delete named /rec filter presets")
+        CommandData preset = Commands.slash(CMD_PRESET, "Save, list, or delete named /rec filter presets")
                 .addSubcommands(presetSave, presetList, presetDelete);
 
         return List.of(
@@ -119,11 +123,11 @@ public final class RecommendOsuBot extends ListenerAdapter {
     private static List<OptionData> buildFilterOptions() {
         OptionData hideOpt = new OptionData(OptionType.STRING, "hide", "Maps to leave out (default: already played)");
         BotOptions.HIDE_CHOICES.forEach(hideOpt::addChoice);
-        OptionData statusOpt = new OptionData(OptionType.STRING, "status", "Ranked, loved, or both (default: both)");
+        OptionData statusOpt = new OptionData(OptionType.STRING, OPT_STATUS, "Ranked, loved, or both (default: both)");
         BotOptions.STATUS_CHOICES.forEach(statusOpt::addChoice);
         return List.of(
                 new OptionData(OptionType.STRING, "mods", "e.g. HD HR. -FL excludes, ~EZ allows EZ/HT/FL (off by default), =HDDT is that exact combination"),
-                new OptionData(OptionType.BOOLEAN, "exact_mods", "Only the exact combination in mods, e.g. mods: HDDT gives HDDT but not HD or DT"),
+                new OptionData(OptionType.BOOLEAN, OPT_EXACT_MODS, "Only the exact combination in mods, e.g. mods: HDDT gives HDDT but not HD or DT"),
                 hideOpt,
                 statusOpt,
                 new OptionData(OptionType.STRING, "year", "Year ranked, e.g. 2015, 2015-2020 or 2020+"),
@@ -150,7 +154,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
             try {
                 switch (event.getName()) {
                     case "rec" -> handleRec(event);
-                    case "preset" -> handlePreset(event);
+                    case CMD_PRESET -> handlePreset(event);
                     case "link" -> handleLink(event);
                     case "unlink" -> handleUnlink(event);
                     case "classify" -> handleClassify(event);
@@ -175,9 +179,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
      */
     @Override
     public void onCommandAutoCompleteInteraction(@NotNull CommandAutoCompleteInteractionEvent event) {
-        boolean isRecPreset = "rec".equals(event.getName()) && "preset".equals(event.getFocusedOption().getName());
-        boolean isDeletePreset = "preset".equals(event.getName())
-                && "delete".equals(event.getSubcommandName())
+        boolean isRecPreset = "rec".equals(event.getName()) && CMD_PRESET.equals(event.getFocusedOption().getName());
+        boolean isDeletePreset = CMD_PRESET.equals(event.getName())
+                && SUBCMD_DELETE.equals(event.getSubcommandName())
                 && "name".equals(event.getFocusedOption().getName());
         if (!isRecPreset && !isDeletePreset) {
             return;
@@ -255,10 +259,10 @@ public final class RecommendOsuBot extends ListenerAdapter {
         // Validate options before deferring so mistakes get an ephemeral reply.
         Map<String, String> ranges = extractRanges(event);
         String modsArg = opt(event, "mods", OptionMapping::getAsString);
-        Boolean exactModsArg = opt(event, "exact_mods", OptionMapping::getAsBoolean);
+        Boolean exactModsArg = opt(event, OPT_EXACT_MODS, OptionMapping::getAsBoolean);
         String hideArg = opt(event, "hide", OptionMapping::getAsString);
-        String statusArg = opt(event, "status", OptionMapping::getAsString);
-        String presetArg = opt(event, "preset", OptionMapping::getAsString);
+        String statusArg = opt(event, OPT_STATUS, OptionMapping::getAsString);
+        String presetArg = opt(event, CMD_PRESET, OptionMapping::getAsString);
 
         RecommendationSettings settings;
         if (presetArg != null && !presetArg.isBlank()) {
@@ -306,7 +310,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
         switch (subcommand) {
             case "save" -> handlePresetSave(event);
             case "list" -> handlePresetList(event);
-            case "delete" -> handlePresetDelete(event);
+            case SUBCMD_DELETE -> handlePresetDelete(event);
             default -> throw new BotOptions.OptionException("Unknown preset subcommand.");
         }
     }
@@ -316,9 +320,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
         RecommendationSettings settings = BotOptions.buildSettings(
                 null,
                 opt(event, "mods", OptionMapping::getAsString),
-                opt(event, "exact_mods", OptionMapping::getAsBoolean),
+                opt(event, OPT_EXACT_MODS, OptionMapping::getAsBoolean),
                 opt(event, "hide", OptionMapping::getAsString),
-                opt(event, "status", OptionMapping::getAsString),
+                opt(event, OPT_STATUS, OptionMapping::getAsString),
                 extractRanges(event));
 
         event.deferReply(true).complete();

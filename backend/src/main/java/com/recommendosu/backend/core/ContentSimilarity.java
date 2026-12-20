@@ -291,14 +291,14 @@ public final class ContentSimilarity {
         Arrays.fill(matchedSeedIdxByBm, -1);
 
         CollectedSeeds collected = collectSeedPlays(table, playerScores);
-        if (collected.plays().length == 0) {
-            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays()));
+        if (collected.plays.length == 0) {
+            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays));
         }
-        int[] seedCodes = collected.beatmapCodes();
+        int[] seedCodes = collected.beatmapCodes;
         int[] candCodes = collectNmBeatmapCodes(
                 table, opts.statusFilter(), buildExcludedMask(table, playedBeatmapIds, opts.excludeAlreadyPlayed()));
         if (candCodes.length == 0) {
-            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays()));
+            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays));
         }
 
         float[] stdFeatures = table.standardizedNmFeatures();
@@ -335,7 +335,7 @@ public final class ContentSimilarity {
                     seedCodes.length, candCodes.length, matched,
                     String.format(Locale.US, "%.1f", (System.nanoTime() - startNs) / 1e6));
         }
-        return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays()));
+        return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays));
     }
 
     /**
@@ -361,11 +361,39 @@ public final class ContentSimilarity {
         return out;
     }
 
-    private record CollectedSeeds(int[] beatmapCodes, MatchedPlay[] plays) {}
+    private static final class CollectedSeeds {
+        final int[] beatmapCodes;
+        final MatchedPlay[] plays;
 
-    private record ScanInput(float[] seedVecs, int seedCount, float[] candVecs, int candCount) {}
+        CollectedSeeds(int[] beatmapCodes, MatchedPlay[] plays) {
+            this.beatmapCodes = beatmapCodes;
+            this.plays = plays;
+        }
+    }
 
-    private record ScanOutput(double[] bestCandSim, int[] bestCandSeedIdx) {}
+    private static final class ScanInput {
+        final float[] seedVecs;
+        final int seedCount;
+        final float[] candVecs;
+        final int candCount;
+
+        ScanInput(float[] seedVecs, int seedCount, float[] candVecs, int candCount) {
+            this.seedVecs = seedVecs;
+            this.seedCount = seedCount;
+            this.candVecs = candVecs;
+            this.candCount = candCount;
+        }
+    }
+
+    private static final class ScanOutput {
+        final double[] bestCandSim;
+        final int[] bestCandSeedIdx;
+
+        ScanOutput(double[] bestCandSim, int[] bestCandSeedIdx) {
+            this.bestCandSim = bestCandSim;
+            this.bestCandSeedIdx = bestCandSeedIdx;
+        }
+    }
 
     private static CollectedSeeds collectSeedPlays(VariantTable table, List<ScoreRepository.PlayerScore> scores) {
         TreeMap<String, ScoreRepository.PlayerScore> bestScoreById = new TreeMap<>();
@@ -451,12 +479,12 @@ public final class ContentSimilarity {
     }
 
     private static void scanFullPool(ScanInput input, ScanOutput output, AtomicBoolean cancelled) {
-        float[] seedVecs = input.seedVecs();
-        int seedCount = input.seedCount();
-        float[] candVecs = input.candVecs();
-        int candCount = input.candCount();
-        double[] bestCandSim = output.bestCandSim();
-        int[] bestCandSeedIdx = output.bestCandSeedIdx();
+        float[] seedVecs = input.seedVecs;
+        int seedCount = input.seedCount;
+        float[] candVecs = input.candVecs;
+        int candCount = input.candCount;
+        double[] bestCandSim = output.bestCandSim;
+        int[] bestCandSeedIdx = output.bestCandSeedIdx;
 
         int numChunks = (candCount + CHUNK_SIZE - 1) / CHUNK_SIZE;
         IntStream.range(0, numChunks).parallel().forEach(chunk -> {
@@ -483,12 +511,12 @@ public final class ContentSimilarity {
     }
 
     private static void scanTopKPerSeed(ScanInput input, int topK, ScanOutput output, AtomicBoolean cancelled) {
-        float[] seedVecs = input.seedVecs();
-        int seedCount = input.seedCount();
-        float[] candVecs = input.candVecs();
-        int candCount = input.candCount();
-        double[] bestCandSim = output.bestCandSim();
-        int[] bestCandSeedIdx = output.bestCandSeedIdx();
+        float[] seedVecs = input.seedVecs;
+        int seedCount = input.seedCount;
+        float[] candVecs = input.candVecs;
+        int candCount = input.candCount;
+        double[] bestCandSim = output.bestCandSim;
+        int[] bestCandSeedIdx = output.bestCandSeedIdx;
 
         int k = Math.min(topK, candCount);
         TopKMaxHeap[] heaps = new TopKMaxHeap[seedCount];
