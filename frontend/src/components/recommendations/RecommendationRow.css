@@ -81,6 +81,24 @@
   display: none;
 }
 
+.recommendation-attribution-wrap {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.25;
+}
+
+.recommendation-attribution-subtitle {
+  max-width: 100%;
+  min-width: 0;
+  font-size: 0.78rem;
+  vertical-align: top;
+}
+
+.recommendation-attribution-subtitle:hover,
+.recommendation-attribution-subtitle:focus-visible {
+  color: var(--bs-body-color) !important;
+}
+
 /* Phones and narrow windows (below about 900px, where the 850px table
    would scroll to the side): hide the stat columns and show the stats under
    the title. Thus nothing is off the screen on the right. */

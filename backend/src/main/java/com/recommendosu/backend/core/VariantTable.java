@@ -529,7 +529,28 @@ public final class VariantTable {
      * @return materialized {@link Recommendation}
      */
     public Recommendation materialize(int row, double contentSim, double modPref, double diffScore, double classScore, double finalScore) {
+        return materialize(row, contentSim, modPref, diffScore, classScore, finalScore, null);
+    }
+
+    /**
+     * Materializes a single catalog row, its computed score components, and optional matched-play attribution
+     * into a JSON-ready {@link Recommendation} DTO.
+     *
+     * @param row variant row index in {@code [0, rowCount)}
+     * @param contentSim content similarity score
+     * @param modPref mod affinity score
+     * @param diffScore difficulty profile match score
+     * @param classScore NM1-NM5 classifier alignment score
+     * @param finalScore weighted composite ranking score
+     * @param match optional winning seed play that yielded {@code contentSim}
+     * @return materialized {@link Recommendation}
+     */
+    public Recommendation materialize(
+            int row, double contentSim, double modPref, double diffScore, double classScore, double finalScore,
+            ContentSimilarity.MatchedPlay match
+    ) {
         int bmCode = beatmapCodes[row];
+        Integer matchedBeatmapId = match != null ? parseNullableInt(match.beatmapId()) : null;
         return new Recommendation(
                 beatmapIds[bmCode], beatmapsetIds[beatmapsetCodes[row]], variantIds[row],
                 nonNull(titles[bmCode]), nonNull(artists[bmCode]), nonNull(creators[bmCode]), nonNull(versions[bmCode]),
@@ -539,8 +560,27 @@ public final class VariantTable {
                 /* minBpm */ null, /* maxBpm */ null, lengthSeconds[row], objectCount[row],
                 nullableDouble(pp[row]), nullableDouble(ppAim[row]), nullableDouble(ppSpeed[row]),
                 nullableDouble(ppAcc[row]), nullableDouble(ppFlashlight[row]),
-                contentSim, modPref, diffScore, classScore, finalScore
+                contentSim, modPref, diffScore, classScore, finalScore,
+                matchedBeatmapId,
+                match != null ? match.scoreId() : null,
+                match != null ? nonNull(match.title()) : null,
+                match != null ? nonNull(match.artist()) : null,
+                match != null ? nonNull(match.difficultyName()) : null,
+                match != null ? match.mods() : null,
+                match != null ? contentSim : null,
+                match != null ? match.source() : null
         );
+    }
+
+    private static Integer parseNullableInt(String value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value);
+        } catch (NumberFormatException _) {
+            return null;
+        }
     }
 
     /**
@@ -554,12 +594,23 @@ public final class VariantTable {
      * @param difficultyScores difficulty profile score per entry
      * @param classifierScores classifier alignment score per entry
      * @param finalScores composite ranking score per entry
+     * @param attribution optional per-beatmap winning seed play attribution shared across slices
      */
     public record VariantRows(
             VariantTable table, int[] rows,
             float[] contentScores, float[] modScores, float[] difficultyScores,
-            float[] classifierScores, float[] finalScores
+            float[] classifierScores, float[] finalScores,
+            ContentSimilarity.SeedAttribution attribution
     ) {
+        /** Backwards-compatible constructor without seed-play attribution. */
+        public VariantRows(
+                VariantTable table, int[] rows,
+                float[] contentScores, float[] modScores, float[] difficultyScores,
+                float[] classifierScores, float[] finalScores
+        ) {
+            this(table, rows, contentScores, modScores, difficultyScores, classifierScores, finalScores, null);
+        }
+
         /**
          * Creates an empty {@link VariantRows} bound to {@code table}.
          *
@@ -568,7 +619,13 @@ public final class VariantTable {
          */
         public static VariantRows empty(VariantTable table) {
             return new VariantRows(
-                    table, new int[0], new float[0], new float[0], new float[0], new float[0], new float[0]);
+                    table, new int[0], new float[0], new float[0], new float[0], new float[0], new float[0], null);
+        }
+
+        /** Returns a view of these ranked rows carrying {@code seedAttribution}. */
+        public VariantRows withAttribution(ContentSimilarity.SeedAttribution seedAttribution) {
+            return new VariantRows(
+                    table, rows, contentScores, modScores, difficultyScores, classifierScores, finalScores, seedAttribution);
         }
 
         /** @return number of ranked rows in this result set */
@@ -590,8 +647,11 @@ public final class VariantTable {
             int end = Math.min(rows.length, offset + limit);
             List<Recommendation> out = new ArrayList<>(end - offset);
             for (int i = offset; i < end; i++) {
+                int row = rows[i];
+                ContentSimilarity.MatchedPlay match =
+                        attribution != null ? attribution.forBeatmapCode(table.beatmapCodes[row]) : null;
                 out.add(table.materialize(
-                        rows[i], contentScores[i], modScores[i], difficultyScores[i], classifierScores[i], finalScores[i]));
+                        row, contentScores[i], modScores[i], difficultyScores[i], classifierScores[i], finalScores[i], match));
             }
             return out;
         }
@@ -619,7 +679,7 @@ public final class VariantTable {
                 selClass[i] = classifierScores[pos];
                 selFinal[i] = finalScores[pos];
             }
-            return new VariantRows(table, selRows, selContent, selMod, selDiff, selClass, selFinal);
+            return new VariantRows(table, selRows, selContent, selMod, selDiff, selClass, selFinal, attribution);
         }
 
         @Override
@@ -631,7 +691,8 @@ public final class VariantTable {
                             var otherMod,
                             var otherDiff,
                             var otherClass,
-                            var otherFinal)
+                            var otherFinal,
+                            var _)
                     && Objects.equals(table, otherTable)
                     && Arrays.equals(rows, otherRows)
                     && Arrays.equals(contentScores, otherContent)

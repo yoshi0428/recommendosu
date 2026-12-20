@@ -76,6 +76,15 @@ function RecommendationRow({
     length_seconds,
     max_combo,
     pp,
+    content_similarity,
+    matched_beatmap_id,
+    matched_score_id,
+    matched_beatmap_title,
+    matched_beatmap_artist,
+    matched_difficulty_name,
+    matched_mods,
+    similarity_score,
+    matched_source,
   } = recommendation;
 
   const {
@@ -105,8 +114,34 @@ function RecommendationRow({
     ? `Pause ${previewTargetLabel} preview`
     : `Play ${previewTargetLabel} preview`;
   const downloadButtonLabel = `Download ${previewTargetLabel} (.osz)`;
-
   const dismissButtonLabel = `Not interested in ${previewTargetLabel}`;
+
+  const resolvedSimilarity = similarity_score ?? content_similarity;
+  const matchPercent =
+    resolvedSimilarity != null && Number.isFinite(Number(resolvedSimilarity))
+      ? Math.round(Number(resolvedSimilarity) * 100)
+      : null;
+  const hasMatchedPlay = Boolean(
+    (matched_score_id || matched_beatmap_id) && matched_beatmap_title
+  );
+  const matchedPlayUrl = matched_score_id
+    ? `https://osu.ppy.sh/scores/${matched_score_id}`
+    : matched_beatmap_id
+      ? `https://osu.ppy.sh/b/${matched_beatmap_id}`
+      : null;
+  const matchedModText =
+    matched_mods && matched_mods !== "NM" ? `+${matched_mods}` : "NM";
+  const matchedSourceLabel =
+    matched_source === "RECENT_PLAY" ? "Recent Play" : "Top Play";
+  const matchedSubtitleText = `${
+    matchPercent != null ? `${matchPercent}% match - ` : ""
+  }${matched_beatmap_title} ${matchedModText}`;
+  const matchedFullTitle = matched_beatmap_artist
+    ? `${matched_beatmap_artist} - ${matched_beatmap_title}`
+    : matched_beatmap_title;
+  const matchedTooltipText = `${matchedSourceLabel}: ${matchedFullTitle}${
+    matched_difficulty_name ? ` [${matched_difficulty_name}]` : ""
+  } ${matchedModText}`;
 
   const [downloadCoolingDown, setDownloadCoolingDown] = useState(false);
   const cooldownTimerRef = useRef(null);
@@ -268,6 +303,28 @@ function RecommendationRow({
                   : `Beatmap ${beatmap_id}`}
               </strong>
             </a>
+
+            {hasMatchedPlay && (
+              <div className="recommendation-attribution-wrap mt-1">
+                <a
+                  href={matchedPlayUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={matchedTooltipText}
+                  aria-label={`Matched ${matchedSourceLabel}: ${matched_beatmap_title}${
+                    matched_difficulty_name
+                      ? ` [${matched_difficulty_name}]`
+                      : ""
+                  } (${matchedModText}${
+                    matchPercent != null ? `, ${matchPercent}% match` : ""
+                  })`}
+                  className="recommendation-attribution-subtitle small text-body-secondary link-underline link-underline-opacity-0 link-underline-opacity-100-hover d-inline-block text-truncate"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {matchedSubtitleText}
+                </a>
+              </div>
+            )}
 
             {/* On phones, the stat columns are hidden, so the stats show under the title. */}
             <div className="recommendation-mobile-stats small text-body-secondary">

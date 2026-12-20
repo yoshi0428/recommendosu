@@ -46,8 +46,16 @@ public class ScoreRepository {
      * @param pp performance points awarded, or {@code null} (e.g. loved/failed plays)
      * @param createdAt UTC ISO-8601 play timestamp
      * @param rank grade string ({@code SS}, {@code S}, {@code A}, ..., {@code F})
+     * @param scoreId unique osu! score ID (nullable in synthetic test fixtures)
      */
-    public record PlayerScore(String beatmapId, String mods, String source, Double pp, String createdAt, String rank) {
+    public record PlayerScore(
+            String beatmapId, String mods, String source, Double pp, String createdAt, String rank, String scoreId
+    ) {
+        /** Backwards-compatible constructor omitting {@code scoreId}. */
+        public PlayerScore(String beatmapId, String mods, String source, Double pp, String createdAt, String rank) {
+            this(beatmapId, mods, source, pp, createdAt, rank, null);
+        }
+
         /** @return {@code true} if the score is a failed play ({@code rank == "F"}) */
         public boolean isFail() {
             return "F".equals(rank);
@@ -85,7 +93,7 @@ public class ScoreRepository {
      */
     public List<PlayerScore> loadPlayerScores(long playerId) {
         return store.queryListReadOnly(
-                "SELECT beatmap_id, mods, source, pp, created_at, rank FROM scores WHERE player_id = ?",
+                "SELECT beatmap_id, mods, source, pp, created_at, rank, score_id FROM scores WHERE player_id = ?",
                 ScoreRepository::mapPlayerScore,
                 playerId);
     }
@@ -96,7 +104,7 @@ public class ScoreRepository {
         String source = rs.getString(3);
         double rawPp = rs.getDouble(4);
         Double pp = rs.wasNull() ? null : rawPp;
-        return new PlayerScore(beatmapId, mods, source, pp, rs.getString(5), rs.getString(6));
+        return new PlayerScore(beatmapId, mods, source, pp, rs.getString(5), rs.getString(6), rs.getString(7));
     }
 
     /**
