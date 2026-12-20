@@ -19,7 +19,7 @@ classifier/
 
 # unused directories
 osdb_parse
-_plans
+docs/*
 
 # local databases (they're mounted at runtime, and auth.db holds user tokens)
 # Patterns without **/ only match at the top level of the build context.
