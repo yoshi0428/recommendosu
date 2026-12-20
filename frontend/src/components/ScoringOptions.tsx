@@ -1,10 +1,25 @@
 import { Fragment } from "react";
 import { Card, Col, Row } from "react-bootstrap";
 
+import type {
+  RecommendationSettings,
+  UpdateSettingFn,
+} from "../types/recommendation";
 import NumberInput from "./NumberInput";
 
+type ScoringFieldKey =
+  | "top_weight"
+  | "recent_weight"
+  | "pp_weight"
+  | "ability_top_weight"
+  | "ability_recent_weight"
+  | "ability_pp_weight"
+  | "recency_half_life_days";
+
 // [heading, [[setting, label], ...]]
-const SECTIONS = [
+const SECTIONS: ReadonlyArray<
+  readonly [string, ReadonlyArray<readonly [ScoringFieldKey, string]>]
+> = [
   [
     "Mod Interaction Weights",
     [
@@ -24,19 +39,19 @@ const SECTIONS = [
   ],
 ];
 
+export interface ScoringOptionsProps {
+  settings: RecommendationSettings;
+  updateSetting: UpdateSettingFn;
+}
+
 /**
  * Settings card for configuring mod interaction weights and ability profile parameters.
- *
- * @param {object} props
- * @param {object} props.settings - Current recommendation settings state.
- * @param {(key: string, value: number) => void} props.updateSetting - Updates a numeric scoring weight.
- * @returns {import("react").JSX.Element} Scoring and ability options card.
  */
-function ScoringOptions({ settings, updateSetting }) {
+function ScoringOptions({ settings, updateSetting }: ScoringOptionsProps) {
   return (
     <Card className="mb-4">
       <Card.Header>
-        <strong>Scoring & Ability</strong>
+        <strong>Scoring &amp; Ability</strong>
       </Card.Header>
       <Card.Body>
         {SECTIONS.map(([heading, fields]) => (

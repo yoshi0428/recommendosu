@@ -1,10 +1,24 @@
 import { Card } from "react-bootstrap";
 
+import type {
+  RecommendationSettings,
+  UpdateSettingFn,
+} from "../types/recommendation";
 import NumberInput from "./NumberInput";
 import "./CandidateFilters.css";
 
+type RangeFilterName =
+  | "stars"
+  | "bpm"
+  | "pp"
+  | "cs"
+  | "ar"
+  | "od"
+  | "length"
+  | "combo";
+
 // One column for each filter: [setting name (min_<name> / max_<name>), label].
-const RANGE_FILTERS = [
+const RANGE_FILTERS: ReadonlyArray<readonly [RangeFilterName, string]> = [
   ["stars", "Stars"],
   ["bpm", "BPM"],
   ["pp", "PP"],
@@ -15,15 +29,15 @@ const RANGE_FILTERS = [
   ["combo", "Combo"],
 ];
 
+export interface CandidateFiltersProps {
+  settings: RecommendationSettings;
+  updateSetting: UpdateSettingFn;
+}
+
 /**
  * Settings card rendering min/max numeric filter pairs for candidate beatmap attributes.
- *
- * @param {object} props
- * @param {object} props.settings - Current recommendation settings state.
- * @param {(key: string, value: number | null) => void} props.updateSetting - Updates a bound setting.
- * @returns {import("react").JSX.Element} Candidate filters card.
  */
-function CandidateFilters({ settings, updateSetting }) {
+function CandidateFilters({ settings, updateSetting }: CandidateFiltersProps) {
   return (
     <Card className="mb-4">
       <Card.Header>
@@ -34,8 +48,8 @@ function CandidateFilters({ settings, updateSetting }) {
           {RANGE_FILTERS.map(([name, label]) => (
             <div key={name}>
               <div className="d-flex gap-3">
-                {["min", "max"].map((bound) => {
-                  const key = `${bound}_${name}`;
+                {(["min", "max"] as const).map((bound) => {
+                  const key = `${bound}_${name}` as const;
 
                   return (
                     <NumberInput

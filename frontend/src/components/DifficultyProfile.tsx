@@ -1,15 +1,33 @@
 import { Card, Col, Row } from "react-bootstrap";
 
+import type {
+  DifficultyFeatureKey,
+  NestedDifficultySettingKey,
+  RecommendationSettings,
+  UpdateNestedSettingFn,
+} from "../types/recommendation";
 import NumberInput from "./NumberInput";
 
-const DIFFICULTY_FEATURES = [
+const DIFFICULTY_FEATURES: ReadonlyArray<readonly [DifficultyFeatureKey, string]> = [
   ["star_rating", "Star Rating"],
   ["ar", "AR"],
   ["od", "OD"],
   ["bpm", "BPM"],
 ];
 
-function FeatureInputs({ settings, setting, updateNestedSetting, className }) {
+interface FeatureInputsProps {
+  settings: RecommendationSettings;
+  setting: NestedDifficultySettingKey;
+  updateNestedSetting: UpdateNestedSettingFn;
+  className?: string;
+}
+
+function FeatureInputs({
+  settings,
+  setting,
+  updateNestedSetting,
+  className,
+}: FeatureInputsProps) {
   return (
     <Row className={className}>
       {DIFFICULTY_FEATURES.map(([key, label]) => (
@@ -25,15 +43,18 @@ function FeatureInputs({ settings, setting, updateNestedSetting, className }) {
   );
 }
 
+export interface DifficultyProfileProps {
+  settings: RecommendationSettings;
+  updateNestedSetting: UpdateNestedSettingFn;
+}
+
 /**
  * Settings card for tuning per-feature difficulty standard deviation floors and weights.
- *
- * @param {object} props
- * @param {object} props.settings - Current recommendation settings state.
- * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested feature parameter.
- * @returns {import("react").JSX.Element} Difficulty profile card.
  */
-function DifficultyProfile({ settings, updateNestedSetting }) {
+function DifficultyProfile({
+  settings,
+  updateNestedSetting,
+}: DifficultyProfileProps) {
   return (
     <Card className="mb-4">
       <Card.Header>
@@ -41,8 +62,8 @@ function DifficultyProfile({ settings, updateNestedSetting }) {
       </Card.Header>
       <Card.Body>
         <p className="text-muted">
-          Controls how strongly the recommender compares a candidate's
-          difficulty to the player's estimated ability.
+          Controls how strongly the recommender compares a candidate&apos;s
+          difficulty to the player&apos;s estimated ability.
         </p>
 
         <h6 className="mt-3">Difficulty Standard Deviation Floors</h6>

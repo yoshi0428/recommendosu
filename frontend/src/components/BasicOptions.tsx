@@ -1,19 +1,45 @@
 import { Card, Col, Form, Row } from "react-bootstrap";
 import { useState } from "react";
+import type {
+  BeatmapStatus,
+  RecommendationSettings,
+  UpdateSettingFn,
+} from "../types/recommendation";
 
 // The years that have ranked maps (MIN_BEATMAP_YEAR / maxBeatmapYear() in
 // shared/.../Mods.java).
 const MIN_YEAR = 2007;
 const MAX_YEAR = Math.max(2026, new Date().getUTCFullYear());
 
-const SELECT_FIELDS = [
+type SelectFieldConfig =
+  | {
+      id: string;
+      label: string;
+      key: "exclude_already_played" | "exclude_recent_plays";
+      boolean: true;
+      fallback: boolean;
+      options: ReadonlyArray<readonly [string, string]>;
+    }
+  | {
+      id: string;
+      label: string;
+      key: "beatmap_status";
+      boolean?: false;
+      fallback: BeatmapStatus;
+      options: ReadonlyArray<readonly [BeatmapStatus, string]>;
+    };
+
+const SELECT_FIELDS: readonly SelectFieldConfig[] = [
   {
     id: "exclude-already-played",
     label: "Already Played",
     key: "exclude_already_played",
     boolean: true,
     fallback: true,
-    options: [["true", "Exclude"], ["false", "Include"]],
+    options: [
+      ["true", "Exclude"],
+      ["false", "Include"],
+    ],
   },
   {
     id: "exclude-recent-plays",
@@ -21,21 +47,46 @@ const SELECT_FIELDS = [
     key: "exclude_recent_plays",
     boolean: true,
     fallback: false,
-    options: [["false", "Include"], ["true", "Exclude"]],
+    options: [
+      ["false", "Include"],
+      ["true", "Exclude"],
+    ],
   },
   {
     id: "beatmap-status",
     label: "Map Status",
     key: "beatmap_status",
     fallback: "all",
-    options: [["all", "All"], ["ranked", "Ranked"], ["loved", "Loved"]],
+    options: [
+      ["all", "All"],
+      ["ranked", "Ranked"],
+      ["loved", "Loved"],
+    ],
   },
 ];
+
+interface YearInputProps {
+  id: string;
+  label: string;
+  placeholder: string;
+  value: number | null | undefined;
+  min: number;
+  max: number;
+  onCommit: (year: number | null) => void;
+}
 
 // Validate and commit only on blur rather than per keystroke so users can
 // freely edit partial 4-digit years without mid-entry rejection; invalid
 // entries revert to the last committed value.
-function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
+function YearInput({
+  id,
+  label,
+  placeholder,
+  value,
+  min,
+  max,
+  onCommit,
+}: YearInputProps) {
   const [text, setText] = useState(value?.toString() ?? "");
 
   const handleBlur = () => {
@@ -72,15 +123,15 @@ function YearInput({ id, label, placeholder, value, min, max, onCommit }) {
   );
 }
 
+export interface BasicOptionsProps {
+  settings: RecommendationSettings;
+  updateSetting: UpdateSettingFn;
+}
+
 /**
  * Settings card for player ID, played/recent/status filters, and beatmap year range.
- *
- * @param {object} props
- * @param {object} props.settings - Current recommendation settings state.
- * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
- * @returns {import("react").JSX.Element} Basic options card.
  */
-function BasicOptions({ settings, updateSetting }) {
+function BasicOptions({ settings, updateSetting }: BasicOptionsProps) {
   return (
     <Card className="mb-4">
       <Card.Header>
@@ -105,7 +156,10 @@ function BasicOptions({ settings, updateSetting }) {
                     updateSetting("player_id", null);
                   } else if (val.length <= 20) {
                     const parsed = Number.parseInt(val, 10);
-                    updateSetting("player_id", Math.max(1, Number.isNaN(parsed) ? 1 : parsed));
+                    updateSetting(
+                      "player_id",
+                      Math.max(1, Number.isNaN(parsed) ? 1 : parsed)
+                    );
                   }
                 }}
               />
@@ -114,17 +168,21 @@ function BasicOptions({ settings, updateSetting }) {
             </Form.Group>
           </Col>
 
-          {SELECT_FIELDS.map(({ id, label, key, boolean, fallback, options }) => (
-            <Col xl={2} key={key}>
-              <Form.Group controlId={id}>
-                <Form.Label>{label}</Form.Label>
+          {SELECT_FIELDS.map((field) => (
+            <Col xl={2} key={field.key}>
+              <Form.Group controlId={field.id}>
+                <Form.Label>{field.label}</Form.Label>
                 <Form.Select
-                  value={String(settings[key] ?? fallback)}
-                  onChange={(e) =>
-                    updateSetting(key, boolean ? e.target.value === "true" : e.target.value)
-                  }
+                  value={String(settings[field.key] ?? field.fallback)}
+                  onChange={(e) => {
+                    if (field.boolean) {
+                      updateSetting(field.key, e.target.value === "true");
+                    } else {
+                      updateSetting(field.key, e.target.value as BeatmapStatus);
+                    }
+                  }}
                 >
-                  {options.map(([value, text]) => (
+                  {field.options.map(([value, text]) => (
                     <option key={value} value={value}>
                       {text}
                     </option>

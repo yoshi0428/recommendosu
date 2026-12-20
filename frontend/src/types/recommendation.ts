@@ -6,6 +6,21 @@ export type DifficultyFeatureKey = "star_rating" | "ar" | "od" | "bpm";
 
 export type DifficultyFeatureMap = Record<DifficultyFeatureKey, number>;
 
+export type NestedDifficultySettingKey =
+  | "difficulty_std_floors"
+  | "difficulty_feature_weights";
+
+export type UpdateSettingFn = <K extends keyof RecommendationSettings>(
+  key: K,
+  value: RecommendationSettings[K]
+) => void;
+
+export type UpdateNestedSettingFn = (
+  key: NestedDifficultySettingKey,
+  name: DifficultyFeatureKey,
+  value: number
+) => void;
+
 export interface RecommendationFilters {
   beatmap_status: BeatmapStatus;
   mods: ModName[];

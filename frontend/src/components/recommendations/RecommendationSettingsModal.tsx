@@ -2,6 +2,12 @@ import { useState } from "react";
 import { Button, Modal } from "react-bootstrap";
 import { BookmarkPlus } from "react-bootstrap-icons";
 
+import type { SavePresetResult } from "../../hooks/useFilterPresets";
+import type {
+  RecommendationSettings,
+  UpdateNestedSettingFn,
+  UpdateSettingFn,
+} from "../../types/recommendation";
 import BasicOptions from "../BasicOptions";
 import ModOptions from "../ModOptions";
 import CandidateFilters from "../CandidateFilters";
@@ -9,19 +15,19 @@ import DifficultyProfile from "../DifficultyProfile";
 import ScoringOptions from "../ScoringOptions";
 import PresetSaveControl from "./PresetSaveControl";
 
+export interface RecommendationSettingsModalProps {
+  settings: RecommendationSettings;
+  updateSetting: UpdateSettingFn;
+  updateNestedSetting: UpdateNestedSettingFn;
+  onRunRecommendations: () => void;
+  onCancelRecommendations?: () => void;
+  onSavePreset?: (name: string) => SavePresetResult;
+  loading: boolean;
+}
+
 /**
  * Trigger button and modal dialog containing all advanced recommendation settings
  * (basic options, mod filters, candidate bounds, difficulty profile, and scoring weights).
- *
- * @param {object} props
- * @param {object} props.settings - Current recommendation settings state.
- * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
- * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested difficulty setting.
- * @param {() => void} props.onRunRecommendations - Starts recommendation generation.
- * @param {() => void} props.onCancelRecommendations - Cancels an in-flight recommendation run.
- * @param {(name: string) => { ok: boolean }} [props.onSavePreset] - Saves current settings as a named preset.
- * @param {boolean} props.loading - Whether a recommendation request is currently running.
- * @returns {import("react").JSX.Element} Advanced settings trigger button and modal.
  */
 function RecommendationSettingsModal({
   settings,
@@ -31,7 +37,7 @@ function RecommendationSettingsModal({
   onCancelRecommendations,
   onSavePreset,
   loading,
-}) {
+}: RecommendationSettingsModalProps) {
   const [show, setShow] = useState(false);
 
   const handleClose = () => {
@@ -98,7 +104,11 @@ function RecommendationSettingsModal({
           )}
 
           <div className="d-flex gap-2 justify-content-center">
-            <Button variant="secondary" onClick={handleClose} style={footerButtonStyle}>
+            <Button
+              variant="secondary"
+              onClick={handleClose}
+              style={footerButtonStyle}
+            >
               Close
             </Button>
 

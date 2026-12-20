@@ -5,7 +5,7 @@ import { AudioPreviewProvider } from "../components/recommendations/AudioPreview
 import FilterPresetBar from "../components/recommendations/FilterPresetBar";
 import RecommendationBody from "../components/recommendations/RecommendationBody";
 import RecommendationSearchBar from "../components/recommendations/RecommendationSearchBar";
-import SiteHeader from "../components/SiteHeader.jsx";
+import SiteHeader from "../components/SiteHeader";
 import { useFilterPresets } from "../hooks/useFilterPresets";
 import { useRecommendationResults } from "../hooks/useRecommendationResults";
 import { applyPresetFilters, createDefaultFilters } from "../utils/filterPresets";

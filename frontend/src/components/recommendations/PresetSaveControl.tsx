@@ -1,30 +1,38 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button, Form } from "react-bootstrap";
 import { Check2, X } from "react-bootstrap-icons";
 
+import type { SavePresetResult } from "../../hooks/useFilterPresets";
 import {
   MAX_PRESET_NAME_LENGTH,
   normalizePresetName,
 } from "../../utils/filterPresets";
 
+export interface PresetSaveControlProps {
+  onSave: (name: string) => SavePresetResult | { ok: boolean } | void;
+  triggerLabel: string;
+  triggerIcon: ReactNode;
+  triggerSize?: "sm" | "lg";
+  triggerClassName?: string;
+  inputAriaLabel?: string;
+  cancelAriaLabel?: string;
+  inputClassName?: string;
+  inputStyle?: CSSProperties;
+  stopEscapePropagation?: boolean;
+  showSavedNotice?: boolean;
+}
+
 /**
  * Reusable inline trigger + name input for saving the current recommendation
- * settings as a named preset. Shared by {@code FilterPresetBar} and
- * {@code RecommendationSettingsModal}.
- *
- * @param {object} props
- * @param {(name: string) => { ok: boolean }} props.onSave - Saves current settings under `name`.
- * @param {string} props.triggerLabel - Label shown on the idle trigger button.
- * @param {import("react").ReactNode} props.triggerIcon - Leading icon rendered inside the trigger button.
- * @param {"sm" | "lg"} [props.triggerSize] - Optional Bootstrap button size for the trigger.
- * @param {string} [props.triggerClassName] - Extra classes for the trigger button.
- * @param {string} [props.inputAriaLabel="Preset name"] - Accessible label for the name input.
- * @param {string} [props.cancelAriaLabel="Cancel saving preset"] - Accessible label for the cancel button.
- * @param {string} [props.inputClassName] - Extra classes for the name input.
- * @param {import("react").CSSProperties} [props.inputStyle] - Inline style for the name input.
- * @param {boolean} [props.stopEscapePropagation=false] - Stops Escape from bubbling to a parent modal.
- * @param {boolean} [props.showSavedNotice=false] - Shows a temporary confirmation notice after saving.
- * @returns {import("react").JSX.Element} Preset save trigger or inline form.
+ * settings as a named preset. Shared by `FilterPresetBar` and
+ * `RecommendationSettingsModal`.
  */
 function PresetSaveControl({
   onSave,
@@ -38,11 +46,11 @@ function PresetSaveControl({
   inputStyle,
   stopEscapePropagation = false,
   showSavedNotice = false,
-}) {
+}: PresetSaveControlProps) {
   const [saving, setSaving] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
-  const inputRef = useRef(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (saving) {
@@ -65,7 +73,7 @@ function PresetSaveControl({
     setDraftName("");
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!trimmedName) {
       return;

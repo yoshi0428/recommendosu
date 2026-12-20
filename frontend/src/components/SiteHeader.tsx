@@ -1,21 +1,53 @@
+import type { FormEvent } from "react";
 import { Form, Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
 import { CupHot } from "react-bootstrap-icons";
+import type { SavePresetResult } from "../hooks/useFilterPresets";
+import type {
+  RecommendationSettings,
+  UpdateNestedSettingFn,
+  UpdateSettingFn,
+} from "../types/recommendation";
 import ModCheckboxes from "./ModCheckboxes";
-import RecommendationSettingsModal from "./recommendations/RecommendationSettingsModal.jsx";
+import RecommendationSettingsModal from "./recommendations/RecommendationSettingsModal";
 import "./SiteHeader.css";
+
+type QuickRangeName = "stars" | "bpm" | "pp";
+
+interface QuickRangeConfig {
+  name: QuickRangeName;
+  label: string;
+  srName: string;
+  step: string;
+  inputMode: "decimal" | "numeric";
+  width: string;
+}
 
 // The quick filters for min_<name> / max_<name>. srName is the name that
 // screen readers read ("Minimum stars").
-const QUICK_RANGES = [
+const QUICK_RANGES: readonly QuickRangeConfig[] = [
   { name: "stars", label: "Stars", srName: "stars", step: "0.1", inputMode: "decimal", width: "60px" },
   { name: "bpm", label: "BPM", srName: "BPM", step: "1", inputMode: "numeric", width: "60px" },
   { name: "pp", label: "PP", srName: "PP", step: "1", inputMode: "numeric", width: "65px" },
 ];
 
-function RangeInput({ settings, updateSetting, name, label, srName, step, inputMode, width }) {
-  const input = (bound, srBound, placeholder) => {
-    const key = `${bound}_${name}`;
+interface RangeInputProps extends QuickRangeConfig {
+  settings: RecommendationSettings;
+  updateSetting: UpdateSettingFn;
+}
+
+function RangeInput({
+  settings,
+  updateSetting,
+  name,
+  label,
+  srName,
+  step,
+  inputMode,
+  width,
+}: RangeInputProps) {
+  const input = (bound: "min" | "max", srBound: string, placeholder: string) => {
+    const key = `${bound}_${name}` as const;
     const id = `header-${bound}-${name}`;
 
     return (
@@ -33,7 +65,10 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
           inputMode={inputMode}
           style={{ width }}
           onChange={(e) =>
-            updateSetting(key, e.target.value === "" ? null : Number(e.target.value))
+            updateSetting(
+              key,
+              e.target.value === "" ? null : Number(e.target.value)
+            )
           }
         />
       </>
@@ -50,20 +85,20 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
   );
 }
 
+export interface SiteHeaderProps {
+  settings: RecommendationSettings;
+  updateSetting: UpdateSettingFn;
+  updateNestedSetting: UpdateNestedSettingFn;
+  onRunRecommendations: () => void;
+  onCancelRecommendations?: () => void;
+  onSavePreset?: (rawName: string) => SavePresetResult;
+  loading: boolean;
+  logout?: () => Promise<void>;
+}
+
 /**
  * Top workspace header containing quick range/mod filters on desktop,
  * compact action/nav row on mobile, run/cancel actions, and settings modal trigger.
- *
- * @param {object} props
- * @param {object} props.settings - Current recommendation settings state.
- * @param {(key: string, value: *) => void} props.updateSetting - Updates a top-level setting.
- * @param {(key: string, name: string, value: number) => void} props.updateNestedSetting - Updates a nested difficulty setting.
- * @param {() => void} props.onRunRecommendations - Starts recommendation generation with current settings.
- * @param {() => void} props.onCancelRecommendations - Cancels an in-flight recommendation request.
- * @param {(name: string) => { ok: boolean }} [props.onSavePreset] - Saves current settings as a named preset.
- * @param {boolean} props.loading - Whether a recommendation run is currently in progress.
- * @param {() => Promise<void>} [props.logout] - Signs out the current user when provided.
- * @returns {import("react").JSX.Element} Application header bar.
  */
 function SiteHeader({
   settings,
@@ -74,8 +109,8 @@ function SiteHeader({
   onSavePreset,
   loading,
   logout,
-}) {
-  const handleSubmit = (e) => {
+}: SiteHeaderProps) {
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (loading) {
@@ -147,7 +182,7 @@ function SiteHeader({
                     </Button>
                   ) : (
                     <Button type="submit" variant="primary" size="sm">
-                      Apply & Run
+                      Apply &amp; Run
                     </Button>
                   )}
 
@@ -167,14 +202,9 @@ function SiteHeader({
 
           <div className="site-header-nav col-12 col-lg-2">
             <div className="d-flex align-items-center justify-content-center justify-content-lg-end gap-2">
-              <Button
-                as={Link}
-                to="/about"
-                variant="outline-secondary"
-                size="sm"
-              >
+              <Link to="/about" className="btn btn-outline-secondary btn-sm">
                 About
-              </Button>
+              </Link>
 
               {logout && (
                 <Button variant="outline-danger" size="sm" onClick={logout}>

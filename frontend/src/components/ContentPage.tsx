@@ -1,4 +1,9 @@
-import { Fragment } from "react";
+import {
+  type AnchorHTMLAttributes,
+  Fragment,
+  type ReactNode,
+  type TableHTMLAttributes,
+} from "react";
 import { Link } from "react-router-dom";
 import { Markdown } from "@tanstack/markdown/react";
 import { autolinksExtension } from "@tanstack/markdown/extensions/autolinks";
@@ -8,7 +13,11 @@ import "./ContentPage.css";
 
 const AUTOLINK_EXTENSIONS = [autolinksExtension()];
 
-function MarkdownLink({ href = "", children, ...props }) {
+function MarkdownLink({
+  href = "",
+  children,
+  ...props
+}: AnchorHTMLAttributes<HTMLAnchorElement>) {
   if (href.startsWith("/")) {
     return (
       <Link to={href} {...props}>
@@ -24,7 +33,10 @@ function MarkdownLink({ href = "", children, ...props }) {
   );
 }
 
-function MarkdownTable({ children, ...props }) {
+function MarkdownTable({
+  children,
+  ...props
+}: TableHTMLAttributes<HTMLTableElement>) {
   return (
     <div className="table-responsive my-3">
       <table className="table mb-0" {...props}>
@@ -43,19 +55,23 @@ const BLOCK_COMPONENTS = {
 // (e.g. changelog <li> items) render valid inline content without paragraph margins.
 const INLINE_COMPONENTS = {
   ...BLOCK_COMPONENTS,
-  p: ({ children }) => <Fragment>{children}</Fragment>,
+  p: ({ children }: { children?: ReactNode }) => <Fragment>{children}</Fragment>,
 };
+
+export interface MarkdownContentProps {
+  children: string;
+  autolinks?: boolean;
+  inline?: boolean;
+}
 
 /**
  * Renders Markdown text with router-aware internal links and responsive Bootstrap tables.
- *
- * @param {object} props
- * @param {string} props.children - Raw Markdown source.
- * @param {boolean} [props.autolinks=false] - Enables automatic URL linking.
- * @param {boolean} [props.inline=false] - Strips outer `<p>` tags for inline contexts.
- * @returns {import("react").JSX.Element} Rendered Markdown elements.
  */
-export function MarkdownContent({ children, autolinks = false, inline = false }) {
+export function MarkdownContent({
+  children,
+  autolinks = false,
+  inline = false,
+}: MarkdownContentProps) {
   return (
     <Markdown
       components={inline ? INLINE_COMPONENTS : BLOCK_COMPONENTS}
@@ -66,23 +82,32 @@ export function MarkdownContent({ children, autolinks = false, inline = false })
   );
 }
 
+export interface ContentPageNavLink {
+  to: string;
+  label: string;
+}
+
+export interface ContentPageProps {
+  navLinks?: ContentPageNavLink[];
+  title?: string;
+  subtitle?: string;
+  children: ReactNode;
+}
+
 /**
  * Shared layout shell for static informational pages (About, Changelog, Terms, Privacy).
- *
- * @param {object} props
- * @param {Array<{ to: string, label: string }>} [props.navLinks=[]] - Secondary navigation links shown beside the back button.
- * @param {string} [props.title] - Page heading.
- * @param {string} [props.subtitle] - Optional secondary line beneath the title (e.g. effective date).
- * @param {import("react").ReactNode} props.children - Page body rendered inside `.markdown-body`.
- * @returns {import("react").JSX.Element} Content page layout.
  */
-function ContentPage({ navLinks = [], title, subtitle, children }) {
+function ContentPage({
+  navLinks = [],
+  title,
+  subtitle,
+  children,
+}: ContentPageProps) {
   return (
     <PageShell>
       <nav className="page-nav mb-4" aria-label="Pages">
         <Link to="/" className="btn btn-outline-secondary">
-          <span className="page-nav-long">Back to</span>{" "}
-          Recommendations
+          <span className="page-nav-long">Back to</span> Recommendations
         </Link>
         {navLinks.map(({ to, label }) => (
           <Link key={to} to={to} className="btn btn-outline-secondary">

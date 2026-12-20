@@ -1,4 +1,4 @@
-import { Component, useEffect } from "react";
+import { Component, type ReactNode, useEffect } from "react";
 import { Button } from "react-bootstrap";
 
 import PageShell from "./PageShell";
@@ -9,7 +9,7 @@ const RELOAD_FLAG = "page-chunk-reload";
 
 // True if a lazy page failed because its file is gone. This usually occurs
 // after a redeploy while the site was open: the old page asks for an old file.
-function isChunkLoadError(error) {
+function isChunkLoadError(error: Error | null | undefined): boolean {
   const message = String(error?.message ?? "");
   return (
     error?.name === "ChunkLoadError" ||
@@ -23,7 +23,7 @@ function isChunkLoadError(error) {
   );
 }
 
-function reloadFlagSet() {
+function reloadFlagSet(): boolean {
   try {
     return sessionStorage.getItem(RELOAD_FLAG) === "1";
   } catch {
@@ -31,7 +31,7 @@ function reloadFlagSet() {
   }
 }
 
-function setReloadFlag(value) {
+function setReloadFlag(value: boolean): void {
   try {
     if (value) sessionStorage.setItem(RELOAD_FLAG, "1");
     else sessionStorage.removeItem(RELOAD_FLAG);
@@ -47,22 +47,31 @@ function PageLoaded() {
   return null;
 }
 
+export interface PageErrorBoundaryProps {
+  children: ReactNode;
+}
+
+interface PageErrorBoundaryState {
+  error: Error | null;
+}
+
 /**
  * Error boundary that prevents lazy-loaded or crashing pages from leaving a blank screen.
  * Performs a single automatic reload on stale-deploy chunk load errors, and falls back
  * to a recovery view with reload and home navigation controls for all other errors.
  * Mounted inside `Suspense` keyed by route pathname so navigation resets it automatically.
- *
- * @extends {Component<{ children: import("react").ReactNode }, { error: Error | null }>}
  */
-class PageErrorBoundary extends Component {
-  state = { error: null };
+class PageErrorBoundary extends Component<
+  PageErrorBoundaryProps,
+  PageErrorBoundaryState
+> {
+  state: PageErrorBoundaryState = { error: null };
 
-  static getDerivedStateFromError(error) {
+  static getDerivedStateFromError(error: Error): PageErrorBoundaryState {
     return { error };
   }
 
-  componentDidCatch(error) {
+  componentDidCatch(error: Error): void {
     if (isChunkLoadError(error) && !reloadFlagSet()) {
       setReloadFlag(true);
       window.location.reload();
@@ -83,7 +92,7 @@ class PageErrorBoundary extends Component {
 
     return (
       <PageShell containerClassName="text-center">
-        <h3 className="mb-3">This page didn't load</h3>
+        <h3 className="mb-3">This page didn&apos;t load</h3>
         <p className="mb-4">
           The site may have just been updated. Reloading usually fixes it.
         </p>
