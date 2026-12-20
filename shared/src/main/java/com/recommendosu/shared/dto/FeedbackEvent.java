@@ -9,7 +9,7 @@ import java.util.Set;
 /**
  * Implicit user feedback event submitted by the web UI to {@code POST /api/v1/feedback}.
  *
- * @param eventType interaction kind ({@code details}, {@code preview}, or {@code open})
+ * @param eventType interaction kind ({@code details}, {@code preview}, {@code open}, {@code dismiss}, or {@code undo_dismiss})
  * @param recommendationId identifier of the recommendation run that produced this row (1..64 chars)
  * @param variantId catalog variant ID that the user interacted with ({@code >= 1})
  * @param position 0-based rank of the recommendation in the unfiltered result list ({@code >= 0})
@@ -19,7 +19,7 @@ import java.util.Set;
 @Schema(description = "Implicit interaction event recorded when a signed-in user engages with a recommendation")
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record FeedbackEvent(
-        @Schema(description = "Interaction type", allowableValues = {"details", "preview", "open"}, example = "open")
+        @Schema(description = "Interaction type", allowableValues = {"details", "preview", "open", "dismiss", "undo_dismiss"}, example = "open")
         @JsonProperty("event_type") String eventType,
         @Schema(description = "Recommendation run ID (1-64 characters)", maxLength = 64)
         @JsonProperty("recommendation_id") String recommendationId,
@@ -32,7 +32,9 @@ public record FeedbackEvent(
         @Schema(description = "Composite recommendation score of the item", nullable = true)
         @JsonProperty("final_score") Double finalScore
 ) {
-    private static final Set<String> VALID_EVENT_TYPES = Set.of("details", "preview", "open");
+    private static final Set<String> VALID_EVENT_TYPES = Set.of(
+            "details", "preview", "open", "dismiss", "undo_dismiss"
+    );
     private static final int MAX_RECOMMENDATION_ID_LENGTH = 64;
 
     /**
@@ -42,7 +44,9 @@ public record FeedbackEvent(
      */
     public void validate() {
         if (eventType == null || !VALID_EVENT_TYPES.contains(eventType)) {
-            throw new IllegalArgumentException("event_type must be one of details, preview, open");
+            throw new IllegalArgumentException(
+                    "event_type must be one of details, preview, open, dismiss, undo_dismiss"
+            );
         }
         if (recommendationId == null || recommendationId.isEmpty() || recommendationId.length() > MAX_RECOMMENDATION_ID_LENGTH) {
             throw new IllegalArgumentException("recommendation_id must be 1.." + MAX_RECOMMENDATION_ID_LENGTH + " characters");

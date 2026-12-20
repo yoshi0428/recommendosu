@@ -92,6 +92,22 @@ class FeedbackAndPlayedMapsTest {
     }
 
     @Test
+    void feedbackAcceptsDismissAndUndoEvents() throws Exception {
+        try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
+            VariantTable table = db.loadTable();
+            FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> null);
+            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
+
+            for (String type : List.of("dismiss", "undo_dismiss")) {
+                fb.logEvent(100L, new FeedbackEvent(type, "rec1", variant10Nm, 0, 100L, 0.85));
+            }
+
+            int count = db.store.queryOneReadOnly("SELECT COUNT(*) FROM feedback_events", rs -> rs.getInt(1)).orElseThrow();
+            assertEquals(2, count);
+        }
+    }
+
+    @Test
     void playedMapsPaginationFiltersNonStandardReplacesRowsAndSkipsFresh() {
         SqliteStore store = new SqliteStore(tempDir.resolve("played.db"));
         store.initialize();

@@ -2,7 +2,13 @@ import "./RecommendationRow.css";
 
 import { useEffect, useRef, useState } from "react";
 import { Spinner } from "react-bootstrap";
-import { Check2, Download, PauseFill, PlayFill } from "react-bootstrap-icons";
+import {
+  Check2,
+  Download,
+  EyeSlash,
+  PauseFill,
+  PlayFill,
+} from "react-bootstrap-icons";
 
 import { previewKeyOf, useAudioPreview } from "./AudioPreview";
 
@@ -38,6 +44,8 @@ const formatCombo = (combo) => (combo != null ? `${combo.toLocaleString()}x` : "
  * @param {(recommendation: object) => void} [props.onSelectRecommendation] - Called when the row is clicked to open the score breakdown.
  * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Logs `"details"` or `"open"` interaction events.
  * @param {(recommendation: object) => void} [props.onDirectOpen] - Called when the user clicks the beatmap `.osz` download button.
+ * @param {(recommendation: object) => void} [props.onDismiss] - Optimistically dismisses this variant from the visible list.
+ * @param {boolean} [props.isDismissing=false] - Whether this row is playing its 180ms dismiss fade-out transition.
  * @param {{ index: number }} props.virtualRow - Virtualizer item metadata for row measurement.
  * @param {{ measureElement: (node: HTMLElement | null) => void }} props.rowVirtualizer - TanStack Virtual instance measuring dynamic row heights.
  * @returns {import("react").JSX.Element} Table row element.
@@ -47,6 +55,8 @@ function RecommendationRow({
   onSelectRecommendation,
   onFeedback,
   onDirectOpen,
+  onDismiss,
+  isDismissing = false,
   virtualRow,
   rowVirtualizer,
 }) {
@@ -96,6 +106,8 @@ function RecommendationRow({
     : `Play ${previewTargetLabel} preview`;
   const downloadButtonLabel = `Download ${previewTargetLabel} (.osz)`;
 
+  const dismissButtonLabel = `Not interested in ${previewTargetLabel}`;
+
   const [downloadCoolingDown, setDownloadCoolingDown] = useState(false);
   const cooldownTimerRef = useRef(null);
 
@@ -138,6 +150,7 @@ function RecommendationRow({
   return (
     <tr
       data-index={virtualRow.index}
+      className={`recommendation-row${isDismissing ? " is-dismissing" : ""}`}
       // A wrapper function, because the react-hooks/refs lint rule rejects
       // a direct ref={rowVirtualizer.measureElement} here.
       ref={(node) => {
@@ -271,6 +284,22 @@ function RecommendationRow({
               <span>{formatCombo(max_combo)}</span>
             </div>
           </div>
+
+          {onDismiss && (
+            <button
+              type="button"
+              className="recommendation-action-btn btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center flex-shrink-0 ms-auto"
+              aria-label={dismissButtonLabel}
+              title="Not interested, hide from list"
+              disabled={isDismissing}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismiss(recommendation);
+              }}
+            >
+              <EyeSlash size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </td>
 

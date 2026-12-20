@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Container } from "react-bootstrap";
+import { Alert, Button, Container, Toast, ToastContainer } from "react-bootstrap";
 
 import { AudioPreviewProvider } from "../components/recommendations/AudioPreview";
 import FilterPresetBar from "../components/recommendations/FilterPresetBar";
@@ -73,12 +73,17 @@ function RecommendationsPage({ user, logout }) {
     isSearchActive,
     activeRows,
     activeTotalCount,
+    dismissingIds,
+    toasts,
+    dismissToast,
     runRecommendations,
     cancelRecommendations,
     loadRange,
     handleSearchChange,
     resetSearch,
     handleFeedback,
+    handleDismiss,
+    handleUndoDismiss,
   } = useRecommendationResults();
 
   const {
@@ -260,8 +265,8 @@ function RecommendationsPage({ user, logout }) {
             onCloseMobile={() => setMobileSearchOpen(false)}
             mobileOpen={mobileSearchOpen}
             inputRef={searchInputRef}
-            totalCount={result.totalCount}
-            filteredCount={searchResult.totalCount}
+            totalCount={isSearchActive ? result.totalCount : activeTotalCount}
+            filteredCount={activeTotalCount}
             isFiltered={isSearchActive}
             searching={searchResult.loading}
           />
@@ -312,6 +317,8 @@ function RecommendationsPage({ user, logout }) {
             onSelectRecommendation={setSelectedRecommendation}
             onFeedback={handleFeedback}
             onDirectOpen={handleDirectOpen}
+            onDismiss={handleDismiss}
+            dismissingIds={dismissingIds}
             emptyMessage={
               isSearchActive
                 ? `No recommendations match "${searchResult.query}".`
@@ -346,6 +353,43 @@ function RecommendationsPage({ user, logout }) {
             </Alert>
           </div>
         )}
+        {/* Non-intrusive Undo / error toasts for optimistic feedback mutations. */}
+        <ToastContainer
+          position="bottom-end"
+          className="p-3 feedback-toast-container"
+        >
+          {toasts.map((toastItem) => (
+            <Toast
+              key={toastItem.id}
+              show
+              onClose={() => dismissToast(toastItem.id)}
+              bg={toastItem.variant === "danger" ? "danger" : "dark"}
+              className="border shadow"
+            >
+              <Toast.Body className="d-flex align-items-center justify-content-between gap-3 text-white py-2 px-3">
+                <span className="small">{toastItem.message}</span>
+                <div className="d-inline-flex align-items-center gap-2 flex-shrink-0">
+                  {toastItem.undoItem && (
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="p-0 fw-semibold text-decoration-none link-info"
+                      onClick={() => handleUndoDismiss(toastItem)}
+                    >
+                      Undo
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-close btn-close-white btn-sm"
+                    aria-label="Close notification"
+                    onClick={() => dismissToast(toastItem.id)}
+                  />
+                </div>
+              </Toast.Body>
+            </Toast>
+          ))}
+        </ToastContainer>
       </div>
     </AudioPreviewProvider>
   );
