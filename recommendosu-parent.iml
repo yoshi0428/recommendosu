@@ -51,6 +51,10 @@
       <excludeFolder url="file://$MODULE_DIR$/logs" />
       <excludeFolder url="file://$MODULE_DIR$/catalog/db_setup/populate_logs" />
       <excludeFolder url="file://$MODULE_DIR$/classifier/models" />
+      <excludeFolder url="file://$MODULE_DIR$/.coverage" />
+      <excludeFolder url="file://$MODULE_DIR$/coverage.xml" />
+      <excludeFolder url="file://$MODULE_DIR$/frontend/coverage" />
+      <excludeFolder url="file://$MODULE_DIR$/htmlcov" />
     </content>
   </component>
 </module>

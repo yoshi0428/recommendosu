@@ -1,12 +1,13 @@
 // Tests for pages/RecommendationsPage.tsx: running and cancelling a request.
 
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  cancelRecommendation,
   getRecommendationPage,
   getRecommendations,
   sendFeedback,
@@ -33,6 +34,8 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
   default: ({
     recommendations,
     totalCount,
+    onVisibleRangeChange,
+    onSelectRecommendation,
     onFeedback,
     onDirectOpen,
     onDismiss,
@@ -59,6 +62,16 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
         >
           direct open item
         </button>
+        <button
+          onClick={() => {
+            if (loaded[0]) onSelectRecommendation?.(loaded[0]);
+          }}
+        >
+          select item
+        </button>
+        <button onClick={() => onVisibleRangeChange(1000, 1050)}>
+          load page 2
+        </button>
         {loaded.map((rec) => {
           const key = rec.variant_id ?? rec.beatmap_id ?? rec.title ?? "row";
           return (
@@ -83,6 +96,7 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
 
 const getRecommendationsMock = vi.mocked(getRecommendations);
 const getRecommendationPageMock = vi.mocked(getRecommendationPage);
+const cancelRecommendationMock = vi.mocked(cancelRecommendation);
 const sendFeedbackMock = vi.mocked(sendFeedback);
 const submitFeedbackMock = vi.mocked(submitFeedback);
 
@@ -533,5 +547,256 @@ describe("RecommendationsPage", () => {
     expect(
       screen.getByText(/Couldn't dismiss B - Two\. Restored to list\./i)
     ).toBeInTheDocument();
+  });
+
+  it("focuses the search bar on '/' shortcut and ignores it inside inputs or with modifier keys", async () => {
+    getRecommendationsMock.mockResolvedValue({
+      recommendation_id: "rec-shortcut",
+      player_id: 42,
+      total_count: 1,
+      recommendations: [{ beatmap_id: 1, title: "Alpha" }],
+    });
+
+    const user = renderPage();
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("1 results: Alpha");
+
+    const searchInput = screen.getByRole("searchbox", {
+      name: "Search recommendations",
+    });
+
+    // Ignored when Ctrl is held.
+    fireEvent.keyDown(window, { key: "/", ctrlKey: true });
+    expect(searchInput).not.toHaveFocus();
+
+    // Ignored when event target is an input element.
+    const bpmInput = screen.getByLabelText("Minimum BPM");
+    bpmInput.focus();
+    fireEvent.keyDown(bpmInput, { key: "/" });
+    expect(searchInput).not.toHaveFocus();
+
+    // Pressing "/" on document body focuses the search bar.
+    bpmInput.blur();
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(searchInput).toHaveFocus();
+  });
+
+  it("shows and auto-hides the score breakdown when selecting a recommendation", async () => {
+    getRecommendationsMock.mockResolvedValue({
+      recommendation_id: "rec-score",
+      player_id: 42,
+      total_count: 1,
+      recommendations: [
+        {
+          beatmap_id: 1,
+          artist: "xi",
+          title: "Freedom Dive",
+          version: "Four Dimensions",
+          final_score: 0.9123,
+          content_similarity: 0.85,
+          difficulty_score: 0.75,
+          mod_preference: 0.65,
+          classifier_score: 0.55,
+        },
+      ],
+    });
+
+    const user = renderPage();
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("1 results: Freedom Dive");
+
+    await user.click(screen.getByText("select item"));
+    expect(
+      screen.getByText(/Breakdown for xi - Freedom Dive \[Four Dimensions\]:/)
+    ).toBeInTheDocument();
+    expect(screen.getByText("0.9123")).toBeInTheDocument();
+
+    // Closing the breakdown alert hides it.
+    await user.click(
+      within(screen.getByRole("alert")).getByRole("button", {
+        name: "Close alert",
+      })
+    );
+    expect(screen.queryByText(/Breakdown for/)).not.toBeInTheDocument();
+
+    // Auto-hides after 2 seconds.
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByText("select item"));
+      expect(screen.getByText(/Breakdown for/)).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(screen.queryByText(/Breakdown for/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels an in-flight recommendation run and handles generation/search/page/undo errors", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    cancelRecommendationMock.mockReset();
+    cancelRecommendationMock.mockResolvedValue({});
+
+    let rejectRun: (err: Error) => void = () => {};
+    getRecommendationsMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRun = reject;
+        })
+    );
+
+    const user = renderPage();
+    await user.click(screen.getByText("Apply & Run"));
+
+    const cancelBtn = await screen.findByRole("button", { name: "Cancel" });
+    await user.click(cancelBtn);
+    expect(cancelRecommendationMock).toHaveBeenCalledTimes(1);
+    rejectRun(new DOMException("aborted", "AbortError"));
+
+    // Generation failure shows a dismissible error alert.
+    getRecommendationsMock.mockRejectedValueOnce(new Error("Backend down"));
+    await user.click(screen.getByText("Apply & Run"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Backend down");
+    await user.click(
+      within(screen.getByRole("alert")).getByRole("button", {
+        name: "Close alert",
+      })
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Load a multi-page result, trigger page 2 fetch, and handle page 2 failure + search failure.
+    getRecommendationsMock.mockResolvedValueOnce({
+      recommendation_id: "rec-pages",
+      player_id: 42,
+      total_count: 1005,
+      recommendations: [
+        {
+          beatmap_id: 1,
+          variant_id: 1,
+          artist: "A",
+          title: "Page 1 Song",
+          final_score: 0.9,
+        },
+      ],
+    });
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("1005 results: Page 1 Song");
+
+    getRecommendationPageMock.mockResolvedValueOnce({
+      recommendation_id: "rec-pages",
+      total_count: 1005,
+      recommendations: [
+        {
+          beatmap_id: 1001,
+          variant_id: 1001,
+          artist: "B",
+          title: "Page 2 Song",
+          final_score: 0.5,
+        },
+      ],
+    });
+    await user.click(screen.getByText("load page 2"));
+    expect(await screen.findByText("Page 2 Song")).toBeInTheDocument();
+
+    // Paginating an active search loads page 2 of search results, and handles page load errors.
+    getRecommendationPageMock.mockResolvedValueOnce({
+      recommendation_id: "rec-pages",
+      total_count: 1005,
+      recommendations: [
+        {
+          beatmap_id: 1,
+          variant_id: 1,
+          artist: "A",
+          title: "Search Hit 1",
+          final_score: 0.9,
+        },
+      ],
+      positions: [0],
+    });
+    const searchInput = screen.getByRole("searchbox", {
+      name: "Search recommendations",
+    });
+    await user.type(searchInput, "hit");
+    expect(
+      await screen.findByText("1005 results: Search Hit 1")
+    ).toBeInTheDocument();
+
+    getRecommendationPageMock.mockResolvedValueOnce({
+      recommendation_id: "rec-pages",
+      total_count: 1005,
+      recommendations: [
+        {
+          beatmap_id: 1002,
+          variant_id: 1002,
+          artist: "C",
+          title: "Search Hit Page 2",
+          final_score: 0.4,
+        },
+      ],
+      positions: [1000],
+    });
+    await user.click(screen.getByText("load page 2"));
+    expect(await screen.findByText("Search Hit Page 2")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+
+    // Search failure surfaces an error alert.
+    getRecommendationPageMock.mockRejectedValueOnce(new Error("Search timeout"));
+    await user.type(searchInput, "failquery");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Search timeout");
+
+    // Undo dismiss failure re-dismisses the card and shows an error toast.
+    submitFeedbackMock.mockReset();
+    submitFeedbackMock
+      .mockResolvedValueOnce(undefined) // dismiss succeeds
+      .mockRejectedValueOnce(new Error("Undo failed")); // undo_dismiss fails
+
+    await user.click(
+      screen.getByRole("button", { name: "dismiss Page 1 Song" })
+    );
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(
+      await screen.findByText(/Couldn't undo dismiss for A - Page 1 Song\./i)
+    ).toBeInTheDocument();
+
+    // Close notification button dismisses the toast.
+    await user.click(
+      screen.getByRole("button", { name: "Close notification" })
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Couldn't undo dismiss for A - Page 1 Song\./i)
+      ).not.toBeInTheDocument()
+    );
+  });
+
+  it("updates nested difficulty settings via the Advanced modal", async () => {
+    getRecommendationsMock.mockResolvedValue({
+      recommendation_id: "rec-nested",
+      player_id: 42,
+      total_count: 0,
+      recommendations: [],
+    });
+
+    const user = renderPage();
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+
+    const starInputs = screen.getAllByLabelText("Star Rating");
+    fireEvent.change(starInputs[0], { target: { value: "0.75" } });
+
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Run Recommender",
+      })
+    );
+
+    expect(getRecommendationsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        difficulty_std_floors: expect.objectContaining({ star_rating: 0.75 }),
+      }),
+      expect.any(Object)
+    );
   });
 });

@@ -205,4 +205,89 @@ class BotOptionsFormattingTest {
         assertEquals(180.0, base.minBpm, 1e-9);
         assertEquals(220.0, base.maxBpm, 1e-9);
     }
+
+    @Test
+    void edgeCasesInRangeAndModParsing() {
+        // Range operators: <=, >, low-only "5-", high-only "-7", bare seconds length, negative/non-finite/future year
+        assertEquals(9.5, BotOptions.parseRange("ar", "<=9.5").high().doubleValue(), 1e-9);
+        assertEquals(5.0, BotOptions.parseRange("stars", ">5").low().doubleValue(), 1e-9);
+        assertEquals(5.0, BotOptions.parseRange("stars", "5-").low().doubleValue(), 1e-9);
+        assertNull(BotOptions.parseRange("stars", "5-").high());
+        assertEquals(7.0, BotOptions.parseRange("stars", "-7").high().doubleValue(), 1e-9);
+        assertNull(BotOptions.parseRange("stars", "-7").low());
+        assertEquals(120.0, BotOptions.parseRange("length", "120+").low().doubleValue(), 1e-9);
+        String futureYear = String.valueOf(Mods.maxBeatmapYear() + 1);
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.parseRange("stars", "NaN+"));
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.parseRange("stars", "-5-6"));
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.parseRange("year", futureYear));
+
+        // Duplicate mods, exact with ~, buildSettings errors
+        assertEquals(List.of("HD"), BotOptions.parseMods("HD HD").required());
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.modSettings("=HDDT ~FL", null));
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.buildSettings(1L, null, null, "bad_hide", null, null));
+        Map<String, String> unknownRange = Map.of("unknown", "1-2");
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.buildSettings(1L, null, null, null, null, unknownRange));
+        Map<String, String> blankRange = Map.of("stars", "   ");
+        assertDoesNotThrow(() -> BotOptions.buildSettings(1L, null, null, null, null, blankRange));
+    }
+
+    @Test
+    void edgeCasesInApplyOverridesAndPresetSummaries() {
+        // applyOverrides: null base, all range fields, mods/hide/status overrides, invalid hide/range
+        RecommendationSettings fromNull = BotOptions.applyOverrides(
+                null, "HR", true, "recent", "loved",
+                Map.of("year", "2020", "stars", "5-6", "bpm", "180-200", "pp", "200-300",
+                        "cs", "4-5", "ar", "9-10", "od", "8-9", "length", "1:30-2:00", "combo", "500-1000"));
+        assertTrue(fromNull.exactMods);
+        assertEquals("loved", fromNull.beatmapStatus);
+        assertFalse(fromNull.excludeAlreadyPlayed);
+        assertTrue(fromNull.excludeRecentPlays);
+        assertEquals(2020, fromNull.minYear);
+        assertEquals(500.0, fromNull.minCombo, 1e-9);
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.applyOverrides(null, null, null, "bad", null, null));
+        Map<String, String> badRange = Map.of("bad", "1-2");
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.applyOverrides(null, null, null, null, null, badRange));
+
+        // summarizePresetSettings branches: null, hide variants, exact empty/non-empty, custom excluded, same min/max, max-only, decimal, length
+        assertEquals("Default settings", BotOptions.summarizePresetSettings(null));
+        RecommendationSettings s1 = BotOptions.buildSettings(null, "=HDDT", true, "played_recent", "all", Map.of("year", "2020", "stars", "<6.5", "length", "1:30-2:05"));
+        String sum1 = BotOptions.summarizePresetSettings(s1);
+        assertTrue(sum1.contains("Hide: Played & recent"));
+        assertTrue(sum1.contains("Exact mods: HDDT"));
+        assertTrue(sum1.contains("Year: 2020"));
+        assertTrue(sum1.contains("Stars: ≤ 6.5"));
+        assertTrue(sum1.contains("Length: 1:30–2:05"));
+
+        RecommendationSettings s2 = new RecommendationSettings();
+        s2.excludeAlreadyPlayed = false;
+        s2.excludeRecentPlays = false;
+        s2.exactMods = true;
+        s2.mods = null;
+        s2.excludedMods = null;
+        String sum2 = BotOptions.summarizePresetSettings(s2);
+        assertTrue(sum2.contains("Hide: Nothing"));
+        assertTrue(sum2.contains("Exact mods: Any"));
+
+        RecommendationSettings s3 = BotOptions.buildSettings(null, "~EZ ~HT ~FL", false, "recent", "all", null);
+        String sum3 = BotOptions.summarizePresetSettings(s3);
+        assertTrue(sum3.contains("Hide: Recent only"));
+        assertTrue(sum3.contains("Excluded: None"));
+
+        RecommendationSettings s4 = BotOptions.buildSettings(null, "-DT", false, "played", "all", null);
+        assertTrue(BotOptions.summarizePresetSettings(s4).contains("Excluded: EZ, HT, FL, DT"));
+    }
+
+    @Test
+    void edgeCasesInBeatmapIdEscapeUrlAndLinkText() {
+        // Beatmap ID / escape / URL / linkText edge cases
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.parseBeatmapId(null));
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.parseBeatmapId("https://osu.ppy.sh/s/12345"));
+        assertEquals("", BotOptions.escapeMarkdown(null));
+        assertEquals("", BotOptions.escapeMarkdown(""));
+        assertNull(BotOptions.beatmapUrl(null));
+        assertNull(BotOptions.beatmapUrl(""));
+        assertFalse(BotOptions.linkText("]backwards[").contains("["));
+        assertFalse(BotOptions.linkText("[[nested]]").contains("["));
+        assertThrows(BotOptions.OptionException.class, () -> BotOptions.validatePresetName(null));
+    }
 }

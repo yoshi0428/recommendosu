@@ -261,4 +261,52 @@ describe("RecommendationRow", () => {
       screen.queryByRole("link", { name: /Matched (Top|Recent) Play/i })
     ).not.toBeInTheDocument();
   });
+
+  it("supports keyboard row selection, hour-long durations, score-only URLs, cover error, and middle-click download", () => {
+    const { onSelectRecommendation, onFeedback, onDirectOpen } = renderRow({
+      recommendation: {
+        ...RECOMMENDATION,
+        title: undefined,
+        length_seconds: 3665,
+        max_combo: null,
+        matched_score_id: "99999",
+        matched_beatmap_id: null,
+        matched_beatmap_title: "Score Only Map",
+      },
+    });
+
+    // Hour-long duration formatted as h:mm:ss and fallback title.
+    expect(screen.getAllByText("1:01:05").length).toBeGreaterThan(0);
+    expect(screen.getByText("Beatmap 123456")).toBeInTheDocument();
+
+    // Score-only matched URL.
+    const subtitle = screen.getByRole("link", {
+      name: /Matched Top Play: Score Only Map/i,
+    });
+    expect(subtitle).toHaveAttribute("href", "https://osu.ppy.sh/scores/99999");
+
+    // Keyboard Enter and Space on <tr> select the row; other keys or child targets do not.
+    const row = subtitle.closest("tr")!;
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.keyDown(row, { key: " " });
+    fireEvent.keyDown(row, { key: "Escape" });
+    fireEvent.keyDown(subtitle, { key: "Enter" });
+    expect(onSelectRecommendation).toHaveBeenCalledTimes(2);
+
+    // Middle-click on download button triggers download.
+    const downloadLink = screen.getByRole("link", {
+      name: "Download beatmap 123456 (.osz)",
+    });
+    fireEvent(downloadLink, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(onDirectOpen).toHaveBeenCalledTimes(1);
+    expect(onFeedback).toHaveBeenCalledWith(
+      "open",
+      expect.objectContaining({ beatmap_id: 123456 })
+    );
+
+    // Cover image error hides the broken image.
+    const img = row.querySelector("img") as HTMLImageElement;
+    fireEvent.error(img);
+    expect(img.style.display).toBe("none");
+  });
 });

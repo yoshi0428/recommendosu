@@ -48,6 +48,9 @@ coverage.xml
 *.cover
 *.py.cover
 *.lcov
+lcov.info
+coverage/
+jacoco.exec
 .hypothesis/
 .pytest_cache/
 cover/

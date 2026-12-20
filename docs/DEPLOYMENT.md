@@ -74,7 +74,7 @@ Docker CE leaves container SELinux labeling off by default, so bind mounts work 
 git clone https://github.com/yoshi0428/recommendosu.git ~/recommendosu
 ```
 
-Snapshot `catalog/recommender.db` (immutable catalog) and `catalog/app.db` (mutable runtime state) with `sqlite3 .backup` so copies stay consistent even while live. Do not upload `recommender.db.jcache` — the backend builds it automatically on first boot.
+Snapshot `catalog/recommender.db` (immutable catalog) and `catalog/app.db` (mutable runtime state) with `sqlite3 .backup` so copies stay consistent even while live. Do not upload `recommender.db.jcache`. The backend builds it automatically on first boot.
 
 ```bash
 # local (from repo root): snapshot and upload databases + secrets
@@ -94,7 +94,7 @@ for f in catalog/recommender.db catalog/app.db; do echo "$f $(sqlite3 "$f" 'PRAG
 
 ## 5. TLS certificate
 
-Set this up before starting the stack — nginx will crash-loop without `/etc/letsencrypt/live/recommendosu.com/`.
+Set this up before starting the stack. Nginx will crash-loop without `/etc/letsencrypt/live/recommendosu.com/`.
 
 ```bash
 sudo dnf -y install epel-release
@@ -141,7 +141,7 @@ sudo certbot renew --dry-run
 
 1. A day ahead, lower the DNS A record TTL (e.g. `300s`).
 2. Confirm `/etc/letsencrypt/live/recommendosu.com/` is in place (step 5).
-3. Start the stack with `--profile bot up --build -d` (see [Docker Commands](../README.md#docker-commands)).
+3. Start the stack with `--profile bot up --build -d` (see [DOCKER.md](DOCKER.md)).
 4. Stop the new `bot` container until cutover so two bots don't answer with the same token.
 5. Smoke-test before DNS changes: `curl --resolve recommendosu.com:443:<VPS_IP> https://recommendosu.com/`.
 6. Stop the old stack (website + bot).
@@ -183,7 +183,7 @@ To replace a local DB, stop anything using it, delete any `-wal`/`-shm` files, a
 
 ## Pushing a recomputed `recommender.db`
 
-Upload only `catalog/recommender.db` — all user data lives in `catalog/app.db`, so swapping the catalog never touches player scores, sessions, feedback, or Discord links. On startup, the backend detects the new file fingerprint and rebuilds `recommender.db.jcache` automatically (~9s cold build, ~0.25s on later boots).
+Upload only `catalog/recommender.db`. All user data lives in `catalog/app.db`, so swapping the catalog never touches player scores, sessions, feedback, or Discord links. On startup, the backend detects the new file fingerprint and rebuilds `recommender.db.jcache` automatically (~9s cold build, ~0.25s on later boots).
 
 ```bash
 # local (from repo root): snapshot and upload under a temp name

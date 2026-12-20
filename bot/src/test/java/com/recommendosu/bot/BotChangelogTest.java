@@ -27,6 +27,13 @@ class BotChangelogTest {
         BotChangelog.ChangelogParts empty = BotChangelog.changelogParts(List.of());
         assertTrue(empty.embeds().isEmpty());
         assertTrue(empty.message().contains("No changes"));
+        assertTrue(BotChangelog.changelogParts(null).embeds().isEmpty());
+
+        BotChangelog.ChangelogParts noBullets = BotChangelog.changelogParts(List.of(
+                new ChangelogEntry("2026-11-01", "Silent", List.of()),
+                new ChangelogEntry("2026-10-01", "NullChanges", null)));
+        assertEquals("-", noBullets.embeds().get(0).description());
+        assertEquals("-", noBullets.embeds().get(1).description());
     }
 
     @Test
