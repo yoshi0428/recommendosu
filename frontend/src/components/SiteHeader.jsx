@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { Form, Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
-import { ChevronUp, CupHot, Funnel, Search } from "react-bootstrap-icons";
+import { CupHot } from "react-bootstrap-icons";
 import ModCheckboxes from "./ModCheckboxes";
 import RecommendationSettingsModal from "./recommendations/RecommendationSettingsModal.jsx";
 import "./SiteHeader.css";
@@ -42,7 +41,7 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
   };
 
   return (
-    <div className="site-header-collapsible d-flex align-items-center gap-1">
+    <div className="site-header-desktop-only d-flex align-items-center gap-1">
       <span className="fw-semibold">{label}:</span>
       {input("min", "Minimum", "Min")}
       <span>-</span>
@@ -52,8 +51,8 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
 }
 
 /**
- * Top workspace header containing quick range/mod filters, run/cancel actions,
- * Advanced Settings modal trigger, mobile search/filter toggles, and navigation links.
+ * Top workspace header containing quick range/mod filters on desktop,
+ * compact action/nav row on mobile, run/cancel actions, and settings modal trigger.
  *
  * @param {object} props
  * @param {object} props.settings - Current recommendation settings state.
@@ -63,9 +62,6 @@ function RangeInput({ settings, updateSetting, name, label, srName, step, inputM
  * @param {() => void} props.onCancelRecommendations - Cancels an in-flight recommendation request.
  * @param {(name: string) => { ok: boolean }} [props.onSavePreset] - Saves current settings as a named preset.
  * @param {boolean} props.loading - Whether a recommendation run is currently in progress.
- * @param {boolean} [props.showSearchToggle=false] - Shows the mobile search toggle button when results are present.
- * @param {boolean} [props.searchOpen=false] - Whether the mobile search bar is currently expanded.
- * @param {() => void} [props.onToggleSearch] - Toggles the mobile search bar visibility.
  * @param {() => Promise<void>} [props.logout] - Signs out the current user when provided.
  * @returns {import("react").JSX.Element} Application header bar.
  */
@@ -77,35 +73,23 @@ function SiteHeader({
   onCancelRecommendations,
   onSavePreset,
   loading,
-  showSearchToggle = false,
-  searchOpen = false,
-  onToggleSearch,
   logout,
 }) {
-  // On phones only, a toggle hides the quick filters and the nav buttons, so
-  // that the results get most of the screen. Larger screens always show them.
-  const [controlsOpen, setControlsOpen] = useState(false);
-
   const handleSubmit = (e) => {
     e.preventDefault();
 
     if (loading) {
       onCancelRecommendations?.();
     } else {
-      setControlsOpen(false);
       onRunRecommendations?.();
     }
   };
 
   return (
-    <header
-      className={`site-header border-bottom py-2${
-        controlsOpen ? " controls-open" : ""
-      }`}
-    >
+    <header className="site-header border-bottom py-2">
       <div className="container-fluid px-3 px-md-4">
-        <div className="row align-items-center g-2">
-          <div className="site-header-collapsible col-12 col-lg-2 order-last order-lg-first d-flex justify-content-center justify-content-lg-start">
+        <div className="site-header-grid row align-items-center g-2">
+          <div className="site-header-coffee col-12 col-lg-2 order-last order-lg-first d-flex justify-content-center justify-content-lg-start">
             <a
               href="https://buymeacoffee.com/recommendosu"
               target="_blank"
@@ -117,15 +101,15 @@ function SiteHeader({
             </a>
           </div>
 
-          <div className="col-12 col-lg-8">
-            <div className="d-flex flex-column align-items-center gap-2 text-center w-100">
+          <div className="site-header-center col-12 col-lg-8">
+            <div className="site-header-center-inner d-flex flex-column align-items-center gap-2 text-center w-100">
               <h1 className="mb-0 fs-4 site-header-title">
                 osu! Beatmap Recommender
               </h1>
 
               <Form
                 onSubmit={handleSubmit}
-                className="d-flex align-items-center justify-content-center flex-wrap gap-1 gap-md-2 small text-muted w-100"
+                className="site-header-form d-flex align-items-center justify-content-center flex-wrap gap-1 gap-md-2 small text-muted w-100"
               >
                 {QUICK_RANGES.map((range) => (
                   <RangeInput
@@ -136,7 +120,7 @@ function SiteHeader({
                   />
                 ))}
 
-                <div className="site-header-collapsible site-header-mods d-flex flex-wrap align-items-center gap-2 ps-md-3">
+                <div className="site-header-desktop-only site-header-mods d-flex flex-wrap align-items-center gap-2 ps-md-3">
                   <ModCheckboxes
                     settings={settings}
                     updateSetting={updateSetting}
@@ -174,40 +158,12 @@ function SiteHeader({
                     onSavePreset={onSavePreset}
                     loading={loading}
                   />
-
-                  <Button
-                    type="button"
-                    variant={controlsOpen ? "secondary" : "outline-secondary"}
-                    size="sm"
-                    className="d-inline-flex d-md-none align-items-center gap-1"
-                    onClick={() => setControlsOpen((open) => !open)}
-                    aria-expanded={controlsOpen}
-                  >
-                    {controlsOpen ? <ChevronUp /> : <Funnel />}
-                    Filters
-                  </Button>
-
-                  {showSearchToggle && (
-                    <Button
-                      type="button"
-                      variant={searchOpen ? "secondary" : "outline-secondary"}
-                      size="sm"
-                      className="d-inline-flex d-md-none align-items-center justify-content-center"
-                      onClick={onToggleSearch}
-                      aria-label={
-                        searchOpen ? "Hide search" : "Search recommendations"
-                      }
-                      aria-expanded={searchOpen}
-                    >
-                      <Search />
-                    </Button>
-                  )}
                 </div>
               </Form>
             </div>
           </div>
 
-          <div className="site-header-collapsible col-12 col-lg-2">
+          <div className="site-header-nav col-12 col-lg-2">
             <div className="d-flex align-items-center justify-content-center justify-content-lg-end gap-2">
               <Button
                 as={Link}

@@ -30,8 +30,6 @@ function RecommendationSearchBar({
   query,
   onChange,
   onClear,
-  onCloseMobile,
-  mobileOpen,
   inputRef,
   totalCount,
   filteredCount,
@@ -55,17 +53,12 @@ function RecommendationSearchBar({
       onClear();
     } else {
       e.currentTarget.blur();
-      onCloseMobile?.();
     }
   };
 
   return (
     <div className="recommendation-search-bar flex-shrink-0 border-bottom">
-      <div
-        className={`recommendation-search-row${
-          mobileOpen || query ? " mobile-open" : ""
-        }`}
-      >
+      <div className="recommendation-search-row">
         <div className="recommendation-search-input-wrap position-relative flex-grow-1">
           <span
             className="recommendation-search-icon position-absolute top-50 translate-middle-y d-inline-flex align-items-center text-body-secondary"
