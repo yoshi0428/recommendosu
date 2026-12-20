@@ -1,5 +1,14 @@
 [
   {
+    "date": "2026-12-19",
+    "title": "direct .osz beatmap downloads and optimistic row dismissal",
+    "changes": [
+      "Website: added a compact download button next to each beatmap cover to grab the .osz file directly via osu.direct (with a 2-second per-row cooldown to prevent accidental double-clicks and a one-time dismissible notice linking to Beatconnect and osu.ppy.sh as fallbacks).",
+      "Website: added an optimistic 'Not interested' dismiss button on each recommendation row that fades the map out immediately without re-fetching, shows a 5-second Undo toast to restore it, and rolls back automatically if the feedback request fails.",
+      "Backend: expanded POST /api/v1/feedback to accept dismiss and undo_dismiss events."
+    ]
+  },
+  {
     "date": "2026-12-16",
     "title": "saved filter presets for website & Discord bot",
     "changes": [
