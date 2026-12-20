@@ -1,9 +1,14 @@
 import { useEffect, useRef } from "react";
 import { Alert, Spinner } from "react-bootstrap";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import RecommendationRow from "./RecommendationRow";
-import { useAudioPreview } from "./AudioPreview";
 import { variantKeyOf } from "../../hooks/useRecommendationResults";
+import type {
+  FeedbackEventType,
+  Recommendation,
+  VariantKey,
+} from "../../types/recommendation";
+import { useAudioPreview } from "./AudioPreview";
+import RecommendationRow from "./RecommendationRow";
 
 const COLUMNS = [
   "Artist - Title",
@@ -16,14 +21,14 @@ const COLUMNS = [
   "OD",
   "Length",
   "Combo",
-];
+] as const;
 
 // The estimated height of a row in pixels, before the table measures it.
 const ROW_HEIGHT = 70;
 
 // Uses a full-width colSpan spacer row instead of CSS transforms or padding on <tbody>
 // so sticky <thead> cells and column widths remain aligned under native table layout.
-function SpacerRow({ height }) {
+function SpacerRow({ height }: { height: number }) {
   return (
     <tr>
       <td
@@ -34,21 +39,26 @@ function SpacerRow({ height }) {
   );
 }
 
+export interface RecommendationBodyProps {
+  recommendations: Array<Recommendation | undefined>;
+  totalCount: number;
+  onVisibleRangeChange: (startIndex: number, endIndex: number) => void;
+  loading: boolean;
+  onSelectRecommendation?: (recommendation: Recommendation) => void;
+  onFeedback?: (
+    eventType: FeedbackEventType,
+    recommendation: Recommendation
+  ) => void;
+  onDirectOpen?: (recommendation: Recommendation) => void;
+  onDismiss?: (recommendation: Recommendation) => void;
+  dismissingIds?: Set<VariantKey>;
+  emptyMessage?: string;
+  listKey?: string;
+}
+
 /**
  * Virtualized recommendations table with lazy page loading, empty/loading states,
  * and automatic scroll reset when the active result list changes.
- *
- * @param {object} props
- * @param {Array<object | undefined>} props.recommendations - Sparse array of loaded recommendation rows.
- * @param {number} props.totalCount - Total number of rows in the active list or search result.
- * @param {(startIndex: number, endIndex: number) => void} props.onVisibleRangeChange - Called when the visible window shifts to trigger page fetches.
- * @param {boolean} props.loading - Whether a new recommendation run is currently executing.
- * @param {(recommendation: object) => void} [props.onSelectRecommendation] - Invoked when a user clicks a row to inspect its score breakdown.
- * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Telemetry callback forwarded to each row.
- * @param {(recommendation: object) => void} [props.onDirectOpen] - Invoked when a user clicks a row's `osu://` direct client link.
- * @param {string} [props.emptyMessage] - Message displayed when `totalCount` is 0.
- * @param {string} [props.listKey=""] - Composite key whose change resets scroll position to the top.
- * @returns {import("react").JSX.Element} Virtualized table, loading indicator, or empty-state alert.
  */
 function RecommendationBody({
   recommendations,
@@ -62,8 +72,8 @@ function RecommendationBody({
   dismissingIds,
   emptyMessage = "No recommendations yet. Apply some settings and run the recommender.",
   listKey = "",
-}) {
-  const scrollRef = useRef(null);
+}: RecommendationBodyProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const { playerOpen } = useAudioPreview();
 
   // The React Compiler cannot optimize TanStack Virtual. This project does not
@@ -94,7 +104,7 @@ function RecommendationBody({
 
   // When rows after the first page scroll into view, fetch them from the server.
   useEffect(() => {
-    if (firstIndex !== undefined) {
+    if (firstIndex !== undefined && lastIndex !== undefined) {
       onVisibleRangeChange(firstIndex, lastIndex);
     }
   }, [firstIndex, lastIndex, onVisibleRangeChange]);
@@ -157,7 +167,9 @@ function RecommendationBody({
                   <tr
                     key={`loading-${virtualRow.index}`}
                     data-index={virtualRow.index}
-                    ref={rowVirtualizer.measureElement}
+                    ref={(node) => {
+                      rowVirtualizer.measureElement(node);
+                    }}
                   >
                     <td
                       colSpan={COLUMNS.length}
@@ -179,7 +191,10 @@ function RecommendationBody({
                   onFeedback={onFeedback}
                   onDirectOpen={onDirectOpen}
                   onDismiss={onDismiss}
-                  isDismissing={dismissingIds?.has(variantKey) ?? false}
+                  isDismissing={
+                    variantKey !== undefined &&
+                    (dismissingIds?.has(variantKey) ?? false)
+                  }
                   virtualRow={virtualRow}
                   rowVirtualizer={rowVirtualizer}
                 />

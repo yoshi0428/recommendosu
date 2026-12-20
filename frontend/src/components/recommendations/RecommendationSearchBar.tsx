@@ -1,28 +1,27 @@
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { Form, Spinner } from "react-bootstrap";
 import { Search, X } from "react-bootstrap-icons";
 
 import "./RecommendationSearchBar.css";
 
+export interface RecommendationSearchBarProps {
+  disabled?: boolean;
+  presetsBar?: ReactNode;
+  query: string;
+  onChange: (nextQuery: string) => void;
+  onClear: () => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  totalCount: number;
+  filteredCount: number;
+  isFiltered: boolean;
+  searching: boolean;
+}
+
 /**
  * Combined results toolbar containing the search input, filter preset bar, and
  * live match count. On tablet/desktop (`>= 768px`), all three sit on one row
  * (`[Search] [Presets] [Count]`); on mobile (`< 768px`), presets stay visible
- * as a single-row scrollable strip while search expands via the header toggle.
- *
- * @param {object} props
- * @param {boolean} [props.disabled=false] - Disables search input before results exist or while loading.
- * @param {import("react").ReactNode} [props.presetsBar] - Optional filter preset bar element.
- * @param {string} props.query - Current search input text.
- * @param {(nextQuery: string) => void} props.onChange - Called when the input value changes.
- * @param {() => void} props.onClear - Clears the query and restores unfiltered results.
- * @param {() => void} [props.onCloseMobile] - Collapses the search bar on mobile screens.
- * @param {boolean} props.mobileOpen - Whether the mobile search drawer is explicitly opened.
- * @param {import("react").RefObject<HTMLInputElement | null>} [props.inputRef] - Ref forwarded to the search input for programmatic focus.
- * @param {number} props.totalCount - Total number of recommendations in the current run.
- * @param {number} props.filteredCount - Number of recommendations matching the active search.
- * @param {boolean} props.isFiltered - Whether filtered search results are currently displayed.
- * @param {boolean} props.searching - Whether a debounced search request is in flight.
- * @returns {import("react").JSX.Element} Unified results toolbar.
+ * as a single-row scrollable strip beneath the search row.
  */
 function RecommendationSearchBar({
   disabled = false,
@@ -35,15 +34,15 @@ function RecommendationSearchBar({
   filteredCount,
   isFiltered,
   searching,
-}) {
+}: RecommendationSearchBarProps) {
   const resultLabel = totalCount === 1 ? "result" : "results";
   const countText = isFiltered
     ? `${filteredCount.toLocaleString()} of ${totalCount.toLocaleString()}`
     : `${totalCount.toLocaleString()} ${resultLabel}`;
 
   // Two-step Escape: clear an active query first while keeping focus for quick re-entry,
-  // then blur and dismiss the mobile bar on a second press when already empty.
-  const handleKeyDown = (e) => {
+  // then blur on a second press when already empty.
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Escape") {
       return;
     }
@@ -65,7 +64,11 @@ function RecommendationSearchBar({
             aria-hidden="true"
           >
             {searching ? (
-              <Spinner animation="border" size="sm" className="recommendation-search-spinner" />
+              <Spinner
+                animation="border"
+                size="sm"
+                className="recommendation-search-spinner"
+              />
             ) : (
               <Search size={14} />
             )}

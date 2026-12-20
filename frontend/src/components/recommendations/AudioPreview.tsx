@@ -1,5 +1,8 @@
 import {
+  type ButtonHTMLAttributes,
+  type CSSProperties,
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useMemo,
@@ -18,19 +21,33 @@ import {
   X,
 } from "react-bootstrap-icons";
 
+import type {
+  FeedbackEventType,
+  Recommendation,
+  VariantKey,
+} from "../../types/recommendation";
 import "./AudioPreview.css";
 
-const AudioPreviewContext = createContext(null);
+export interface AudioPreviewContextValue {
+  activeKey: VariantKey | null;
+  loadingKey: VariantKey | null;
+  isPlaying: boolean;
+  playerOpen: boolean;
+  togglePreview: (row: Recommendation) => Promise<void>;
+}
+
+const AudioPreviewContext = createContext<AudioPreviewContextValue | null>(null);
 
 // The clips of about 10 seconds from osu!. They start at the preview point of the map.
-const previewUrl = (beatmapsetId) => `https://b.ppy.sh/preview/${beatmapsetId}.mp3`;
+const previewUrl = (beatmapsetId: number) =>
+  `https://b.ppy.sh/preview/${beatmapsetId}.mp3`;
 
 const VOLUME_STORAGE_KEY = "audioPreviewVolume";
 const DEFAULT_VOLUME = 0.01;
 // The maximum of the volume slider. The previews are loud.
 const MAX_VOLUME = 0.1;
 
-const formatAudioTime = (seconds) => {
+const formatAudioTime = (seconds: number): string => {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
 
   const totalSeconds = Math.floor(seconds);
@@ -40,7 +57,7 @@ const formatAudioTime = (seconds) => {
   return `${minutes}:${remainingSeconds}`;
 };
 
-const loadVolume = () => {
+const loadVolume = (): number => {
   try {
     const stored = Number(localStorage.getItem(VOLUME_STORAGE_KEY));
     if (stored > 0 && stored <= MAX_VOLUME) return stored;
@@ -50,7 +67,7 @@ const loadVolume = () => {
   return DEFAULT_VOLUME;
 };
 
-const saveVolume = (volume) => {
+const saveVolume = (volume: number): void => {
   try {
     localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
   } catch {
@@ -61,14 +78,13 @@ const saveVolume = (volume) => {
 /**
  * Returns the unique preview key for a recommendation row.
  * Uses `variant_id` before `beatmap_id` so only the clicked mod variant row displays as active.
- *
- * @param {{ variant_id?: string | number, beatmap_id?: number }} recommendation - Recommendation entry.
- * @returns {string | number | undefined} Preview identifier for the row.
  */
-export const previewKeyOf = (recommendation) =>
+export const previewKeyOf = (
+  recommendation: Pick<Recommendation, "variant_id" | "beatmap_id">
+): VariantKey | undefined =>
   recommendation.variant_id ?? recommendation.beatmap_id;
 
-const playOrPause = (audio) => {
+const playOrPause = (audio: HTMLAudioElement): void => {
   if (audio.paused) {
     audio.play().catch(() => {});
   } else {
@@ -78,7 +94,7 @@ const playOrPause = (audio) => {
 
 // Calling load() after removing src forces the browser to abort any in-flight
 // preview download and release the buffered media resource.
-const unloadAudio = (audio) => {
+const unloadAudio = (audio: HTMLAudioElement): void => {
   audio.removeAttribute("src");
   audio.load();
 };
@@ -86,7 +102,11 @@ const unloadAudio = (audio) => {
 // Find the nearest row before (step -1) or after (step 1) the playing row that
 // has a different preview. Variants of one mapset share a preview, so skip them
 // and any unloaded holes in the sparse playlist.
-const neighbour = (playlist, activeKey, step) => {
+const neighbour = (
+  playlist: Array<Recommendation | undefined> | null,
+  activeKey: VariantKey | null,
+  step: -1 | 1
+): Recommendation | null => {
   if (!playlist || activeKey === null) return null;
 
   const index = playlist.findIndex(
@@ -94,10 +114,14 @@ const neighbour = (playlist, activeKey, step) => {
   );
   if (index === -1) return null;
 
-  const currentSet = playlist[index].beatmapset_id;
+  const currentSet = playlist[index]?.beatmapset_id;
   for (let i = index + step; i >= 0 && i < playlist.length; i += step) {
     const row = playlist[i];
-    if (row !== undefined && row.beatmapset_id && row.beatmapset_id !== currentSet) {
+    if (
+      row !== undefined &&
+      row.beatmapset_id &&
+      row.beatmapset_id !== currentSet
+    ) {
       return row;
     }
   }
@@ -111,11 +135,36 @@ const neighbour = (playlist, activeKey, step) => {
 //   open:    the preview of `key` is loaded, and the bar is visible.
 // Each loading object is new, so a slow load can compare its own object with
 // the current phase to know if the user moved on.
-const CLOSED = { phase: "closed", key: null, barVisible: false };
-const loadingPhase = (key, barVisible) => ({ phase: "loading", key, barVisible });
-const openPhase = (key) => ({ phase: "open", key, barVisible: true });
+type PreviewPhase =
+  | { phase: "closed"; key: null; barVisible: false }
+  | { phase: "loading"; key: VariantKey; barVisible: boolean }
+  | { phase: "open"; key: VariantKey; barVisible: true };
 
-function IconButton({ label, active = false, className = "", children, ...props }) {
+const CLOSED: PreviewPhase = { phase: "closed", key: null, barVisible: false };
+const loadingPhase = (key: VariantKey, barVisible: boolean): PreviewPhase => ({
+  phase: "loading",
+  key,
+  barVisible,
+});
+const openPhase = (key: VariantKey): PreviewPhase => ({
+  phase: "open",
+  key,
+  barVisible: true,
+});
+
+interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  label: string;
+  active?: boolean;
+  children: ReactNode;
+}
+
+function IconButton({
+  label,
+  active = false,
+  className = "",
+  children,
+  ...props
+}: IconButtonProps) {
   const buttonClassName = [
     "audio-preview-icon-button btn",
     active && "active",
@@ -136,21 +185,25 @@ function IconButton({ label, active = false, className = "", children, ...props 
   );
 }
 
+export interface AudioPreviewProviderProps {
+  children: ReactNode;
+  playlist?: Array<Recommendation | undefined> | null;
+  onFeedback?: (eventType: FeedbackEventType, recommendation: Recommendation) => void;
+}
+
 /**
  * Provides single-track audio preview playback and renders the floating player bar.
  * Mounted above the virtualized table so playback persists when the active row scrolls
  * out of view and unmounts.
- *
- * @param {object} props
- * @param {import("react").ReactNode} props.children - Descendant components consuming preview state.
- * @param {Array<object | undefined> | null} [props.playlist=null] - Result rows in display order for Previous/Next navigation.
- * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Called with `"preview"` when a new preview starts playing (not on resume).
- * @returns {import("react").JSX.Element} Context provider, hidden `<audio>` element, and floating preview bar.
  */
-export function AudioPreviewProvider({ children, playlist = null, onFeedback }) {
+export function AudioPreviewProvider({
+  children,
+  playlist = null,
+  onFeedback,
+}: AudioPreviewProviderProps) {
   // Mirror phase state in a ref so async play() handlers can detect stale loads.
-  const [preview, setPreview] = useState(CLOSED);
-  const previewRef = useRef(CLOSED);
+  const [preview, setPreview] = useState<PreviewPhase>(CLOSED);
+  const previewRef = useRef<PreviewPhase>(CLOSED);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -158,12 +211,12 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
   const [muted, setMuted] = useState(false);
   const [repeat, setRepeat] = useState(false);
 
-  const audioRef = useRef(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   // Mirror volume in a ref so togglePreview reads the latest level without
   // depending on volume state (keeping the memoized context value stable while dragging the slider).
   const volumeRef = useRef(volume);
 
-  const updatePreview = useCallback((next) => {
+  const updatePreview = useCallback((next: PreviewPhase) => {
     previewRef.current = next;
     setPreview(next);
   }, []);
@@ -183,46 +236,49 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
 
   // Play or pause the preview of the given row. If another preview (or no
   // preview) is loaded, load this one first.
-  const togglePreview = useCallback(async (row) => {
-    const key = previewKeyOf(row);
-    const beatmapsetId = row.beatmapset_id;
-    const audio = audioRef.current;
-    if (!audio || !beatmapsetId) return;
+  const togglePreview = useCallback(
+    async (row: Recommendation) => {
+      const key = previewKeyOf(row);
+      const beatmapsetId = row.beatmapset_id;
+      const audio = audioRef.current;
+      if (!audio || !beatmapsetId || key === undefined) return;
 
-    const current = previewRef.current;
-    if (current.key === key) {
-      // While this preview loads, a second click does nothing.
-      if (current.phase === "open") playOrPause(audio);
-      return;
-    }
+      const current = previewRef.current;
+      if (current.key === key) {
+        // While this preview loads, a second click does nothing.
+        if (current.phase === "open") playOrPause(audio);
+        return;
+      }
 
-    const loading = loadingPhase(key, current.barVisible);
-    updatePreview(loading);
+      const loading = loadingPhase(key, current.barVisible);
+      updatePreview(loading);
 
-    setDuration(0);
-    setCurrentTime(0);
-    audio.src = previewUrl(beatmapsetId);
-    audio.volume = volumeRef.current;
+      setDuration(0);
+      setCurrentTime(0);
+      audio.src = previewUrl(beatmapsetId);
+      audio.volume = volumeRef.current;
 
-    try {
-      // This resolves when the playback starts. It rejects if the preview
-      // cannot load (for example, osu! has no preview for this set).
-      await audio.play();
+      try {
+        // This resolves when the playback starts. It rejects if the preview
+        // cannot load (for example, osu! has no preview for this set).
+        await audio.play();
 
-      if (previewRef.current !== loading) return;
+        if (previewRef.current !== loading) return;
 
-      updatePreview(openPhase(key));
-      onFeedback?.("preview", row);
-    } catch (error) {
-      // A newer preview or a close replaced this one, so there is nothing to report.
-      if (previewRef.current !== loading) return;
+        updatePreview(openPhase(key));
+        onFeedback?.("preview", row);
+      } catch (error) {
+        // A newer preview or a close replaced this one, so there is nothing to report.
+        if (previewRef.current !== loading) return;
 
-      console.error("Failed to play audio preview:", error);
-      // The earlier preview is not in the audio element anymore, so close
-      // the bar. Do not show controls for an empty player.
-      closePreview();
-    }
-  }, [onFeedback, updatePreview, closePreview]);
+        console.error("Failed to play audio preview:", error);
+        // The earlier preview is not in the audio element anymore, so close
+        // the bar. Do not show controls for an empty player.
+        closePreview();
+      }
+    },
+    [onFeedback, updatePreview, closePreview]
+  );
 
   const togglePlayback = () => {
     if (audioRef.current && previewRef.current.phase === "open") {
@@ -230,7 +286,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
     }
   };
 
-  const changeVolume = (newVolume) => {
+  const changeVolume = (newVolume: number) => {
     setVolume(newVolume);
     volumeRef.current = newVolume;
     saveVolume(newVolume);
@@ -245,7 +301,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
     }
   };
 
-  const value = useMemo(
+  const value = useMemo<AudioPreviewContextValue>(
     () => ({
       activeKey: preview.phase === "open" ? preview.key : null,
       loadingKey: preview.phase === "loading" ? preview.key : null,
@@ -260,7 +316,11 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
   // each quick click on "Next" moves one more row down the list.
   const previous = neighbour(playlist, preview.key, -1);
   const next = neighbour(playlist, preview.key, 1);
-  const playRow = (row) => row && togglePreview(row);
+  const playRow = (row: Recommendation | null) => {
+    if (row) {
+      void togglePreview(row);
+    }
+  };
 
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
   const volumeFill = muted ? 0 : (volume / MAX_VOLUME) * 100;
@@ -290,7 +350,11 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
           className="audio-preview-bar position-fixed d-flex align-items-center shadow"
           aria-label="Audio preview"
         >
-          <IconButton label="Previous preview" onClick={() => playRow(previous)} disabled={!previous}>
+          <IconButton
+            label="Previous preview"
+            onClick={() => playRow(previous)}
+            disabled={!previous}
+          >
             <SkipStartFill size={16} />
           </IconButton>
 
@@ -302,7 +366,11 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
             {isPlaying ? <PauseFill size={22} /> : <PlayFill size={22} />}
           </IconButton>
 
-          <IconButton label="Next preview" onClick={() => playRow(next)} disabled={!next}>
+          <IconButton
+            label="Next preview"
+            onClick={() => playRow(next)}
+            disabled={!next}
+          >
             <SkipEndFill size={16} />
           </IconButton>
 
@@ -313,7 +381,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
             id="audio-preview-seek"
             type="range"
             className="audio-preview-range flex-grow-1"
-            style={{ "--fill": `${progress}%` }}
+            style={{ "--fill": `${progress}%` } as CSSProperties}
             min="0"
             max={duration || 0}
             step="0.01"
@@ -330,7 +398,10 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
 
           <span className="audio-preview-time flex-shrink-0">
             {formatAudioTime(currentTime)}
-            <span className="audio-preview-duration"> / {formatAudioTime(duration)}</span>
+            <span className="audio-preview-duration">
+              {" "}
+              / {formatAudioTime(duration)}
+            </span>
           </span>
 
           <IconButton
@@ -348,7 +419,7 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
             id="audio-preview-volume"
             type="range"
             className="audio-preview-range audio-preview-volume flex-shrink-0"
-            style={{ "--fill": `${volumeFill}%` }}
+            style={{ "--fill": `${volumeFill}%` } as CSSProperties}
             min="0"
             max={MAX_VOLUME}
             step="0.001"
@@ -376,15 +447,11 @@ export function AudioPreviewProvider({ children, playlist = null, onFeedback }) 
 
 /**
  * Reads the current audio preview playback state and toggle action from context.
- *
- * @returns {{
- *   activeKey: string | number | null,
- *   loadingKey: string | number | null,
- *   isPlaying: boolean,
- *   playerOpen: boolean,
- *   togglePreview: (row: object) => Promise<void>
- * } | null} Audio preview context value, or `null` outside `AudioPreviewProvider`.
  */
-export function useAudioPreview() {
-  return useContext(AudioPreviewContext);
+export function useAudioPreview(): AudioPreviewContextValue {
+  const ctx = useContext(AudioPreviewContext);
+  if (!ctx) {
+    throw new Error("useAudioPreview must be used within AudioPreviewProvider");
+  }
+  return ctx;
 }

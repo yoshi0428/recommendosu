@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Modal } from "react-bootstrap";
 import { Plus, Trash3, X } from "react-bootstrap-icons";
 
+import type { SavePresetResult } from "../../hooks/useFilterPresets";
+import type { FilterPreset } from "../../types/recommendation";
 import {
   DEFAULT_PRESET_ID,
   summarizePresetFilters,
@@ -10,19 +12,19 @@ import PresetSaveControl from "./PresetSaveControl";
 
 import "./FilterPresetBar.css";
 
+export interface FilterPresetBarProps {
+  presets: FilterPreset[];
+  activePresetId: string | null;
+  onSelectDefault: () => void;
+  onSelectPreset: (preset: FilterPreset) => void;
+  onSavePreset: (name: string) => SavePresetResult;
+  onDeletePreset: (id: string) => void;
+}
+
 /**
  * Horizontally scrollable preset chip bar displayed above the recommendation
  * list. Includes a built-in Default reset chip, user-saved removable preset
  * chips, active-state highlighting, and an inline "+ Save filters" form.
- *
- * @param {object} props
- * @param {Array<{ id: string, name: string, filters: object }>} props.presets - Saved presets.
- * @param {string | null} props.activePresetId - Matching preset ID, `DEFAULT_PRESET_ID`, or `null`.
- * @param {() => void} props.onSelectDefault - Resets settings to defaults and runs recommendations.
- * @param {(preset: { id: string, name: string, filters: object }) => void} props.onSelectPreset - Applies a preset and runs recommendations.
- * @param {(name: string) => { ok: boolean }} props.onSavePreset - Saves current filters under `name`.
- * @param {(id: string) => void} props.onDeletePreset - Removes a saved preset by ID.
- * @returns {import("react").JSX.Element} Filter preset chip bar.
  */
 function FilterPresetBar({
   presets,
@@ -31,10 +33,10 @@ function FilterPresetBar({
   onSelectPreset,
   onSavePreset,
   onDeletePreset,
-}) {
-  const [pendingDelete, setPendingDelete] = useState(null);
+}: FilterPresetBarProps) {
+  const [pendingDelete, setPendingDelete] = useState<FilterPreset | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const scrollRef = useRef(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Translate vertical mouse-wheel scrolling over the preset strip into
   // horizontal scrolling (up -> left, down -> right).
@@ -44,7 +46,7 @@ function FilterPresetBar({
       return;
     }
 
-    const handleWheel = (e) => {
+    const handleWheel = (e: WheelEvent) => {
       if (el.scrollWidth <= el.clientWidth) {
         return;
       }
@@ -63,7 +65,7 @@ function FilterPresetBar({
     ? summarizePresetFilters(pendingDelete.filters)
     : [];
 
-  const handleRequestDelete = (preset) => {
+  const handleRequestDelete = (preset: FilterPreset) => {
     setPendingDelete(preset);
     setDeleteModalOpen(true);
   };
@@ -86,56 +88,56 @@ function FilterPresetBar({
         className="filter-preset-bar flex-shrink-0"
         aria-label="Filter presets"
       >
-      <div ref={scrollRef} className="filter-preset-scroll">
-        <button
-          type="button"
-          className={`filter-preset-chip filter-preset-default${
-            isDefaultActive ? " is-active" : ""
-          }`}
-          aria-pressed={isDefaultActive}
-          onClick={onSelectDefault}
-        >
-          Default
-        </button>
+        <div ref={scrollRef} className="filter-preset-scroll">
+          <button
+            type="button"
+            className={`filter-preset-chip filter-preset-default${
+              isDefaultActive ? " is-active" : ""
+            }`}
+            aria-pressed={isDefaultActive}
+            onClick={onSelectDefault}
+          >
+            Default
+          </button>
 
-        {presets.map((preset) => {
-          const isActive = activePresetId === preset.id;
-          return (
-            <div
-              key={preset.id}
-              className={`filter-preset-pill${isActive ? " is-active" : ""}`}
-            >
-              <button
-                type="button"
-                className="filter-preset-pill-select"
-                aria-pressed={isActive}
-                onClick={() => onSelectPreset(preset)}
+          {presets.map((preset) => {
+            const isActive = activePresetId === preset.id;
+            return (
+              <div
+                key={preset.id}
+                className={`filter-preset-pill${isActive ? " is-active" : ""}`}
               >
-                {preset.name}
-              </button>
-              <button
-                type="button"
-                className="filter-preset-pill-delete"
-                aria-label={`Delete preset ${preset.name}`}
-                onClick={() => handleRequestDelete(preset)}
-              >
-                <X aria-hidden="true" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+                <button
+                  type="button"
+                  className="filter-preset-pill-select"
+                  aria-pressed={isActive}
+                  onClick={() => onSelectPreset(preset)}
+                >
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  className="filter-preset-pill-delete"
+                  aria-label={`Delete preset ${preset.name}`}
+                  onClick={() => handleRequestDelete(preset)}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
 
-      <div className="filter-preset-actions">
-        <PresetSaveControl
-          onSave={onSavePreset}
-          triggerLabel="Save filters"
-          triggerIcon={<Plus aria-hidden="true" />}
-          triggerSize="sm"
-          triggerClassName="filter-preset-add-btn"
-        />
-      </div>
-    </section>
+        <div className="filter-preset-actions">
+          <PresetSaveControl
+            onSave={onSavePreset}
+            triggerLabel="Save filters"
+            triggerIcon={<Plus aria-hidden="true" />}
+            triggerSize="sm"
+            triggerClassName="filter-preset-add-btn"
+          />
+        </div>
+      </section>
 
       <Modal
         show={deleteModalOpen}
@@ -173,8 +175,12 @@ function FilterPresetBar({
                 <div className="d-flex flex-wrap gap-2">
                   {pendingSummary.map(({ label, value }) => (
                     <span key={label} className="filter-preset-summary-badge">
-                      <span className="filter-preset-summary-label">{label}:</span>{" "}
-                      <span className="filter-preset-summary-value">{value}</span>
+                      <span className="filter-preset-summary-label">
+                        {label}:
+                      </span>{" "}
+                      <span className="filter-preset-summary-value">
+                        {value}
+                      </span>
                     </span>
                   ))}
                 </div>

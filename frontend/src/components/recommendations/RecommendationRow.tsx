@@ -1,6 +1,12 @@
 import "./RecommendationRow.css";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Spinner } from "react-bootstrap";
 import {
   Check2,
@@ -10,19 +16,23 @@ import {
   PlayFill,
 } from "react-bootstrap-icons";
 
+import type {
+  FeedbackEventType,
+  Recommendation,
+} from "../../types/recommendation";
 import { previewKeyOf, useAudioPreview } from "./AudioPreview";
 
 const DOWNLOAD_LINK_TOOLTIP = "Download beatmap (.osz) via mirror";
 const DOWNLOAD_COOLDOWN_MS = 2000;
 
-const formatDuration = (totalSeconds) => {
+const formatDuration = (totalSeconds: number | null | undefined): string => {
   if (totalSeconds == null || Number.isNaN(totalSeconds)) return "—";
   const seconds = Math.round(totalSeconds);
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const remainingSeconds = seconds % 60;
 
-  const pad = (num) => String(num).padStart(2, "0");
+  const pad = (num: number) => String(num).padStart(2, "0");
 
   if (hours > 0) {
     return `${hours}:${pad(minutes)}:${pad(remainingSeconds)}`;
@@ -30,12 +40,19 @@ const formatDuration = (totalSeconds) => {
   return `${minutes}:${pad(remainingSeconds)}`;
 };
 
-const formatStat = (value, digits, suffix = "") =>
-  value != null ? `${Number(value).toFixed(digits)}${suffix}` : "—";
+const formatStat = (
+  value: number | null | undefined,
+  digits: number,
+  suffix = ""
+): string => (value != null ? `${Number(value).toFixed(digits)}${suffix}` : "—");
 
-const formatCombo = (combo) => (combo != null ? `${combo.toLocaleString()}x` : "—");
+const formatCombo = (combo: number | null | undefined): string =>
+  combo != null ? `${combo.toLocaleString()}x` : "—";
 
-function resolveMatchedPlayUrl(scoreId, beatmapId) {
+function resolveMatchedPlayUrl(
+  scoreId: string | number | null | undefined,
+  beatmapId: number | null | undefined
+): string | null {
   if (scoreId && beatmapId) {
     return `/api/v1/scores/${scoreId}/redirect?beatmap_id=${beatmapId}`;
   }
@@ -48,7 +65,16 @@ function resolveMatchedPlayUrl(scoreId, beatmapId) {
   return null;
 }
 
-function buildMatchedPlayInfo(recommendation) {
+interface MatchedPlayInfo {
+  url: string;
+  subtitleText: string;
+  tooltipText: string;
+  ariaLabel: string;
+}
+
+function buildMatchedPlayInfo(
+  recommendation: Recommendation
+): MatchedPlayInfo | null {
   const {
     content_similarity,
     matched_beatmap_id,
@@ -92,13 +118,21 @@ function buildMatchedPlayInfo(recommendation) {
   };
 }
 
+interface CoverPreviewButtonProps {
+  coverUrl: string | null;
+  isPlaying: boolean;
+  isLoading: boolean;
+  label: string;
+  onToggle: (e: MouseEvent<HTMLButtonElement>) => void;
+}
+
 function CoverPreviewButton({
   coverUrl,
   isPlaying,
   isLoading,
   label,
   onToggle,
-}) {
+}: CoverPreviewButtonProps) {
   const overlayVisible = !coverUrl || isPlaying || isLoading;
   const PreviewIcon = isPlaying ? PauseFill : PlayFill;
 
@@ -150,13 +184,21 @@ function CoverPreviewButton({
   );
 }
 
-function DownloadButton({ url, label, onDownload }) {
+interface DownloadButtonProps {
+  url: string | null;
+  label: string;
+  onDownload: () => void;
+}
+
+function DownloadButton({ url, label, onDownload }: DownloadButtonProps) {
   const [coolingDown, setCoolingDown] = useState(false);
-  const timerRef = useRef(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
-      clearTimeout(timerRef.current);
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
     };
   }, []);
 
@@ -164,7 +206,7 @@ function DownloadButton({ url, label, onDownload }) {
     return null;
   }
 
-  const triggerDownload = (e) => {
+  const triggerDownload = (e: MouseEvent<HTMLAnchorElement>) => {
     e.stopPropagation();
     if (coolingDown) {
       e.preventDefault();
@@ -209,20 +251,23 @@ function DownloadButton({ url, label, onDownload }) {
   );
 }
 
+export interface RecommendationRowProps {
+  recommendation: Recommendation;
+  onSelectRecommendation?: (recommendation: Recommendation) => void;
+  onFeedback?: (
+    eventType: FeedbackEventType,
+    recommendation: Recommendation
+  ) => void;
+  onDirectOpen?: (recommendation: Recommendation) => void;
+  onDismiss?: (recommendation: Recommendation) => void;
+  isDismissing?: boolean;
+  virtualRow: { index: number };
+  rowVirtualizer: { measureElement: (node: HTMLElement | null) => void };
+}
+
 /**
  * Single virtualized table row displaying a beatmap cover with audio preview toggle,
  * link to osu!, matched-play attribution, and responsive beatmap statistics.
- *
- * @param {object} props
- * @param {object} props.recommendation - Beatmap variant recommendation data.
- * @param {(recommendation: object) => void} [props.onSelectRecommendation] - Called when the row is clicked to open the score breakdown.
- * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Logs `"details"` or `"open"` interaction events.
- * @param {(recommendation: object) => void} [props.onDirectOpen] - Called when the user clicks the beatmap `.osz` download button.
- * @param {(recommendation: object) => void} [props.onDismiss] - Optimistically dismisses this variant from the visible list.
- * @param {boolean} [props.isDismissing=false] - Whether this row is playing its 180ms dismiss fade-out transition.
- * @param {{ index: number }} props.virtualRow - Virtualizer item metadata for row measurement.
- * @param {{ measureElement: (node: HTMLElement | null) => void }} props.rowVirtualizer - TanStack Virtual instance measuring dynamic row heights.
- * @returns {import("react").JSX.Element} Table row element.
  */
 function RecommendationRow({
   recommendation,
@@ -233,7 +278,7 @@ function RecommendationRow({
   isDismissing = false,
   virtualRow,
   rowVirtualizer,
-}) {
+}: RecommendationRowProps) {
   const {
     beatmap_id,
     beatmapset_id,
@@ -259,8 +304,9 @@ function RecommendationRow({
     togglePreview,
   } = useAudioPreview();
   const previewKey = previewKeyOf(recommendation);
-  const isPlaying = activeKey === previewKey && previewPlaying;
-  const isLoading = loadingKey === previewKey;
+  const isPlaying =
+    previewKey !== undefined && activeKey === previewKey && previewPlaying;
+  const isLoading = previewKey !== undefined && loadingKey === previewKey;
 
   const beatmapUrl = beatmap_id ? `https://osu.ppy.sh/b/${beatmap_id}` : "#";
   const downloadUrl = beatmapset_id
@@ -281,7 +327,7 @@ function RecommendationRow({
     onSelectRecommendation?.(recommendation);
   };
 
-  const handleRowKeyDown = (e) => {
+  const handleRowKeyDown = (e: KeyboardEvent<HTMLTableRowElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -373,7 +419,9 @@ function RecommendationRow({
 
             {/* On phones, the stat columns are hidden, so the stats show under the title. */}
             <div className="recommendation-mobile-stats small text-body-secondary">
-              <span className="fw-semibold text-body">{formatStat(pp, 0, "pp")}</span>
+              <span className="fw-semibold text-body">
+                {formatStat(pp, 0, "pp")}
+              </span>
               <span>{mods || "NM"}</span>
               <span>{formatStat(star_rating, 2, "★")}</span>
               <span>{formatStat(bpm, 0, " BPM")}</span>
