@@ -162,12 +162,16 @@ export type FeedbackEventType =
   | "like"
   | "unlike";
 
+export type VariantKey = string | number;
+
 export interface FeedbackEvent {
+  event_type: FeedbackEventType;
   recommendation_id: string | null;
+  variant_id?: VariantKey;
+  position?: number;
+  for_player_id?: number | null;
+  final_score?: number;
   player_id?: number | null;
   beatmap_id?: number;
-  variant_id?: string | number;
   mods?: string;
-  event_type: FeedbackEventType;
-  position?: number;
 }

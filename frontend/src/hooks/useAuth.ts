@@ -1,21 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentUser, logout } from "../api/client";
+import type { User } from "../types/recommendation";
 
-const AUTH_QUERY_KEY = ["auth", "me"];
+const AUTH_QUERY_KEY = ["auth", "me"] as const;
+
+export interface UseAuthResult {
+  user: User | null;
+  loading: boolean;
+  logout: () => Promise<void>;
+}
 
 /**
  * Manages the authenticated osu! user session via TanStack Query.
- *
- * @returns {{
- *   user: object | null,
- *   loading: boolean,
- *   logout: () => Promise<void>
- * }} Current user (or `null` when signed out), initial loading flag, and logout trigger.
  */
-export function useAuth() {
+export function useAuth(): UseAuthResult {
   const queryClient = useQueryClient();
 
-  const { data: user = null, isPending } = useQuery({
+  const { data: user = null, isPending } = useQuery<User | null>({
     queryKey: AUTH_QUERY_KEY,
     queryFn: async () => {
       try {
