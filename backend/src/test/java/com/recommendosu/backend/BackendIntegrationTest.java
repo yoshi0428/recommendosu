@@ -135,6 +135,17 @@ class BackendIntegrationTest {
     }
 
     @Test
+    void scoreRedirectFallsBackToBeatmapAndRejectsInvalidIds() throws Exception {
+        String cookie = "session_id=" + sessionTokens.createSession(777L);
+
+        assertEquals(401, send("GET", "/api/v1/scores/12345/redirect?beatmap_id=200", null).statusCode());
+        assertEquals(400, send("GET", "/api/v1/scores/not-a-num/redirect?beatmap_id=200", null, "Cookie", cookie).statusCode());
+        var redirectResp = send("GET", "/api/v1/scores/12345/redirect?beatmap_id=200", null, "Cookie", cookie);
+        assertEquals(302, redirectResp.statusCode());
+        assertEquals("https://osu.ppy.sh/b/200", redirectResp.headers().firstValue("location").orElse(null));
+    }
+
+    @Test
     void botApiEndpointsParity() throws Exception {
         seedPlayer777("bot");
 

@@ -218,7 +218,7 @@ describe("RecommendationRow", () => {
     });
     expect(subtitle).toHaveAttribute(
       "href",
-      "https://osu.ppy.sh/scores/4667390940"
+      "/api/v1/scores/4667390940/redirect?beatmap_id=75"
     );
     expect(subtitle).toHaveAttribute("target", "_blank");
     expect(subtitle).toHaveAttribute("rel", "noreferrer");

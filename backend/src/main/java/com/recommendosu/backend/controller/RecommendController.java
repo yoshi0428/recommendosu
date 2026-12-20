@@ -7,6 +7,8 @@ import com.recommendosu.backend.core.ContentSimilarity;
 import com.recommendosu.backend.core.FeedbackService;
 import com.recommendosu.backend.core.RecommenderService;
 import com.recommendosu.backend.core.VariantTable;
+import com.recommendosu.backend.osu.OsuApiClient;
+import com.recommendosu.backend.osu.OsuApiClientFactory;
 import com.recommendosu.shared.dto.CancelResponse;
 import com.recommendosu.shared.dto.ErrorResponse;
 import com.recommendosu.shared.dto.FeedbackEvent;
@@ -31,8 +33,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.net.URI;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 /** Authenticated web endpoints for generating, paging, searching, cancelling, and logging feedback on recommendations. */
 @Tag(name = "Recommendations", description = "Authenticated web recommender, pagination/search, cancellation, and implicit feedback endpoints")
@@ -43,13 +49,17 @@ public class RecommendController {
     public static final int DEFAULT_PAGE_SIZE = 1000;
     public static final int MAX_PAGE_SIZE = 5000;
     private static final int MAX_SEARCH_QUERY_LENGTH = 200;
+    private static final int MAX_SCORE_CACHE_ENTRIES = 4096;
+    private static final Pattern NUMERIC_ID = Pattern.compile("^\\d{1,20}$");
     private static final String HEADER_RECOMMENDATION_ID = "X-Recommendation-Id";
     private static final String HEADER_RECOMMENDATION_CANCELLED = "X-Recommendation-Cancelled";
 
     private final RecommenderService recommenderService;
     private final FeedbackService feedbackService;
     private final ResultCache resultCache;
+    private final OsuApiClientFactory apiClientFactory;
     private final boolean updateScoresOnline;
+    private final ConcurrentHashMap<String, Boolean> scoreAvailabilityCache = new ConcurrentHashMap<>();
 
     /**
      * Creates the recommendation controller.
@@ -57,15 +67,18 @@ public class RecommendController {
      * @param recommenderService core recommendation pipeline service
      * @param feedbackService implicit feedback logging service
      * @param resultCache per-owner in-memory cache backing pagination and fuzzy search
+     * @param apiClientFactory osu! API v2 client factory used to verify score availability
      * @param properties application settings controlling online score refreshes
      */
     public RecommendController(
             RecommenderService recommenderService, FeedbackService feedbackService,
-            ResultCache resultCache, RecommendOsuProperties properties
+            ResultCache resultCache, OsuApiClientFactory apiClientFactory,
+            RecommendOsuProperties properties
     ) {
         this.recommenderService = recommenderService;
         this.feedbackService = feedbackService;
         this.resultCache = resultCache;
+        this.apiClientFactory = apiClientFactory;
         this.updateScoresOnline = properties.updateScoresOnline();
     }
 
@@ -198,6 +211,58 @@ public class RecommendController {
     public ResponseEntity<Void> feedback(@CurrentPlayer long playerId, @RequestBody FeedbackEvent event) {
         feedbackService.logEvent(playerId, event);
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Redirects to the osu! score page if the score still exists in osu! API v2,
+     * otherwise falls back to the beatmap page on {@code osu.ppy.sh}.
+     *
+     * @param scoreId numeric osu! score ID
+     * @param beatmapId fallback numeric osu! beatmap ID
+     * @param playerId authenticated player ID (required to enforce session auth)
+     * @return {@code 302 Found} redirecting to the score page or beatmap page fallback
+     */
+    @Operation(
+            summary = "Redirect to matched osu! score or beatmap fallback",
+            description = "Checks via osu! API v2 whether the score is still available on osu.ppy.sh; redirects to the score page if available, otherwise falls back to the beatmap page."
+    )
+    @ApiResponse(responseCode = "302", description = "Redirects to osu.ppy.sh score page or beatmap fallback")
+    @ApiResponse(responseCode = "400", description = "Non-numeric scoreId or beatmap_id", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @GetMapping("/scores/{scoreId}/redirect")
+    public ResponseEntity<Void> redirectToScore(
+            @Parameter(description = "Numeric osu! score ID") @PathVariable("scoreId") String scoreId,
+            @Parameter(description = "Fallback numeric osu! beatmap ID") @RequestParam(name = "beatmap_id") String beatmapId,
+            @CurrentPlayer @SuppressWarnings("unused") long playerId /* enforces session auth */
+    ) {
+        if (!NUMERIC_ID.matcher(scoreId).matches() || !NUMERIC_ID.matcher(beatmapId).matches()) {
+            throw new ApiHttpException(HttpStatus.BAD_REQUEST, "scoreId and beatmap_id must be numeric.");
+        }
+        URI target = URI.create(isScoreAvailable(scoreId)
+                ? "https://osu.ppy.sh/scores/" + scoreId
+                : "https://osu.ppy.sh/b/" + beatmapId);
+        return ResponseEntity.status(HttpStatus.FOUND).location(target).build();
+    }
+
+    private boolean isScoreAvailable(String scoreId) {
+        Boolean cached = scoreAvailabilityCache.get(scoreId);
+        if (cached != null) {
+            return cached;
+        }
+        boolean available;
+        try {
+            available = apiClientFactory.forApplication().get("/scores/" + scoreId, Map.of()) != null;
+        } catch (OsuApiClient.OsuApiNotFoundException _) {
+            available = false;
+        } catch (RuntimeException _) {
+            // Transient API error or missing credentials: fall back to the beatmap page without caching.
+            return false;
+        }
+        if (scoreAvailabilityCache.size() >= MAX_SCORE_CACHE_ENTRIES) {
+            scoreAvailabilityCache.clear();
+        }
+        scoreAvailabilityCache.put(scoreId, available);
+        return available;
     }
 
     static void validatePageRequest(int offset, int limit, int maxPageSize) {

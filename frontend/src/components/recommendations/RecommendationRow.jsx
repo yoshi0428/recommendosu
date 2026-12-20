@@ -35,9 +35,183 @@ const formatStat = (value, digits, suffix = "") =>
 
 const formatCombo = (combo) => (combo != null ? `${combo.toLocaleString()}x` : "—");
 
+function resolveMatchedPlayUrl(scoreId, beatmapId) {
+  if (scoreId && beatmapId) {
+    return `/api/v1/scores/${scoreId}/redirect?beatmap_id=${beatmapId}`;
+  }
+  if (scoreId) {
+    return `https://osu.ppy.sh/scores/${scoreId}`;
+  }
+  if (beatmapId) {
+    return `https://osu.ppy.sh/b/${beatmapId}`;
+  }
+  return null;
+}
+
+function buildMatchedPlayInfo(recommendation) {
+  const {
+    content_similarity,
+    matched_beatmap_id,
+    matched_score_id,
+    matched_beatmap_title,
+    matched_beatmap_artist,
+    matched_difficulty_name,
+    matched_mods,
+    similarity_score,
+    matched_source,
+  } = recommendation;
+
+  const url = resolveMatchedPlayUrl(matched_score_id, matched_beatmap_id);
+  if (!url || !matched_beatmap_title) {
+    return null;
+  }
+
+  const rawSimilarity = similarity_score ?? content_similarity;
+  const matchPercent =
+    rawSimilarity != null && Number.isFinite(Number(rawSimilarity))
+      ? Math.round(Number(rawSimilarity) * 100)
+      : null;
+  const modText =
+    matched_mods && matched_mods !== "NM" ? `+${matched_mods}` : "NM";
+  const sourceLabel =
+    matched_source === "RECENT_PLAY" ? "Recent Play" : "Top Play";
+  const matchPrefix = matchPercent != null ? `${matchPercent}% match - ` : "";
+  const fullTitle = matched_beatmap_artist
+    ? `${matched_beatmap_artist} - ${matched_beatmap_title}`
+    : matched_beatmap_title;
+  const diffSuffix = matched_difficulty_name
+    ? ` [${matched_difficulty_name}]`
+    : "";
+  const percentSuffix = matchPercent != null ? `, ${matchPercent}% match` : "";
+
+  return {
+    url,
+    subtitleText: `${matchPrefix}${matched_beatmap_title} ${modText}`,
+    tooltipText: `${sourceLabel}: ${fullTitle}${diffSuffix} ${modText}`,
+    ariaLabel: `Matched ${sourceLabel}: ${matched_beatmap_title}${diffSuffix} (${modText}${percentSuffix})`,
+  };
+}
+
+function CoverPreviewButton({
+  coverUrl,
+  isPlaying,
+  isLoading,
+  label,
+  onToggle,
+}) {
+  const overlayVisible = !coverUrl || isPlaying || isLoading;
+  const PreviewIcon = isPlaying ? PauseFill : PlayFill;
+
+  return (
+    <button
+      type="button"
+      className="recommendation-cover border-0 p-0 rounded flex-shrink-0 shadow-sm position-relative overflow-hidden bg-secondary"
+      style={{ cursor: "pointer" }}
+      aria-label={label}
+      title={label}
+      onClick={onToggle}
+    >
+      {coverUrl && (
+        <img
+          src={coverUrl}
+          alt=""
+          width="104"
+          height="58"
+          className="w-100 h-100 object-fit-cover"
+          loading="lazy"
+          onError={(e) => {
+            e.currentTarget.style.display = "none";
+          }}
+        />
+      )}
+
+      <div
+        className={`recommendation-cover-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center${
+          overlayVisible ? " is-visible" : ""
+        }`}
+      >
+        {isLoading ? (
+          <Spinner
+            animation="border"
+            size="sm"
+            variant="light"
+            role="status"
+            aria-label="Loading preview"
+          />
+        ) : (
+          <PreviewIcon
+            size={24}
+            className="text-white"
+            style={{ filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))" }}
+          />
+        )}
+      </div>
+    </button>
+  );
+}
+
+function DownloadButton({ url, label, onDownload }) {
+  const [coolingDown, setCoolingDown] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  if (!url) {
+    return null;
+  }
+
+  const triggerDownload = (e) => {
+    e.stopPropagation();
+    if (coolingDown) {
+      e.preventDefault();
+      return;
+    }
+
+    setCoolingDown(true);
+    timerRef.current = setTimeout(() => {
+      setCoolingDown(false);
+      timerRef.current = null;
+    }, DOWNLOAD_COOLDOWN_MS);
+
+    onDownload();
+  };
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className={`recommendation-direct-link btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center flex-shrink-0${
+        coolingDown ? " is-cooling-down" : ""
+      }`}
+      aria-label={label}
+      aria-disabled={coolingDown || undefined}
+      title={
+        coolingDown
+          ? "Download started — please wait a moment"
+          : DOWNLOAD_LINK_TOOLTIP
+      }
+      onClick={triggerDownload}
+      onAuxClick={(e) => {
+        if (e.button === 1) triggerDownload(e);
+      }}
+    >
+      {coolingDown ? (
+        <Check2 size={14} aria-hidden="true" />
+      ) : (
+        <Download size={13} aria-hidden="true" />
+      )}
+    </a>
+  );
+}
+
 /**
  * Single virtualized table row displaying a beatmap cover with audio preview toggle,
- * link to osu!, and responsive beatmap statistics.
+ * link to osu!, matched-play attribution, and responsive beatmap statistics.
  *
  * @param {object} props
  * @param {object} props.recommendation - Beatmap variant recommendation data.
@@ -76,15 +250,6 @@ function RecommendationRow({
     length_seconds,
     max_combo,
     pp,
-    content_similarity,
-    matched_beatmap_id,
-    matched_score_id,
-    matched_beatmap_title,
-    matched_beatmap_artist,
-    matched_difficulty_name,
-    matched_mods,
-    similarity_score,
-    matched_source,
   } = recommendation;
 
   const {
@@ -101,73 +266,15 @@ function RecommendationRow({
   const downloadUrl = beatmapset_id
     ? `https://osu.direct/api/d/${beatmapset_id}`
     : null;
-
   const coverUrl = beatmap_id
     ? `https://assets.ppy.sh/beatmaps/${beatmapset_id}/covers/list.jpg`
     : null;
 
-  // Keep the play/pause overlay visible when there is no cover, or while loading/playing.
-  const overlayVisible = !coverUrl || isPlaying || isLoading;
-  const PreviewIcon = isPlaying ? PauseFill : PlayFill;
-  const previewTargetLabel = title || `beatmap ${beatmap_id}`;
+  const targetLabel = title || `beatmap ${beatmap_id}`;
   const previewButtonLabel = isPlaying
-    ? `Pause ${previewTargetLabel} preview`
-    : `Play ${previewTargetLabel} preview`;
-  const downloadButtonLabel = `Download ${previewTargetLabel} (.osz)`;
-  const dismissButtonLabel = `Not interested in ${previewTargetLabel}`;
-
-  const resolvedSimilarity = similarity_score ?? content_similarity;
-  const matchPercent =
-    resolvedSimilarity != null && Number.isFinite(Number(resolvedSimilarity))
-      ? Math.round(Number(resolvedSimilarity) * 100)
-      : null;
-  const hasMatchedPlay = Boolean(
-    (matched_score_id || matched_beatmap_id) && matched_beatmap_title
-  );
-  const matchedPlayUrl = matched_score_id
-    ? `https://osu.ppy.sh/scores/${matched_score_id}`
-    : matched_beatmap_id
-      ? `https://osu.ppy.sh/b/${matched_beatmap_id}`
-      : null;
-  const matchedModText =
-    matched_mods && matched_mods !== "NM" ? `+${matched_mods}` : "NM";
-  const matchedSourceLabel =
-    matched_source === "RECENT_PLAY" ? "Recent Play" : "Top Play";
-  const matchedSubtitleText = `${
-    matchPercent != null ? `${matchPercent}% match - ` : ""
-  }${matched_beatmap_title} ${matchedModText}`;
-  const matchedFullTitle = matched_beatmap_artist
-    ? `${matched_beatmap_artist} - ${matched_beatmap_title}`
-    : matched_beatmap_title;
-  const matchedTooltipText = `${matchedSourceLabel}: ${matchedFullTitle}${
-    matched_difficulty_name ? ` [${matched_difficulty_name}]` : ""
-  } ${matchedModText}`;
-
-  const [downloadCoolingDown, setDownloadCoolingDown] = useState(false);
-  const cooldownTimerRef = useRef(null);
-
-  useEffect(() => {
-    return () => {
-      clearTimeout(cooldownTimerRef.current);
-    };
-  }, []);
-
-  const triggerDownload = (e) => {
-    e.stopPropagation();
-    if (downloadCoolingDown) {
-      e.preventDefault();
-      return;
-    }
-
-    setDownloadCoolingDown(true);
-    cooldownTimerRef.current = setTimeout(() => {
-      setDownloadCoolingDown(false);
-      cooldownTimerRef.current = null;
-    }, DOWNLOAD_COOLDOWN_MS);
-
-    onFeedback?.("open", recommendation);
-    onDirectOpen?.(recommendation);
-  };
+    ? `Pause ${targetLabel} preview`
+    : `Play ${targetLabel} preview`;
+  const matchedPlay = buildMatchedPlayInfo(recommendation);
 
   const handleRowSelect = () => {
     onFeedback?.("details", recommendation);
@@ -200,81 +307,25 @@ function RecommendationRow({
       <td className="text-start" style={{ width: "40%" }}>
         <div className="d-flex align-items-center gap-2 gap-md-3 text-start">
           <div className="d-flex align-items-stretch gap-1 flex-shrink-0">
-            <button
-              type="button"
-              className="recommendation-cover border-0 p-0 rounded flex-shrink-0 shadow-sm position-relative overflow-hidden bg-secondary"
-              style={{ cursor: "pointer" }}
-              aria-label={previewButtonLabel}
-              title={previewButtonLabel}
-              onClick={(e) => {
+            <CoverPreviewButton
+              coverUrl={coverUrl}
+              isPlaying={isPlaying}
+              isLoading={isLoading}
+              label={previewButtonLabel}
+              onToggle={(e) => {
                 e.stopPropagation();
                 void togglePreview(recommendation);
               }}
-            >
-              {coverUrl && (
-                <img
-                  src={coverUrl}
-                  alt=""
-                  width="104"
-                  height="58"
-                  className="w-100 h-100 object-fit-cover"
-                  loading="lazy"
-                  onError={(e) => {
-                    e.currentTarget.style.display = "none";
-                  }}
-                />
-              )}
+            />
 
-              <div
-                className={`recommendation-cover-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center${
-                  overlayVisible ? " is-visible" : ""
-                }`}
-              >
-                {isLoading ? (
-                  <Spinner
-                    animation="border"
-                    size="sm"
-                    variant="light"
-                    role="status"
-                    aria-label="Loading preview"
-                  />
-                ) : (
-                  <PreviewIcon
-                    size={24}
-                    className="text-white"
-                    style={{ filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))" }}
-                  />
-                )}
-              </div>
-            </button>
-
-            {downloadUrl && (
-              <a
-                href={downloadUrl}
-                target="_blank"
-                rel="noreferrer"
-                className={`recommendation-direct-link btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center flex-shrink-0${
-                  downloadCoolingDown ? " is-cooling-down" : ""
-                }`}
-                aria-label={downloadButtonLabel}
-                aria-disabled={downloadCoolingDown || undefined}
-                title={
-                  downloadCoolingDown
-                    ? "Download started — please wait a moment"
-                    : DOWNLOAD_LINK_TOOLTIP
-                }
-                onClick={triggerDownload}
-                onAuxClick={(e) => {
-                  if (e.button === 1) triggerDownload(e);
-                }}
-              >
-                {downloadCoolingDown ? (
-                  <Check2 size={14} aria-hidden="true" />
-                ) : (
-                  <Download size={13} aria-hidden="true" />
-                )}
-              </a>
-            )}
+            <DownloadButton
+              url={downloadUrl}
+              label={`Download ${targetLabel} (.osz)`}
+              onDownload={() => {
+                onFeedback?.("open", recommendation);
+                onDirectOpen?.(recommendation);
+              }}
+            />
           </div>
 
           <div className="text-break flex-grow-1" style={{ minWidth: 0 }}>
@@ -304,24 +355,18 @@ function RecommendationRow({
               </strong>
             </a>
 
-            {hasMatchedPlay && (
+            {matchedPlay && (
               <div className="recommendation-attribution-wrap mt-1">
                 <a
-                  href={matchedPlayUrl}
+                  href={matchedPlay.url}
                   target="_blank"
                   rel="noreferrer"
-                  title={matchedTooltipText}
-                  aria-label={`Matched ${matchedSourceLabel}: ${matched_beatmap_title}${
-                    matched_difficulty_name
-                      ? ` [${matched_difficulty_name}]`
-                      : ""
-                  } (${matchedModText}${
-                    matchPercent != null ? `, ${matchPercent}% match` : ""
-                  })`}
+                  title={matchedPlay.tooltipText}
+                  aria-label={matchedPlay.ariaLabel}
                   className="recommendation-attribution-subtitle small text-body-secondary link-underline link-underline-opacity-0 link-underline-opacity-100-hover d-inline-block text-truncate"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  {matchedSubtitleText}
+                  {matchedPlay.subtitleText}
                 </a>
               </div>
             )}
@@ -346,8 +391,8 @@ function RecommendationRow({
             <button
               type="button"
               className="recommendation-action-btn btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center flex-shrink-0 ms-auto"
-              aria-label={dismissButtonLabel}
-              title="Not interested, hide from list"
+              aria-label={`Not interested in ${targetLabel}`}
+              title="Not interested — hide from list"
               disabled={isDismissing}
               onClick={(e) => {
                 e.stopPropagation();
