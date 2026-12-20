@@ -4,9 +4,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AudioPreviewProvider } from "@/components/recommendations/AudioPreview";
+import {
+  AudioPreviewProvider,
+  useAudioPreview,
+} from "@/components/recommendations/AudioPreview";
 import RecommendationRow from "@/components/recommendations/RecommendationRow";
 import type { FeedbackEventType, Recommendation } from "@/types/recommendation";
+import { stubStorage } from "./setup";
 
 const RECOMMENDATION: Recommendation = {
   beatmap_id: 1,
@@ -238,5 +242,154 @@ describe("feedback", () => {
       "open",
       "details",
     ]);
+  });
+});
+
+describe("player controls, volume, seek, and edge cases", () => {
+  it("supports play/pause button in bar, seek slider, metadata/timeupdate/ended, mute, and volume persistence", async () => {
+    const store = stubStorage("localStorage");
+    store.set("audioPreviewVolume", "0.05");
+
+    const { user, container } = renderPreview();
+    const audio = container.querySelector("audio")!;
+
+    await user.click(container.querySelector(".recommendation-cover")!);
+    const pauseBtn = await screen.findByRole("button", {
+      name: "Pause preview",
+    });
+
+    // Loaded metadata, timeupdate, and seek slider.
+    Object.defineProperty(audio, "duration", {
+      configurable: true,
+      value: 10,
+    });
+    fireEvent(audio, new Event("loadedmetadata"));
+
+    Object.defineProperty(audio, "currentTime", {
+      configurable: true,
+      writable: true,
+      value: 3.5,
+    });
+    fireEvent(audio, new Event("timeupdate"));
+    expect(screen.getByText("0:03")).toBeInTheDocument();
+
+    const seekSlider = screen.getByLabelText("Audio progress");
+    fireEvent.change(seekSlider, { target: { value: "6" } });
+    expect(audio.currentTime).toBe(6);
+    expect(seekSlider).toHaveAttribute("aria-valuetext", "0:06 of 0:10");
+
+    // Ended resets currentTime to 0.
+    fireEvent(audio, new Event("ended"));
+    expect(audio.currentTime).toBe(0);
+
+    // Pause and resume via bar play/pause button.
+    Object.defineProperty(audio, "paused", {
+      configurable: true,
+      writable: true,
+      value: false,
+    });
+    await user.click(pauseBtn);
+    expect(
+      await screen.findByRole("button", { name: "Play preview" })
+    ).toBeInTheDocument();
+
+    Object.defineProperty(audio, "paused", {
+      configurable: true,
+      writable: true,
+      value: true,
+    });
+    await user.click(screen.getByRole("button", { name: "Play preview" }));
+    expect(
+      await screen.findByRole("button", { name: "Pause preview" })
+    ).toBeInTheDocument();
+
+    // Mute button toggles muted state, and moving volume > 0 unmutes and saves volume.
+    const muteBtn = screen.getByRole("button", { name: "Mute preview" });
+    await user.click(muteBtn);
+    expect(
+      screen.getByRole("button", { name: "Unmute preview" })
+    ).toHaveAttribute("aria-pressed", "true");
+
+    const volumeSlider = screen.getByLabelText("Preview volume");
+    fireEvent.change(volumeSlider, { target: { value: "0.08" } });
+    expect(store.get("audioPreviewVolume")).toBe("0.08");
+    expect(
+      screen.getByRole("button", { name: "Mute preview" })
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("ignores stale play resolutions and rejections when switching tracks mid-load", async () => {
+    let resolveFirst: () => void = () => {};
+    let rejectSecond: (err: Error) => void = () => {};
+    let callCount = 0;
+
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function (
+      this: HTMLMediaElement
+    ) {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      if (callCount === 2) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectSecond = reject;
+        });
+      }
+      this.dispatchEvent(new Event("play"));
+      return Promise.resolve();
+    });
+
+    const row1: Recommendation = { ...RECOMMENDATION, variant_id: 1, beatmapset_id: 10 };
+    const row2: Recommendation = { ...RECOMMENDATION, variant_id: 2, beatmapset_id: 20 };
+    const row3: Recommendation = { ...RECOMMENDATION, variant_id: 3, beatmapset_id: 30 };
+
+    function MultiRowHarness() {
+      const { togglePreview } = useAudioPreview();
+      return (
+        <div>
+          <button onClick={() => void togglePreview(row1)}>Play 1</button>
+          <button onClick={() => void togglePreview(row2)}>Play 2</button>
+          <button onClick={() => void togglePreview(row3)}>Play 3</button>
+        </div>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(
+      <AudioPreviewProvider playlist={[row1, row2, row3]}>
+        <MultiRowHarness />
+      </AudioPreviewProvider>
+    );
+
+    // Start loading row1; clicking row1 again while loading is a no-op.
+    await user.click(screen.getByText("Play 1"));
+    await user.click(screen.getByText("Play 1"));
+    expect(callCount).toBe(1);
+
+    // Switch to row2 before row1 finishes; resolving row1 now is ignored.
+    await user.click(screen.getByText("Play 2"));
+    resolveFirst();
+
+    // Switch to row3 before row2 rejects; rejecting row2 now is ignored and row3 opens.
+    await user.click(screen.getByText("Play 3"));
+    rejectSecond(new Error("stale failure"));
+
+    expect(
+      await screen.findByRole("button", { name: "Close audio preview" })
+    ).toBeInTheDocument();
+  });
+
+  it("throws if useAudioPreview is called outside AudioPreviewProvider", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    function Orphan() {
+      useAudioPreview();
+      return null;
+    }
+
+    expect(() => render(<Orphan />)).toThrow(
+      "useAudioPreview must be used within AudioPreviewProvider"
+    );
   });
 });

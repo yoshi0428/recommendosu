@@ -8,9 +8,12 @@ import {
   getCurrentUser,
   getRecommendationPage,
   getRecommendations,
+  login,
   logout,
+  sendFeedback,
+  submitFeedback,
 } from "@/api/client";
-import type { RecommendationSettings } from "@/types/recommendation";
+import type { FeedbackEvent, RecommendationSettings } from "@/types/recommendation";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -240,8 +243,65 @@ describe("auth helpers", () => {
     expect(await getCurrentUser()).toBeNull();
   });
 
+  it("logout succeeds when the server returns ok", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(logout()).resolves.toBeUndefined();
+    expect(fetchCall().url).toBe("/api/v1/auth/logout");
+    expect(fetchCall().options.method).toBe("POST");
+  });
+
   it("logout throws if the server refuses", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
     await expect(logout()).rejects.toThrow("Failed to log out.");
+  });
+
+  it("login redirects to the osu! OAuth endpoint", () => {
+    const locationMock = { href: "http://localhost/" };
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: locationMock,
+    });
+
+    login();
+
+    expect(locationMock.href).toBe("/api/v1/auth/osu");
+  });
+});
+
+describe("feedback helpers", () => {
+  const EVENT: FeedbackEvent = {
+    event_type: "open",
+    recommendation_id: "rec-1",
+    variant_id: 10,
+    position: 0,
+    for_player_id: 42,
+    final_score: 0.9,
+  };
+
+  it("sendFeedback POSTs with keepalive and swallows network errors", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+
+    await sendFeedback(EVENT);
+
+    const { url, options } = fetchCall();
+    expect(url).toBe("/api/v1/feedback");
+    expect(options.method).toBe("POST");
+    expect(options.keepalive).toBe(true);
+    expect(JSON.parse(String(options.body))).toEqual(EVENT);
+
+    fetchMock.mockRejectedValue(new Error("offline"));
+    await expect(sendFeedback(EVENT)).resolves.toBeUndefined();
+  });
+
+  it("submitFeedback resolves on ok and throws responseError on failure", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+    await expect(submitFeedback(EVENT)).resolves.toBeUndefined();
+
+    fetchMock.mockResolvedValue(
+      jsonResponse({ detail: "Invalid feedback event" }, 400)
+    );
+    await expect(submitFeedback(EVENT)).rejects.toThrow(
+      "Invalid feedback event"
+    );
   });
 });

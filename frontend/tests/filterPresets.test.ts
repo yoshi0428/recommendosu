@@ -142,4 +142,120 @@ describe("filterPresets utilities", () => {
       { label: "Top Play Weight", value: "4.5" },
     ]);
   });
+
+  it("sanitizes invalid inputs, handles storage errors, and summarizes all filter branches", () => {
+    // Non-object / array input falls back to defaults.
+    expect(extractPresetFilters(null)).toEqual(extractPresetFilters({}));
+    expect(extractPresetFilters([])).toEqual(extractPresetFilters({}));
+
+    // Invalid mods, non-finite numbers, invalid status, and invalid nested objects are sanitized.
+    const sanitized = extractPresetFilters({
+      mods: ["DT", "DT", "INVALID", 123],
+      excluded_mods: "not-an-array",
+      beatmap_status: "invalid_status",
+      exclude_already_played: "not-bool",
+      top_weight: Number.NaN,
+      min_bpm: Number.POSITIVE_INFINITY,
+      difficulty_std_floors: "bad",
+      difficulty_feature_weights: { star_rating: 7.5, ar: Number.NaN },
+    });
+    expect(sanitized.mods).toEqual(["DT"]);
+    expect(sanitized.beatmap_status).toBe("all");
+    expect(sanitized.exclude_already_played).toBe(true);
+    expect(sanitized.min_bpm).toBeNull();
+    expect(sanitized.difficulty_feature_weights.star_rating).toBe(7.5);
+
+    // areFiltersEqual detects differences in excluded_mods, nested maps, and scalar fields.
+    expect(
+      areFiltersEqual(
+        { excluded_mods: ["FL"] },
+        { excluded_mods: ["EZ"] }
+      )
+    ).toBe(false);
+    expect(
+      areFiltersEqual(
+        {
+          difficulty_feature_weights: {
+            star_rating: 5,
+            ar: 1,
+            od: 1,
+            bpm: 1,
+          },
+        },
+        {
+          difficulty_feature_weights: {
+            star_rating: 6,
+            ar: 1,
+            od: 1,
+            bpm: 1,
+          },
+        }
+      )
+    ).toBe(false);
+    expect(areFiltersEqual({ min_bpm: 180 }, { min_bpm: 200 })).toBe(false);
+
+    // Storage errors are handled gracefully.
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("quota");
+      },
+    } as unknown as Storage;
+    expect(loadFilterPresets(throwingStorage)).toEqual(createStarterPresets());
+    expect(() => saveFilterPresets([], throwingStorage)).not.toThrow();
+
+    // Missing/invalid id/createdAt/filters and duplicate IDs in stored presets.
+    stubStorage("localStorage");
+    window.localStorage.setItem(
+      PRESETS_STORAGE_KEY,
+      JSON.stringify([
+        { id: "dup", name: "Valid 1", createdAt: "2026-01-01", filters: { min_bpm: 180 } },
+        { id: "dup", name: "Duplicate ID", createdAt: "2026-01-01", filters: { min_bpm: 190 } },
+        { id: "__default__", name: "Default ID Replaced", filters: { min_bpm: 200 } },
+        { id: "no-filters", name: "No Filters", filters: null },
+      ])
+    );
+    const loaded = loadFilterPresets();
+    expect(loaded).toHaveLength(2);
+    expect(loaded[0].id).toBe("dup");
+    expect(loaded[1].id).toMatch(/^preset-/);
+
+    // Summarize exact_mods, excluded_mods, max-only range, boolean toggles, and difficulty overrides.
+    expect(
+      summarizePresetFilters({
+        exclude_already_played: false,
+        exclude_recent_plays: true,
+        exact_mods: true,
+        mods: [],
+        max_bpm: 180,
+        difficulty_std_floors: {
+          star_rating: 0.99,
+          ar: 0.5,
+          od: 0.5,
+          bpm: 10,
+        },
+      })
+    ).toEqual(
+      expect.arrayContaining([
+        { label: "Already Played", value: "Include" },
+        { label: "Recent Plays", value: "Exclude" },
+        { label: "Exact Mods", value: "Any" },
+        { label: "BPM", value: "≤ 180" },
+      ])
+    );
+
+    expect(
+      summarizePresetFilters({
+        excluded_mods: [],
+      })
+    ).toEqual([{ label: "Excluded Mods", value: "None" }]);
+
+    expect(
+      summarizePresetFilters({
+        excluded_mods: ["DT"],
+      })
+    ).toEqual([{ label: "Excluded Mods", value: "DT" }]);
+  });
 });
