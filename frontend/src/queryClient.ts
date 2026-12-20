@@ -2,10 +2,8 @@ import { QueryClient } from "@tanstack/react-query";
 
 /**
  * Creates the application's TanStack Query client with defaults tuned for this app.
- *
- * @returns {QueryClient} Configured query client instance.
  */
-export function createQueryClient() {
+export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {

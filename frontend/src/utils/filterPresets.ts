@@ -1,3 +1,13 @@
+import type {
+  BeatmapStatus,
+  DifficultyFeatureKey,
+  DifficultyFeatureMap,
+  FilterPreset,
+  FilterSummaryEntry,
+  ModName,
+  RecommendationFilters,
+  RecommendationSettings,
+} from "../types/recommendation";
 import { createDefaultSettings } from "./recommendation";
 
 /** Versioned localStorage key for user-saved recommendation filter presets. */
@@ -14,33 +24,41 @@ const OPTIONAL_FILTER_DEFAULTS = {
   exclude_already_played: true,
   exclude_recent_plays: false,
   exact_mods: false,
-  min_year: null,
-  max_year: null,
-  min_cs: null,
-  max_cs: null,
-  min_length: null,
-  max_length: null,
-  min_combo: null,
-  max_combo: null,
+  min_year: null as number | null,
+  max_year: null as number | null,
+  min_cs: null as number | null,
+  max_cs: null as number | null,
+  min_length: null as number | null,
+  max_length: null as number | null,
+  min_combo: null as number | null,
+  max_combo: null as number | null,
 };
 
-const VALID_MODS = new Set(["NM", "HD", "HR", "DT", "EZ", "HT", "FL"]);
-const VALID_STATUSES = new Set(["all", "ranked", "loved"]);
+const VALID_MODS = new Set<ModName>(["NM", "HD", "HR", "DT", "EZ", "HT", "FL"]);
+const VALID_STATUSES = new Set<BeatmapStatus>(["all", "ranked", "loved"]);
 
-const NESTED_NUMERIC_KEYS = new Set([
+type NestedNumericKey = "difficulty_std_floors" | "difficulty_feature_weights";
+
+const NESTED_NUMERIC_KEYS = new Set<NestedNumericKey>([
   "difficulty_std_floors",
   "difficulty_feature_weights",
 ]);
 
+function isModName(value: unknown): value is ModName {
+  return typeof value === "string" && VALID_MODS.has(value as ModName);
+}
+
+function isBeatmapStatus(value: unknown): value is BeatmapStatus {
+  return typeof value === "string" && VALID_STATUSES.has(value as BeatmapStatus);
+}
+
 /**
  * Returns the full canonical default filter object (all UI-editable settings,
  * excluding `player_id`).
- *
- * @returns {object} Canonical default filters.
  */
-export function createDefaultFilters() {
-  const defaults = createDefaultSettings();
-  delete defaults.player_id;
+export function createDefaultFilters(): RecommendationFilters {
+  const { player_id: _playerId, ...defaults } = createDefaultSettings();
+  void _playerId;
   return {
     ...OPTIONAL_FILTER_DEFAULTS,
     ...defaults,
@@ -49,25 +67,22 @@ export function createDefaultFilters() {
 
 /**
  * Normalizes a candidate preset name by trimming whitespace and capping length.
- *
- * @param {unknown} rawName - Raw user input.
- * @returns {string} Trimmed name up to `MAX_PRESET_NAME_LENGTH` chars, or `""`.
  */
-export function normalizePresetName(rawName) {
+export function normalizePresetName(rawName: unknown): string {
   if (typeof rawName !== "string") {
     return "";
   }
   return rawName.trim().slice(0, MAX_PRESET_NAME_LENGTH);
 }
 
-function sanitizeModList(value, fallback) {
+function sanitizeModList(value: unknown, fallback: ModName[]): ModName[] {
   if (!Array.isArray(value)) {
     return [...fallback];
   }
-  const seen = new Set();
-  const result = [];
+  const seen = new Set<ModName>();
+  const result: ModName[] = [];
   for (const item of value) {
-    if (typeof item === "string" && VALID_MODS.has(item) && !seen.has(item)) {
+    if (isModName(item) && !seen.has(item)) {
       seen.add(item);
       result.push(item);
     }
@@ -75,13 +90,17 @@ function sanitizeModList(value, fallback) {
   return result;
 }
 
-function sanitizeNestedNumeric(value, fallback) {
-  const result = { ...fallback };
+function sanitizeNestedNumeric(
+  value: unknown,
+  fallback: DifficultyFeatureMap
+): DifficultyFeatureMap {
+  const result: DifficultyFeatureMap = { ...fallback };
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return result;
   }
-  for (const key of Object.keys(fallback)) {
-    const candidate = value[key];
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(fallback) as DifficultyFeatureKey[]) {
+    const candidate = record[key];
     if (typeof candidate === "number" && Number.isFinite(candidate)) {
       result[key] = candidate;
     }
@@ -89,22 +108,26 @@ function sanitizeNestedNumeric(value, fallback) {
   return result;
 }
 
-function sanitizeNullableNumber(candidate) {
+function sanitizeNullableNumber(candidate: unknown): number | null {
   if (typeof candidate === "number" && Number.isFinite(candidate)) {
     return candidate;
   }
   return null;
 }
 
-function sanitizeFilterField(key, defaultVal, rawValue) {
+function sanitizeFilterField(
+  key: keyof RecommendationFilters,
+  defaultVal: RecommendationFilters[keyof RecommendationFilters],
+  rawValue: unknown
+): RecommendationFilters[keyof RecommendationFilters] {
   if (key === "mods" || key === "excluded_mods") {
-    return sanitizeModList(rawValue, defaultVal);
+    return sanitizeModList(rawValue, defaultVal as ModName[]);
   }
-  if (NESTED_NUMERIC_KEYS.has(key)) {
-    return sanitizeNestedNumeric(rawValue, defaultVal);
+  if (NESTED_NUMERIC_KEYS.has(key as NestedNumericKey)) {
+    return sanitizeNestedNumeric(rawValue, defaultVal as DifficultyFeatureMap);
   }
   if (key === "beatmap_status") {
-    return VALID_STATUSES.has(rawValue) ? rawValue : defaultVal;
+    return isBeatmapStatus(rawValue) ? rawValue : (defaultVal as BeatmapStatus);
   }
   if (typeof defaultVal === "boolean") {
     return typeof rawValue === "boolean" ? rawValue : defaultVal;
@@ -121,39 +144,39 @@ function sanitizeFilterField(key, defaultVal, rawValue) {
  * Extracts and sanitizes all preset-capturable filter fields from a settings
  * object (everything UI-editable except `player_id`), filling missing fields
  * with canonical defaults.
- *
- * @param {unknown} source - Settings or persisted filter object.
- * @returns {object} Sanitized, independent filter object.
  */
-export function extractPresetFilters(source) {
+export function extractPresetFilters(source: unknown): RecommendationFilters {
   const defaults = createDefaultFilters();
   if (!source || typeof source !== "object" || Array.isArray(source)) {
     return defaults;
   }
 
-  const normalized = { ...defaults };
-  for (const [key, defaultVal] of Object.entries(defaults)) {
-    normalized[key] = sanitizeFilterField(key, defaultVal, source[key]);
+  const record = source as Record<string, unknown>;
+  const normalized = { ...defaults } as Record<
+    keyof RecommendationFilters,
+    RecommendationFilters[keyof RecommendationFilters]
+  >;
+  for (const key of Object.keys(defaults) as Array<keyof RecommendationFilters>) {
+    normalized[key] = sanitizeFilterField(key, defaults[key], record[key]);
   }
-  return normalized;
+  return normalized as RecommendationFilters;
 }
 
 /**
  * Produces a full recommendation settings object by combining a preset's
  * filters with the active `player_id`.
- *
- * @param {object} filters - Preset filter payload.
- * @param {number | null | undefined} playerId - Current player ID to preserve.
- * @returns {object} Ready-to-use recommendation settings state.
  */
-export function applyPresetFilters(filters, playerId) {
+export function applyPresetFilters(
+  filters: Partial<RecommendationFilters> | RecommendationSettings,
+  playerId: number | null | undefined
+): RecommendationSettings {
   return {
     ...extractPresetFilters(filters),
     player_id: playerId ?? null,
   };
 }
 
-function sameModSet(a, b) {
+function sameModSet(a: ModName[], b: ModName[]): boolean {
   if (a.length !== b.length) {
     return false;
   }
@@ -164,24 +187,23 @@ function sameModSet(a, b) {
 /**
  * Compares two settings/filter objects for logical equivalence (ignoring
  * `player_id` and mod array ordering).
- *
- * @param {object} left - First settings or filter object.
- * @param {object} right - Second settings or filter object.
- * @returns {boolean} True when both produce the same filter configuration.
  */
-export function areFiltersEqual(left, right) {
+export function areFiltersEqual(
+  left: Partial<RecommendationFilters> | RecommendationSettings,
+  right: Partial<RecommendationFilters> | RecommendationSettings
+): boolean {
   const a = extractPresetFilters(left);
   const b = extractPresetFilters(right);
 
-  for (const key of Object.keys(a)) {
+  for (const key of Object.keys(a) as Array<keyof RecommendationFilters>) {
     if (key === "mods" || key === "excluded_mods") {
       if (!sameModSet(a[key], b[key])) {
         return false;
       }
-    } else if (NESTED_NUMERIC_KEYS.has(key)) {
+    } else if (key === "difficulty_std_floors" || key === "difficulty_feature_weights") {
       const objA = a[key];
       const objB = b[key];
-      for (const nestedKey of Object.keys(objA)) {
+      for (const nestedKey of Object.keys(objA) as DifficultyFeatureKey[]) {
         if (objA[nestedKey] !== objB[nestedKey]) {
           return false;
         }
@@ -196,10 +218,8 @@ export function areFiltersEqual(left, right) {
 
 /**
  * Builds the 3 removable starter presets shown on first visit.
- *
- * @returns {Array<{ id: string, name: string, createdAt: string, filters: object }>}
  */
-export function createStarterPresets() {
+export function createStarterPresets(): FilterPreset[] {
   const createdAt = "2026-01-01T00:00:00.000Z";
   return [
     {
@@ -230,27 +250,34 @@ export function createStarterPresets() {
   ];
 }
 
-function sanitizeStoredPreset(entry) {
+function sanitizeStoredPreset(entry: unknown): FilterPreset | null {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
     return null;
   }
 
-  const name = normalizePresetName(entry.name);
+  const record = entry as Record<string, unknown>;
+  const name = normalizePresetName(record.name);
   if (!name) {
     return null;
   }
 
   const id =
-    typeof entry.id === "string" && entry.id.trim() && entry.id !== DEFAULT_PRESET_ID
-      ? entry.id.trim()
+    typeof record.id === "string" &&
+    record.id.trim() &&
+    record.id !== DEFAULT_PRESET_ID
+      ? record.id.trim()
       : `preset-${crypto.randomUUID()}`;
 
   const createdAt =
-    typeof entry.createdAt === "string" && entry.createdAt.trim()
-      ? entry.createdAt
+    typeof record.createdAt === "string" && record.createdAt.trim()
+      ? record.createdAt
       : new Date().toISOString();
 
-  if (!entry.filters || typeof entry.filters !== "object" || Array.isArray(entry.filters)) {
+  if (
+    !record.filters ||
+    typeof record.filters !== "object" ||
+    Array.isArray(record.filters)
+  ) {
     return null;
   }
 
@@ -258,7 +285,7 @@ function sanitizeStoredPreset(entry) {
     id,
     name,
     createdAt,
-    filters: extractPresetFilters(entry.filters),
+    filters: extractPresetFilters(record.filters),
   };
 }
 
@@ -268,17 +295,15 @@ function sanitizeStoredPreset(entry) {
  * - First visit (missing key): returns the starter presets.
  * - Corrupted / incompatible JSON: resets gracefully to the starter presets.
  * - Empty array `[]`: respected (user intentionally removed all presets).
- *
- * @param {Storage} [storage] - Backing storage (defaults to `window.localStorage`).
- * @returns {Array<{ id: string, name: string, createdAt: string, filters: object }>}
  */
-export function loadFilterPresets(storage) {
-  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+export function loadFilterPresets(storage?: Storage): FilterPreset[] {
+  const target =
+    storage ?? (typeof window !== "undefined" ? window.localStorage : null);
   if (!target) {
     return createStarterPresets();
   }
 
-  let raw;
+  let raw: string | null;
   try {
     raw = target.getItem(PRESETS_STORAGE_KEY);
   } catch {
@@ -290,13 +315,13 @@ export function loadFilterPresets(storage) {
   }
 
   try {
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
       return createStarterPresets();
     }
 
-    const seenIds = new Set();
-    const presets = [];
+    const seenIds = new Set<string>();
+    const presets: FilterPreset[] = [];
     for (const item of parsed) {
       const clean = sanitizeStoredPreset(item);
       if (clean && !seenIds.has(clean.id)) {
@@ -319,12 +344,13 @@ export function loadFilterPresets(storage) {
 /**
  * Persists the preset list to `localStorage`, ignoring storage quota or
  * privacy-mode errors so the UI never crashes.
- *
- * @param {Array<{ id: string, name: string, createdAt: string, filters: object }>} presets
- * @param {Storage} [storage] - Backing storage (defaults to `window.localStorage`).
  */
-export function saveFilterPresets(presets, storage) {
-  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+export function saveFilterPresets(
+  presets: FilterPreset[],
+  storage?: Storage
+): void {
+  const target =
+    storage ?? (typeof window !== "undefined" ? window.localStorage : null);
   if (!target) {
     return;
   }
@@ -336,7 +362,18 @@ export function saveFilterPresets(presets, storage) {
   }
 }
 
-const RANGE_SUMMARY_FIELDS = [
+type RangeKey =
+  | "stars"
+  | "bpm"
+  | "pp"
+  | "cs"
+  | "ar"
+  | "od"
+  | "length"
+  | "combo"
+  | "year";
+
+const RANGE_SUMMARY_FIELDS: ReadonlyArray<[RangeKey, string]> = [
   ["stars", "Stars"],
   ["bpm", "BPM"],
   ["pp", "PP"],
@@ -348,7 +385,16 @@ const RANGE_SUMMARY_FIELDS = [
   ["year", "Year"],
 ];
 
-const SCORING_SUMMARY_FIELDS = [
+type ScoringKey =
+  | "top_weight"
+  | "recent_weight"
+  | "pp_weight"
+  | "ability_top_weight"
+  | "ability_recent_weight"
+  | "ability_pp_weight"
+  | "recency_half_life_days";
+
+const SCORING_SUMMARY_FIELDS: ReadonlyArray<[ScoringKey, string]> = [
   ["top_weight", "Top Play Weight"],
   ["recent_weight", "Recent Play Weight"],
   ["pp_weight", "PP Weight"],
@@ -358,20 +404,20 @@ const SCORING_SUMMARY_FIELDS = [
   ["recency_half_life_days", "Recency Half-Life (days)"],
 ];
 
-const DIFFICULTY_FEATURE_LABELS = {
+const DIFFICULTY_FEATURE_LABELS: Record<DifficultyFeatureKey, string> = {
   star_rating: "Stars",
   ar: "AR",
   od: "OD",
   bpm: "BPM",
 };
 
-const STATUS_LABELS = {
+const STATUS_LABELS: Record<BeatmapStatus, string> = {
   all: "All",
   ranked: "Ranked",
   loved: "Loved",
 };
 
-function formatRangeValue(minVal, maxVal) {
+function formatRangeValue(minVal: number | null, maxVal: number | null): string {
   if (minVal !== null && maxVal !== null) {
     return `${minVal} – ${maxVal}`;
   }
@@ -381,7 +427,11 @@ function formatRangeValue(minVal, maxVal) {
   return `≤ ${maxVal}`;
 }
 
-function appendBasicSummaries(entries, filters, defaults) {
+function appendBasicSummaries(
+  entries: FilterSummaryEntry[],
+  filters: RecommendationFilters,
+  defaults: RecommendationFilters
+): void {
   if (filters.beatmap_status !== defaults.beatmap_status) {
     entries.push({
       label: "Map Status",
@@ -402,7 +452,11 @@ function appendBasicSummaries(entries, filters, defaults) {
   }
 }
 
-function appendModSummaries(entries, filters, defaults) {
+function appendModSummaries(
+  entries: FilterSummaryEntry[],
+  filters: RecommendationFilters,
+  defaults: RecommendationFilters
+): void {
   if (filters.exact_mods) {
     entries.push({
       label: "Exact Mods",
@@ -416,12 +470,18 @@ function appendModSummaries(entries, filters, defaults) {
   if (!sameModSet(filters.excluded_mods, defaults.excluded_mods)) {
     entries.push({
       label: "Excluded Mods",
-      value: filters.excluded_mods.length > 0 ? filters.excluded_mods.join(", ") : "None",
+      value:
+        filters.excluded_mods.length > 0
+          ? filters.excluded_mods.join(", ")
+          : "None",
     });
   }
 }
 
-function appendRangeSummaries(entries, filters) {
+function appendRangeSummaries(
+  entries: FilterSummaryEntry[],
+  filters: RecommendationFilters
+): void {
   for (const [key, label] of RANGE_SUMMARY_FIELDS) {
     const minVal = filters[`min_${key}`];
     const maxVal = filters[`max_${key}`];
@@ -431,14 +491,20 @@ function appendRangeSummaries(entries, filters) {
   }
 }
 
-function appendDifficultyAndScoringSummaries(entries, filters, defaults) {
-  const difficultyGroups = [
+function appendDifficultyAndScoringSummaries(
+  entries: FilterSummaryEntry[],
+  filters: RecommendationFilters,
+  defaults: RecommendationFilters
+): void {
+  const difficultyGroups: ReadonlyArray<[NestedNumericKey, string]> = [
     ["difficulty_std_floors", "Difficulty Std Floors"],
     ["difficulty_feature_weights", "Difficulty Weights"],
   ];
 
   for (const [nestedKey, groupLabel] of difficultyGroups) {
-    const changed = Object.entries(filters[nestedKey])
+    const changed = (
+      Object.entries(filters[nestedKey]) as Array<[DifficultyFeatureKey, number]>
+    )
       .filter(([k, v]) => v !== defaults[nestedKey][k])
       .map(([k, v]) => `${DIFFICULTY_FEATURE_LABELS[k] ?? k}: ${v}`);
     if (changed.length > 0) {
@@ -456,14 +522,13 @@ function appendDifficultyAndScoringSummaries(entries, filters, defaults) {
 /**
  * Returns a human-readable list of `{ label, value }` entries describing every
  * non-default setting stored in a preset.
- *
- * @param {object} rawFilters - Preset filter payload.
- * @returns {Array<{ label: string, value: string }>} Summary entries (empty if all defaults).
  */
-export function summarizePresetFilters(rawFilters) {
+export function summarizePresetFilters(
+  rawFilters: Partial<RecommendationFilters> | RecommendationSettings
+): FilterSummaryEntry[] {
   const filters = extractPresetFilters(rawFilters);
   const defaults = createDefaultFilters();
-  const entries = [];
+  const entries: FilterSummaryEntry[] = [];
 
   appendBasicSummaries(entries, filters, defaults);
   appendModSummaries(entries, filters, defaults);

@@ -1,50 +1,69 @@
+import type {
+  ChangelogEntry,
+  FeedbackEvent,
+  RecommendationPageResponse,
+  RecommendationSettings,
+  User,
+} from "../types/recommendation";
+
 const API_BASE = "/api/v1";
+
+interface ValidationErrorItem {
+  loc?: Array<string | number>;
+  msg?: string;
+}
+
+interface ErrorResponseBody {
+  detail?: string | ValidationErrorItem[];
+}
 
 // Backend validation errors may return `detail` as an array of `{ loc, msg }`
 // entries instead of a plain string; normalize both shapes for Error messages.
-function formatDetail(detail) {
+function formatDetail(detail: ErrorResponseBody["detail"]): string | undefined {
   if (!Array.isArray(detail)) {
     return detail;
   }
   return detail
-    .map((err) => `${err.loc?.join(".") ?? ""}: ${err.msg}`)
+    .map((err) => `${err.loc?.join(".") ?? ""}: ${err.msg ?? ""}`)
     .join("\n");
 }
 
-async function responseError(response, request) {
-  const data = await response.json().catch(() => null);
+async function responseError(
+  response: Response,
+  request: string
+): Promise<Error> {
+  const data = (await response.json().catch(() => null)) as ErrorResponseBody | null;
   return new Error(
     formatDetail(data?.detail) || `${request} failed with status ${response.status}`
   );
 }
 
-async function apiJson(path, request, options) {
+async function apiJson<T>(
+  path: string,
+  request: string,
+  options?: RequestInit
+): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, options);
   if (!response.ok) {
     throw await responseError(response, request);
   }
-  return response.json();
+  return (await response.json()) as T;
 }
 
 /**
  * Fetches the currently authenticated user session.
- *
- * @returns {Promise<object | null>} User profile object, or `null` when unauthenticated.
  */
-export async function getCurrentUser() {
+export async function getCurrentUser(): Promise<User | null> {
   const response = await fetch(`${API_BASE}/auth/me`, {
     credentials: "include",
   });
-  return response.ok ? response.json() : null;
+  return response.ok ? ((await response.json()) as User) : null;
 }
 
 /**
  * Ends the current authenticated session on the server.
- *
- * @returns {Promise<void>}
- * @throws {Error} When the logout endpoint returns a non-OK response.
  */
-export async function logout() {
+export async function logout(): Promise<void> {
   const response = await fetch(`${API_BASE}/auth/logout`, {
     method: "POST",
     credentials: "include",
@@ -56,36 +75,32 @@ export async function logout() {
 
 /**
  * Loads the public changelog entries from the backend.
- *
- * @returns {Promise<Array<{ date: string, title: string, changes: string[] }>>} Changelog entries.
- * @throws {Error} When the request fails.
  */
-export function getChangelog() {
-  return apiJson("/changelog", "Changelog request");
+export function getChangelog(): Promise<ChangelogEntry[]> {
+  return apiJson<ChangelogEntry[]>("/changelog", "Changelog request");
 }
 
 /**
  * Redirects the browser to start the osu! OAuth login flow.
- *
- * @returns {void}
  */
-export function login() {
+export function login(): void {
   window.location.href = `${API_BASE}/auth/osu`;
 }
 
+export interface GetRecommendationsOptions {
+  signal?: AbortSignal;
+  recommendationId?: string;
+}
+
 /**
- * Starts a recommendation run and returns the initial page of results.
- *
- * @param {object} body - Recommendation settings payload for `POST /recommend`.
- * @param {object} [options] - Optional request controls.
- * @param {AbortSignal} [options.signal] - Signal used to abort the fetch.
- * @param {string} [options.recommendationId] - Client-generated UUID sent as
- *   `X-Recommendation-Id` so the run can be cancelled before the response returns.
- * @returns {Promise<object | null>} Initial recommendation payload, or `null` if cancelled (204).
- * @throws {Error} On gateway timeout (504), JSON API errors, or non-JSON proxy errors.
+ * Starts a recommendation run and returns the initial page of results,
+ * or `null` if cancelled (204).
  */
-export async function getRecommendations(body, options = {}) {
-  const headers = {
+export async function getRecommendations(
+  body: RecommendationSettings,
+  options: GetRecommendationsOptions = {}
+): Promise<RecommendationPageResponse | null> {
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.recommendationId && {
       "X-Recommendation-Id": options.recommendationId,
@@ -118,7 +133,7 @@ export async function getRecommendations(body, options = {}) {
     if (!response.ok) {
       throw await responseError(response, "Recommendation request");
     }
-    return response.json();
+    return (await response.json()) as RecommendationPageResponse;
   }
 
   // Non-JSON proxy error page (e.g. HTML 502): surface status and content type instead of a JSON parse failure.
@@ -128,31 +143,27 @@ export async function getRecommendations(body, options = {}) {
   );
 }
 
+export interface GetRecommendationPageOptions {
+  signal?: AbortSignal;
+  query?: string;
+}
+
 /**
  * Fetches a paginated slice of an existing recommendation result set, optionally filtered by query.
- *
- * @param {string} recommendationId - Server recommendation result identifier.
- * @param {number} offset - Zero-based row offset to fetch from.
- * @param {number} limit - Maximum number of rows to return.
- * @param {object} [options] - Optional request controls.
- * @param {AbortSignal} [options.signal] - Signal used to cancel the fetch.
- * @param {string} [options.query] - Optional search filter string.
- * @returns {Promise<object>} Page response containing `recommendations`, `total_count`, and optional `positions`.
- * @throws {Error} When the page request fails.
  */
 export function getRecommendationPage(
-  recommendationId,
-  offset,
-  limit,
-  options = {}
-) {
+  recommendationId: string,
+  offset: number,
+  limit: number,
+  options: GetRecommendationPageOptions = {}
+): Promise<RecommendationPageResponse> {
   const params = new URLSearchParams({
     offset: String(offset),
     limit: String(limit),
     ...(options.query && { q: options.query }),
   });
 
-  return apiJson(
+  return apiJson<RecommendationPageResponse>(
     `/recommend/${recommendationId}/page?${params}`,
     "Recommendation page request",
     { credentials: "include", signal: options.signal }
@@ -161,13 +172,11 @@ export function getRecommendationPage(
 
 /**
  * Requests server-side cancellation of an in-flight recommendation run.
- *
- * @param {string} recommendationId - Identifier matching the run's `X-Recommendation-Id`.
- * @returns {Promise<object>} Cancellation acknowledgement payload.
- * @throws {Error} When the cancellation request fails.
  */
-export function cancelRecommendation(recommendationId) {
-  return apiJson(
+export function cancelRecommendation(
+  recommendationId: string
+): Promise<Record<string, unknown>> {
+  return apiJson<Record<string, unknown>>(
     `/recommend/${recommendationId}/cancel`,
     "Cancellation request",
     { method: "POST", credentials: "include" }
@@ -177,11 +186,8 @@ export function cancelRecommendation(recommendationId) {
 /**
  * Sends a fire-and-forget user interaction event (preview, details, open) to the backend.
  * Uses `keepalive` so events survive tab/page navigation and swallows errors to never disrupt UX.
- *
- * @param {object} event - Telemetry payload describing the user action.
- * @returns {Promise<void>}
  */
-export async function sendFeedback(event) {
+export async function sendFeedback(event: FeedbackEvent): Promise<void> {
   try {
     await fetch(`${API_BASE}/feedback`, {
       method: "POST",
@@ -198,12 +204,8 @@ export async function sendFeedback(event) {
 /**
  * Submits an explicit user feedback mutation (dismiss, undo_dismiss, like, unlike)
  * and throws on HTTP or network failure so optimistic UI updates can roll back cleanly.
- *
- * @param {object} event - Validated feedback payload for `POST /feedback`.
- * @returns {Promise<void>}
- * @throws {Error} When the backend returns a non-OK status or the network fails.
  */
-export async function submitFeedback(event) {
+export async function submitFeedback(event: FeedbackEvent): Promise<void> {
   const response = await fetch(`${API_BASE}/feedback`, {
     method: "POST",
     credentials: "include",

@@ -1,11 +1,17 @@
-const DEFAULT_DIFFICULTY_STD_FLOORS = {
+import type {
+  DifficultyFeatureMap,
+  ModName,
+  RecommendationSettings,
+} from "../types/recommendation";
+
+const DEFAULT_DIFFICULTY_STD_FLOORS: DifficultyFeatureMap = {
   star_rating: 0.35,
   ar: 0.5,
   od: 0.5,
   bpm: 15.0,
 };
 
-const DEFAULT_DIFFICULTY_FEATURE_WEIGHTS = {
+const DEFAULT_DIFFICULTY_FEATURE_WEIGHTS: DifficultyFeatureMap = {
   star_rating: 4.0,
   ar: 1.5,
   od: 1.0,
@@ -15,19 +21,15 @@ const DEFAULT_DIFFICULTY_FEATURE_WEIGHTS = {
 /**
  * Mods excluded from recommendations by default until the user explicitly re-enables them.
  * Mirrors `Mods.DEFAULT_EXCLUDED_MODS` in the backend.
- *
- * @type {string[]}
  */
-export const DEFAULT_EXCLUDED_MODS = ["EZ", "HT", "FL"];
+export const DEFAULT_EXCLUDED_MODS: readonly ModName[] = ["EZ", "HT", "FL"];
 
 /**
  * Builds a fresh copy of the UI-editable settings payload for `POST /recommend`.
  * Omitted parameters (result limit, similarity weights, etc.) fall back to backend
  * defaults in `RecommendationSettings`.
- *
- * @returns {object} Default recommendation request settings.
  */
-export function createDefaultSettings() {
+export function createDefaultSettings(): RecommendationSettings {
   return {
     player_id: null,
     beatmap_status: "all",
