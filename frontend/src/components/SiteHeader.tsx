@@ -148,22 +148,24 @@ function SiteHeader({
                 onSubmit={handleSubmit}
                 className="site-header-form d-flex align-items-center justify-content-center flex-wrap gap-1 gap-md-2 small text-muted w-100"
               >
-                {QUICK_RANGES.map((range) => (
-                  <RangeInput
-                    key={range.name}
-                    settings={settings}
-                    updateSetting={updateSetting}
-                    {...range}
-                  />
-                ))}
+                <div className="site-header-desktop-only site-header-filters">
+                  {QUICK_RANGES.map((range) => (
+                    <RangeInput
+                      key={range.name}
+                      settings={settings}
+                      updateSetting={updateSetting}
+                      {...range}
+                    />
+                  ))}
 
-                <div className="site-header-desktop-only site-header-mods d-flex flex-wrap align-items-center gap-2 ps-md-3">
-                  <ModCheckboxes
-                    settings={settings}
-                    updateSetting={updateSetting}
-                    idPrefix="header-mod-"
-                    compact
-                  />
+                  <div className="site-header-desktop-only site-header-mods d-flex flex-wrap align-items-center gap-2 ps-lg-3">
+                    <ModCheckboxes
+                      settings={settings}
+                      updateSetting={updateSetting}
+                      idPrefix="header-mod-"
+                      compact
+                    />
+                  </div>
                 </div>
 
                 <div className="site-header-actions d-flex align-items-center gap-2 flex-nowrap">
