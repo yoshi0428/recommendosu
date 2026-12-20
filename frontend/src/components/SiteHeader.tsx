@@ -89,8 +89,8 @@ export interface SiteHeaderProps {
   settings: RecommendationSettings;
   updateSetting: UpdateSettingFn;
   updateNestedSetting: UpdateNestedSettingFn;
-  onRunRecommendations: () => void;
-  onCancelRecommendations?: () => void;
+  onRunRecommendations: () => void | Promise<void>;
+  onCancelRecommendations?: () => void | Promise<void>;
   onSavePreset?: (rawName: string) => SavePresetResult;
   loading: boolean;
   logout?: () => Promise<void>;

@@ -21,13 +21,10 @@ export type UpdateNestedSettingFn = (
   value: number
 ) => void;
 
-export interface RecommendationFilters {
+export interface CoreRecommendationFilters {
   beatmap_status: BeatmapStatus;
   mods: ModName[];
   excluded_mods: ModName[];
-  exclude_already_played: boolean;
-  exclude_recent_plays: boolean;
-  exact_mods: boolean;
 
   min_stars: number | null;
   max_stars: number | null;
@@ -35,72 +32,45 @@ export interface RecommendationFilters {
   max_bpm: number | null;
   min_pp: number | null;
   max_pp: number | null;
-  min_cs: number | null;
-  max_cs: number | null;
   min_ar: number | null;
   max_ar: number | null;
   min_od: number | null;
   max_od: number | null;
+
+  difficulty_std_floors: DifficultyFeatureMap;
+  difficulty_feature_weights: DifficultyFeatureMap;
+
+  top_weight: number;
+  recent_weight: number;
+  pp_weight: number;
+
+  ability_top_weight: number;
+  ability_recent_weight: number;
+  ability_pp_weight: number;
+  recency_half_life_days: number;
+}
+
+export interface OptionalRecommendationFilters {
+  exclude_already_played: boolean;
+  exclude_recent_plays: boolean;
+  exact_mods: boolean;
+  min_cs: number | null;
+  max_cs: number | null;
   min_length: number | null;
   max_length: number | null;
   min_combo: number | null;
   max_combo: number | null;
   min_year: number | null;
   max_year: number | null;
-
-  difficulty_std_floors: DifficultyFeatureMap;
-  difficulty_feature_weights: DifficultyFeatureMap;
-
-  top_weight: number;
-  recent_weight: number;
-  pp_weight: number;
-
-  ability_top_weight: number;
-  ability_recent_weight: number;
-  ability_pp_weight: number;
-  recency_half_life_days: number;
 }
 
-export interface RecommendationSettings {
-  player_id: number | null;
-  beatmap_status: BeatmapStatus;
-  mods: ModName[];
-  excluded_mods: ModName[];
-  exclude_already_played?: boolean;
-  exclude_recent_plays?: boolean;
-  exact_mods?: boolean;
+export type RecommendationFilters = CoreRecommendationFilters &
+  OptionalRecommendationFilters;
 
-  min_stars: number | null;
-  max_stars: number | null;
-  min_bpm: number | null;
-  max_bpm: number | null;
-  min_pp: number | null;
-  max_pp: number | null;
-  min_cs?: number | null;
-  max_cs?: number | null;
-  min_ar: number | null;
-  max_ar: number | null;
-  min_od: number | null;
-  max_od: number | null;
-  min_length?: number | null;
-  max_length?: number | null;
-  min_combo?: number | null;
-  max_combo?: number | null;
-  min_year?: number | null;
-  max_year?: number | null;
-
-  difficulty_std_floors: DifficultyFeatureMap;
-  difficulty_feature_weights: DifficultyFeatureMap;
-
-  top_weight: number;
-  recent_weight: number;
-  pp_weight: number;
-
-  ability_top_weight: number;
-  ability_recent_weight: number;
-  ability_pp_weight: number;
-  recency_half_life_days: number;
-}
+export type RecommendationSettings = CoreRecommendationFilters &
+  Partial<OptionalRecommendationFilters> & {
+    player_id: number | null;
+  };
 
 export interface FilterPreset {
   id: string;

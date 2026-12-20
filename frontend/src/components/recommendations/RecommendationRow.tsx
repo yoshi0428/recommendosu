@@ -140,7 +140,6 @@ function CoverPreviewButton({
     <button
       type="button"
       className="recommendation-cover border-0 p-0 rounded flex-shrink-0 shadow-sm position-relative overflow-hidden bg-secondary"
-      style={{ cursor: "pointer" }}
       aria-label={label}
       title={label}
       onClick={onToggle}
@@ -347,7 +346,6 @@ function RecommendationRow({
       tabIndex={0}
       onClick={handleRowSelect}
       onKeyDown={handleRowKeyDown}
-      style={{ cursor: "pointer" }}
       title="Click to view score breakdown"
     >
       <td className="recommendation-main-cell text-start">

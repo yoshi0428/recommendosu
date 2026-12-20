@@ -215,9 +215,7 @@ function RecommendationsPage({ user, logout }: RecommendationsPageProps) {
           updateSetting={updateSetting}
           updateNestedSetting={updateNestedSetting}
           onRunRecommendations={handleSubmit}
-          onCancelRecommendations={() => {
-            void cancelRecommendations();
-          }}
+          onCancelRecommendations={cancelRecommendations}
           onSavePreset={savePreset}
           loading={loading}
           logout={handleLogout}

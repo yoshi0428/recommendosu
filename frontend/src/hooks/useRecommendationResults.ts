@@ -108,6 +108,31 @@ const isAborted = (err: unknown): boolean =>
 const getErrorMessage = (err: unknown, fallback: string): string =>
   err instanceof Error && err.message ? err.message : fallback;
 
+const addToSet = <T,>(set: Set<T>, item: T): Set<T> => {
+  if (set.has(item)) return set;
+  const next = new Set(set);
+  next.add(item);
+  return next;
+};
+
+const removeFromSet = <T,>(set: Set<T>, item: T): Set<T> => {
+  if (!set.has(item)) return set;
+  const next = new Set(set);
+  next.delete(item);
+  return next;
+};
+
+const clearTimer = <K,>(
+  timers: Map<K, ReturnType<typeof setTimeout>>,
+  key: K
+): void => {
+  const timer = timers.get(key);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    timers.delete(key);
+  }
+};
+
 export const variantKeyOf = (
   recommendation: Pick<Recommendation, "variant_id" | "beatmap_id"> | null | undefined
 ): VariantKey | undefined =>
@@ -205,11 +230,7 @@ export function useRecommendationResults() {
   }, []);
 
   const dismissToast = useCallback((id: number) => {
-    const timer = toastTimersRef.current.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      toastTimersRef.current.delete(id);
-    }
+    clearTimer(toastTimersRef.current, id);
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
@@ -222,11 +243,7 @@ export function useRecommendationResults() {
         nextToast.variant === "info"
           ? prev.filter((item) => {
               if (item.variant === "info") {
-                const timer = toastTimersRef.current.get(item.id);
-                if (timer !== undefined) {
-                  clearTimeout(timer);
-                  toastTimersRef.current.delete(item.id);
-                }
+                clearTimer(toastTimersRef.current, item.id);
                 return false;
               }
               return true;
@@ -574,30 +591,13 @@ export function useRecommendationResults() {
       const key = variantKeyOf(recommendation);
       if (key === undefined) return undefined;
 
-      const existingTimer = dismissTimersRef.current.get(key);
-      if (existingTimer !== undefined) {
-        clearTimeout(existingTimer);
-      }
-      setDismissingIds((prev) => {
-        const next = new Set(prev);
-        next.add(key);
-        return next;
-      });
+      clearTimer(dismissTimersRef.current, key);
+      setDismissingIds((prev) => addToSet(prev, key));
 
       const timerId = setTimeout(() => {
         dismissTimersRef.current.delete(key);
-        setDismissingIds((prev) => {
-          if (!prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-        setDismissedIds((prev) => {
-          if (prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.add(key);
-          return next;
-        });
+        setDismissingIds((prev) => removeFromSet(prev, key));
+        setDismissedIds((prev) => addToSet(prev, key));
       }, DISMISS_ANIMATION_MS);
       dismissTimersRef.current.set(key, timerId);
 
@@ -613,25 +613,10 @@ export function useRecommendationResults() {
       if (!context) return;
       const { key, recommendation, undoToastId } = context;
 
-      const existingTimer = dismissTimersRef.current.get(key);
-      if (existingTimer !== undefined) {
-        clearTimeout(existingTimer);
-        dismissTimersRef.current.delete(key);
-      }
+      clearTimer(dismissTimersRef.current, key);
       dismissToast(undoToastId);
-
-      setDismissingIds((prev) => {
-        if (!prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
-      setDismissedIds((prev) => {
-        if (!prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
+      setDismissingIds((prev) => removeFromSet(prev, key));
+      setDismissedIds((prev) => removeFromSet(prev, key));
 
       showToast({
         variant: "danger",
@@ -652,24 +637,9 @@ export function useRecommendationResults() {
       const key = variantKeyOf(recommendation);
       if (key === undefined) return undefined;
 
-      const existingTimer = dismissTimersRef.current.get(key);
-      if (existingTimer !== undefined) {
-        clearTimeout(existingTimer);
-        dismissTimersRef.current.delete(key);
-      }
-
-      setDismissingIds((prev) => {
-        if (!prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
-      setDismissedIds((prev) => {
-        if (!prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
+      clearTimer(dismissTimersRef.current, key);
+      setDismissingIds((prev) => removeFromSet(prev, key));
+      setDismissedIds((prev) => removeFromSet(prev, key));
       if (toastId != null) {
         dismissToast(toastId);
       }
@@ -680,11 +650,7 @@ export function useRecommendationResults() {
       if (!context) return;
       const { key, recommendation } = context;
 
-      setDismissedIds((prev) => {
-        const next = new Set(prev);
-        next.add(key);
-        return next;
-      });
+      setDismissedIds((prev) => addToSet(prev, key));
       showToast({
         variant: "danger",
         message: `Couldn't undo dismiss for ${formatBeatmapLabel(recommendation)}.`,

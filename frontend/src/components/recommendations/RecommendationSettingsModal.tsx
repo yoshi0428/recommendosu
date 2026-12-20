@@ -19,8 +19,8 @@ export interface RecommendationSettingsModalProps {
   settings: RecommendationSettings;
   updateSetting: UpdateSettingFn;
   updateNestedSetting: UpdateNestedSettingFn;
-  onRunRecommendations: () => void;
-  onCancelRecommendations?: () => void;
+  onRunRecommendations: () => void | Promise<void>;
+  onCancelRecommendations?: () => void | Promise<void>;
   onSavePreset?: (name: string) => SavePresetResult;
   loading: boolean;
 }
