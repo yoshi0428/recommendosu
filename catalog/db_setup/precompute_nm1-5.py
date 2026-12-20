@@ -68,7 +68,7 @@ def index_osu_files(root_dir):
     paths = sorted(p for p in Path(root_dir).rglob("*") if p.suffix.lower() == ".osu")
 
     for i, path in enumerate(paths, start=1):
-        index.setdefault(hashlib.md5(path.read_bytes()).hexdigest(), str(path))
+        index.setdefault(hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest(), str(path))
 
         if i % 5000 == 0:
             print(f"Indexed {i:,}/{len(paths):,} files")
@@ -251,8 +251,8 @@ def _classify_feature_rows(classifier: Classifier, ready_ids, feature_rows, stat
     """Run batched classifier inference and format prediction rows."""
     if not feature_rows:
         return [], 0
-    X_batch = np.stack(feature_rows).astype(np.float32)
-    preds = classify_batch(classifier, X_batch)
+    x_batch = np.stack(feature_rows).astype(np.float32)
+    preds = classify_batch(classifier, x_batch)
     prediction_rows = []
     for vid, pred in zip(ready_ids, preds):
         probs = pred["probabilities"]

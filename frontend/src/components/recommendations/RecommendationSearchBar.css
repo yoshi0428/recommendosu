@@ -1,8 +1,8 @@
 /* Slim results toolbar pinned directly above the recommendations table.
    On tablet/desktop (>= 768px), search input, filter presets, and result count
    share a single horizontal row (`[Search] [Presets] [Count]`).
-   On phones (< 768px), presets stay visible as a single-row scrollable strip
-   while the search row stays hidden until toggled open (or a query is active).
+   On phones (< 768px), the search input and result count stack above the
+   single-row horizontally scrollable preset strip.
    Top padding is 0 because the parent Container's py-2 provides the top 0.5rem
    gap, matching the 0.5rem bottom padding so items sit centered in the row. */
 .recommendation-search-bar {

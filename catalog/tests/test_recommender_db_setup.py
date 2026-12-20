@@ -37,10 +37,11 @@ EXPECTED_APP_TABLES = {
 
 def _tables(db_path):
     with sqlite3.connect(db_path) as conn:
-        return {
+        tables = {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         }
+    return tables
 
 
 def _write_osu(path, beatmap_id, beatmapset_id):
@@ -56,7 +57,7 @@ def _write_osu(path, beatmap_id, beatmapset_id):
     )
 
 
-def _fake_difficulty(file_path, mods, star_calculator):
+def _fake_difficulty(_file_path, mods, _star_calculator):
     return SimpleNamespace(
         stars=5.0 + 0.1 * len(mods),
         max_combo=100,

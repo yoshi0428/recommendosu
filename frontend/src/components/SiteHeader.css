@@ -1,16 +1,19 @@
-@media (max-width: 767.98px) {
-  .site-header-desktop-only {
-    display: none !important;
-  }
+/* On desktop (>= 992px), unwrap the filter wrapper so range inputs, mod
+   checkboxes, and action buttons stay siblings inside the header form. */
+.site-header-filters {
+  display: contents;
+}
 
-  /* Unwrap the middle column/form on phones so the title sits on top and
-     [Coffee icon] [Apply & Run] [Filters] [About] [Logout] share one row. */
+/* Below desktop (< 992px, covering both tablet and mobile): unwrap the middle
+   column/form so the title sits on top, tablet filters sit in the middle, and
+   [Coffee icon] [Apply & Run] [Advanced/Filters] [About] [Logout] share one row. */
+@media (max-width: 991.98px) {
   .site-header-grid {
     --bs-gutter-x: 0;
     --bs-gutter-y: 0;
     margin: 0;
     justify-content: center;
-    gap: 0.375rem;
+    gap: 0.5rem;
   }
 
   .site-header-center,
@@ -24,15 +27,27 @@
     order: 0;
     flex: 0 0 100%;
     text-align: center;
-    font-size: 1.15rem !important;
-    margin-bottom: 0.125rem !important;
   }
 
-  .site-header-coffee {
-    order: 1 !important;
+  .site-header-filters {
+    order: 1;
+    flex: 0 0 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+
+  .site-header-coffee,
+  .site-header-nav {
     width: auto;
     flex: 0 0 auto;
     padding: 0;
+  }
+
+  .site-header-coffee {
+    order: 2 !important;
   }
 
   .site-header-coffee-label {
@@ -40,14 +55,26 @@
   }
 
   .site-header-actions > * {
-    order: 2;
+    order: 3;
   }
 
   .site-header-nav {
-    order: 3;
-    width: auto;
-    flex: 0 0 auto;
-    padding: 0;
+    order: 4;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .site-header-desktop-only {
+    display: none !important;
+  }
+
+  .site-header-grid {
+    gap: 0.375rem;
+  }
+
+  .site-header-title {
+    font-size: 1.15rem !important;
+    margin-bottom: 0.125rem !important;
   }
 
   .site-header-nav > div {

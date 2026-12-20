@@ -14,8 +14,10 @@ RUN mvn -q -B -pl backend -am package -DskipTests
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 
+RUN addgroup -S app && adduser -S app -G app
 COPY --from=build /src/backend/target/backend.jar /app/backend.jar
 
+USER app
 ENV JAVA_OPTS="--enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx1536m"
 EXPOSE 8000
 

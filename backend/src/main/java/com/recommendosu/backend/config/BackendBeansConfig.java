@@ -1,5 +1,6 @@
 package com.recommendosu.backend.config;
 
+import com.recommendosu.backend.cache.ResultCache;
 import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.backend.repository.SqliteStore;
 import org.slf4j.Logger;
@@ -10,8 +11,9 @@ import org.springframework.context.annotation.Configuration;
 import java.sql.SQLException;
 
 /**
- * Factory beans for file-backed storage ({@link SqliteStore} and {@link VariantTable}).
- * All services and repositories are discovered automatically via {@code @Service}/{@code @Repository}.
+ * Factory beans for file-backed storage ({@link SqliteStore}, {@link VariantTable}) and
+ * in-memory caching ({@link ResultCache}).
+ * Other services and repositories are discovered automatically via {@code @Service}/{@code @Repository}.
  */
 @Configuration
 public class BackendBeansConfig {
@@ -42,5 +44,15 @@ public class BackendBeansConfig {
     public VariantTable variantTable(RecommendOsuProperties props) throws SQLException {
         log.info("Loading catalog from {} (binary cache enabled={})", props.dbFile(), props.isVariantTableCacheEnabled());
         return VariantTable.loadCached(props.dbFile(), props.isVariantTableCacheEnabled());
+    }
+
+    /**
+     * Creates the in-memory recommendation result cache with the default 30-minute idle TTL.
+     *
+     * @return {@link ResultCache} instance
+     */
+    @Bean
+    public ResultCache resultCache() {
+        return new ResultCache();
     }
 }

@@ -5,7 +5,7 @@ import java.util.Map;
 
 /**
  * Default scoring, similarity, and ranking constants shared across backend, bot, and tests.
- * Kept in sync with {@code frontend/src/utils/recommendation.js} via {@code SharedConstantsAndFrontendContractTest}.
+ * Kept in sync with {@code frontend/src/utils/recommendation.ts} via {@code SharedConstantsAndFrontendContractTest}.
  */
 public final class ScoringDefaults {
     private ScoringDefaults() {}

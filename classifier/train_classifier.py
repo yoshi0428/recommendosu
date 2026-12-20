@@ -126,20 +126,20 @@ def _extract_feature_rows(candidates, stats, extra_id_set, workers, skipped):
         with ProcessPoolExecutor(max_workers=workers) as executor:
             extracted = list(executor.map(_extract_worker, tasks, chunksize=64))
 
-    X_rows, labels, groups, ids = [], [], [], []
+    x_rows, labels, groups, ids = [], [], [], []
     n_extra_kept = 0
     for bid, group, osu_feats in extracted:
         if osu_feats is None:
             skipped["unparseable"] += 1
             continue
         var_feats = features.extract_variant_features(stats.get(bid, {}))
-        X_rows.append(np.concatenate([var_feats, osu_feats]))
+        x_rows.append(np.concatenate([var_feats, osu_feats]))
         labels.append(label_by_id[bid])
         groups.append(group)
         ids.append(bid)
         if bid in extra_id_set:
             n_extra_kept += 1
-    return X_rows, labels, groups, ids, n_extra_kept
+    return x_rows, labels, groups, ids, n_extra_kept
 
 
 def load_dataset(db_path, osu_dir, classes=None, workers=None, extra_db=None, extra_osu_dir=None):
@@ -194,11 +194,11 @@ def load_dataset(db_path, osu_dir, classes=None, workers=None, extra_db=None, ex
     candidates.sort(key=lambda item: item[0])
 
     t0 = time.time()
-    X_rows, labels, groups, ids, n_extra_kept = _extract_feature_rows(
+    x_rows, labels, groups, ids, n_extra_kept = _extract_feature_rows(
         candidates, stats, extra_id_set, workers, skipped
     )
 
-    X = np.stack(X_rows).astype(np.float32) if X_rows else np.zeros((0, len(features.FEATURE_NAMES)), np.float32)
+    X = np.stack(x_rows).astype(np.float32) if x_rows else np.zeros((0, len(features.FEATURE_NAMES)), np.float32)
     Y = np.zeros((len(ids), len(classes)), np.float32)
     for i, y in enumerate(labels):
         Y[i, [classes.index(c) for c in y]] = 1.0
@@ -212,11 +212,11 @@ def load_dataset(db_path, osu_dir, classes=None, workers=None, extra_db=None, ex
     return X, Y, np.array(groups), ids
 
 
-def _bce(Y, P):
+def _bce(y_true, y_pred):
     # Clip probabilities away from {0, 1} so log(0) cannot produce NaN/Inf in metric reporting.
     eps = 1e-7
-    pc = np.clip(P, eps, 1 - eps)
-    return float(-(Y * np.log(pc) + (1 - Y) * np.log(1 - pc)).mean())
+    pc = np.clip(y_pred, eps, 1 - eps)
+    return float(-(y_true * np.log(pc) + (1 - y_true) * np.log(1 - pc)).mean())
 
 
 def main():

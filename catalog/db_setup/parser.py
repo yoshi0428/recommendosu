@@ -118,6 +118,16 @@ def _parse_hit_object_line(line, object_times):
         object_times.append(time)
 
 
+def _dispatch_section_line(section, line, data, section_handlers):
+    """Dispatch one non-header line to its section handler. Returns `False` if non-standard mode."""
+    if section == "General":
+        return _parse_general_line(line, data)
+    handler = section_handlers.get(section)
+    if handler is not None:
+        handler(line)
+    return True
+
+
 def parse_osu_file(file_path):
     """Parse an osu!standard `.osu` file into base (NM) metadata and stats.
 
@@ -190,11 +200,8 @@ def parse_osu_file(file_path):
             section = line[1:-1]
             continue
 
-        if section == "General":
-            if not _parse_general_line(line, data):
-                return None
-        elif section is not None and section in section_handlers:
-            section_handlers[section](line)
+        if not _dispatch_section_line(section, line, data, section_handlers):
+            return None
 
     if bpms:
         # Conventionally treat the first uninherited timing point as the map's base/primary BPM.

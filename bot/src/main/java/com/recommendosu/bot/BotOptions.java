@@ -39,6 +39,7 @@ public final class BotOptions {
             "recent", new HideFlags(false, true),
             "none", new HideFlags(false, false)
     );
+    private static final String FILTER_STARS = "stars";
     private static final String FILTER_LENGTH = "length";
     private static final String FILTER_COMBO = "combo";
 
@@ -53,7 +54,7 @@ public final class BotOptions {
     public static final Map<String, String> STATUS_CHOICES = Collections.unmodifiableMap(
             orderedMap("All", "all", "Ranked", "ranked", "Loved", "loved"));
     /** Slash-command range filter option names supported by {@code /rec}. */
-    public static final List<String> RANGE_FILTER_NAMES = List.of("year", "stars", "bpm", "pp", "cs", "ar", "od", FILTER_LENGTH, FILTER_COMBO);
+    public static final List<String> RANGE_FILTER_NAMES = List.of("year", FILTER_STARS, "bpm", "pp", "cs", "ar", "od", FILTER_LENGTH, FILTER_COMBO);
     public static final int EMBED_TITLE_LIMIT = BotChangelog.TITLE_LIMIT;
 
     private static final int PRE_TRUNCATE_SCALE = 9; // Suppresses float artifacts (e.g. 9.299999999999999 -> 9.3) before truncating.
@@ -532,7 +533,7 @@ public final class BotOptions {
                 s.minYear = b.low() == null ? null : b.low().intValue();
                 s.maxYear = b.high() == null ? null : b.high().intValue();
             }
-            case "stars"  -> { s.minStars = lo;  s.maxStars = hi; }
+            case FILTER_STARS  -> { s.minStars = lo;  s.maxStars = hi; }
             case "bpm"    -> { s.minBpm = lo;    s.maxBpm = hi; }
             case "pp"     -> { s.minPp = lo;     s.maxPp = hi; }
             case "cs"     -> { s.minCs = lo;     s.maxCs = hi; }
@@ -556,7 +557,7 @@ public final class BotOptions {
                 s.minYear = orKeep(b.low() == null ? null : b.low().intValue(), s.minYear);
                 s.maxYear = orKeep(b.high() == null ? null : b.high().intValue(), s.maxYear);
             }
-            case "stars"  -> { s.minStars = orKeep(lo, s.minStars);   s.maxStars = orKeep(hi, s.maxStars); }
+            case FILTER_STARS  -> { s.minStars = orKeep(lo, s.minStars);   s.maxStars = orKeep(hi, s.maxStars); }
             case "bpm"    -> { s.minBpm = orKeep(lo, s.minBpm);       s.maxBpm = orKeep(hi, s.maxBpm); }
             case "pp"     -> { s.minPp = orKeep(lo, s.minPp);         s.maxPp = orKeep(hi, s.maxPp); }
             case "cs"     -> { s.minCs = orKeep(lo, s.minCs);         s.maxCs = orKeep(hi, s.maxCs); }

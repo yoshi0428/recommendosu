@@ -117,20 +117,20 @@ def download_file(session, beatmap_id, file_path):
     return False
 
 
-def download_beatmaps(input_file, output_folder):
-    """Download every beatmap ID listed in `input_file` missing from `output_folder`.
+def download_beatmaps(input_file, output_dir):
+    """Download every beatmap ID listed in `input_file` missing from `output_dir`.
 
     Args:
         input_file (str | Path): Text file containing one beatmap ID per line.
-        output_folder (str | Path): Directory where `<beatmap_id>.osu` files are saved.
+        output_dir (str | Path): Directory where `<beatmap_id>.osu` files are saved.
 
     Returns:
         None
 
     Raises:
-        OSError: If `input_file` cannot be read or `output_folder` cannot be created/written.
+        OSError: If `input_file` cannot be read or `output_dir` cannot be created/written.
     """
-    os.makedirs(output_folder, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
 
     with open(input_file, "r", encoding="utf-8") as infile:
         beatmap_ids = [line.strip() for line in infile if line.strip()]
@@ -138,7 +138,7 @@ def download_beatmaps(input_file, output_folder):
     with httpx.Client(headers=HEADERS, follow_redirects=True) as session:
         total = len(beatmap_ids)
         for index, beatmap_id in enumerate(beatmap_ids, start=1):
-            file_path = os.path.join(output_folder, f"{beatmap_id}.osu")
+            file_path = os.path.join(output_dir, f"{beatmap_id}.osu")
 
             if os.path.exists(file_path):
                 print(f"[{index}/{total}] {beatmap_id}.osu already exists, skipping download")
@@ -153,19 +153,19 @@ def download_beatmaps(input_file, output_folder):
                 time.sleep(REQUEST_DELAY * random.uniform(0.8, 1.2))
 
 
-def output_folder(txt_file):
+def output_folder(txt_path):
     """Map an ID list path to its namespaced output folder `outputs/<parent>/<stem>/`.
 
     Preserving the parent folder name keeps lists from different collections
     (e.g. `tournament/NM1.txt` vs `expanded_collection/NM1.txt`) isolated.
 
     Args:
-        txt_file (str | Path): Path to a slot `.txt` file.
+        txt_path (str | Path): Path to a slot `.txt` file.
 
     Returns:
         Path: Destination directory path under `OUTPUTS`.
     """
-    path = Path(txt_file).resolve()
+    path = Path(txt_path).resolve()
     return OUTPUTS / path.parent.name / path.stem
 
 

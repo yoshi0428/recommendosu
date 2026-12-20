@@ -22,7 +22,7 @@ from classifier.db_setup import populate
 def difficulty_calls(monkeypatch):
     calls = []
 
-    def _calc(file_path, mods, star_calculator):
+    def _calc(file_path, mods, _star_calculator):
         calls.append((file_path, tuple(mods)))
         return SimpleNamespace(
             stars=5.5 + 0.2 * len(mods),

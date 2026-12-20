@@ -1,7 +1,7 @@
 """Minimal osu! API v2 client-credentials client for offline catalog ID resolution."""
 
 import os
-import random
+import secrets
 import time
 
 import httpx
@@ -13,6 +13,7 @@ API_BASE = "https://osu.ppy.sh/api/v2"
 TOKEN_URL = "https://osu.ppy.sh/oauth/token"
 MAX_RETRIES = 5
 REQUEST_INTERVAL = 1.07  # <= 60 req/min
+_JITTER_RNG = secrets.SystemRandom()
 
 
 class OsuAPINotFoundError(Exception):
@@ -109,11 +110,11 @@ class AppOsuAPIClient:
             if resp.status_code == 404:
                 raise OsuAPINotFoundError(f"404 Not Found: {url}")
             if resp.status_code == 429:
-                delay = float(resp.headers.get("Retry-After", 2**attempt + random.random()))
+                delay = float(resp.headers.get("Retry-After", 2**attempt + _JITTER_RNG.random()))
                 time.sleep(delay)
                 continue
             if 500 <= resp.status_code < 600 and attempt < MAX_RETRIES - 1:
-                time.sleep(2**attempt + random.random())
+                time.sleep(2**attempt + _JITTER_RNG.random())
                 continue
             resp.raise_for_status()
             return resp.json()

@@ -107,7 +107,8 @@ class VariantRankingTest {
             List<VariantRanking.PlayedVariant> topOnly = VariantRanking.getPlayerPlayedVariants(table, scores, true, null);
             assertEquals(1, topOnly.size());
             assertEquals("1", topOnly.getFirst().beatmapId());
-            assertTrue(VariantRanking.getPlayerDifficultyProfiles(table, List.of(), 30.0, 1.0, 2.0, 0.05, false, null).isEmpty());
+            var defaultParams = new VariantRanking.AbilityWeightParams(30.0, 1.0, 2.0, 0.05);
+            assertTrue(VariantRanking.getPlayerDifficultyProfiles(table, List.of(), defaultParams, false, null).isEmpty());
         }
     }
 
@@ -116,7 +117,8 @@ class VariantRankingTest {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
             VariantTable table = db.loadTable();
             List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
-            Map<String, Double> profile = VariantRanking.getPlayerDifficultyProfiles(table, scores, 30.0, 1.0, 2.0, 0.05, false, null);
+            Map<String, Double> profile = VariantRanking.getPlayerDifficultyProfiles(
+                    table, scores, new VariantRanking.AbilityWeightParams(30.0, 1.0, 2.0, 0.05), false, null);
             double[] sim = fullSim(table, Set.of("10", "13", "14"));
 
             List<String> wIds = rankIds(table, sim, profile, nmSettings(s -> {}));
@@ -137,9 +139,11 @@ class VariantRankingTest {
             VariantTable table = db.loadTable();
             List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
             Set<String> played = db.playedBeatmaps.loadPlayedBeatmapIds(TestCatalogBuilder.PLAYER_ID, scores);
-            double[] sim = ContentSimilarity.buildSeedSimilarityArray(table, scores, played, null, null, true, null, null);
+            double[] sim = ContentSimilarity.buildSeedSimilarityArray(
+                    table, scores, played, ContentSimilarity.SimilarityOptions.DEFAULT, null);
             Map<String, Double> modPrefs = ModPreferences.getPreferredMods(TestCatalogBuilder.PLAYER_ID, scores, 3.0, 1.0, 0.25);
-            Map<String, Double> profile = VariantRanking.getPlayerDifficultyProfiles(table, scores, 30.0, 1.0, 2.0, 0.05, false, null);
+            Map<String, Double> profile = VariantRanking.getPlayerDifficultyProfiles(
+                    table, scores, new VariantRanking.AbilityWeightParams(30.0, 1.0, 2.0, 0.05), false, null);
             Map<String, Double> catPrefs = ClassifierInfluence.getPlayerCategoryPreferences(table, scores, 30.0, 1.0, 2.0, 0.05);
 
             RecommendationSettings s = new RecommendationSettings();

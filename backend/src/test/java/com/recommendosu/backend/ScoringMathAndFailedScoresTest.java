@@ -84,7 +84,8 @@ class ScoringMathAndFailedScoresTest {
 
             List<ScoreRepository.PlayerScore> before = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
             Map<String, Double> modBefore = ModPreferences.getPreferredMods(TestCatalogBuilder.PLAYER_ID, before, 3.0, 1.0, 0.25);
-            Map<String, Double> diffBefore = VariantRanking.getPlayerDifficultyProfiles(table, before, 30.0, 1.0, 2.0, 0.05, false, null);
+            var weightParams = new VariantRanking.AbilityWeightParams(30.0, 1.0, 2.0, 0.05);
+            Map<String, Double> diffBefore = VariantRanking.getPlayerDifficultyProfiles(table, before, weightParams, false, null);
             Map<String, Double> catBefore = ClassifierInfluence.getPlayerCategoryPreferences(table, before, 30.0, 1.0, 2.0, 0.05);
 
             // Add a failed play (rank = "F") on map 20 with EZ and NULL pp
@@ -97,7 +98,7 @@ class ScoringMathAndFailedScoresTest {
             assertNull(loadedFail.pp(), "SQL NULL pp must deserialize as null, not 0.0");
 
             assertEquals(modBefore, ModPreferences.getPreferredMods(TestCatalogBuilder.PLAYER_ID, afterFail, 3.0, 1.0, 0.25));
-            Map<String, Double> diffAfter = VariantRanking.getPlayerDifficultyProfiles(table, afterFail, 30.0, 1.0, 2.0, 0.05, false, null);
+            Map<String, Double> diffAfter = VariantRanking.getPlayerDifficultyProfiles(table, afterFail, weightParams, false, null);
             assertEquals(diffBefore.keySet(), diffAfter.keySet());
             for (String k : diffBefore.keySet()) {
                 assertEquals(diffBefore.get(k), diffAfter.get(k), 1e-6);
@@ -111,14 +112,15 @@ class ScoringMathAndFailedScoresTest {
             // Failed map still counts as played and is excluded from candidates
             Set<String> playedIds = db.playedBeatmaps.loadPlayedBeatmapIds(TestCatalogBuilder.PLAYER_ID, afterFail);
             assertTrue(playedIds.contains("20"));
-            Map<String, Double> sim = ContentSimilarity.buildSeedSimilarityMap(table, afterFail, playedIds, null, null, true, null);
+            Map<String, Double> sim = ContentSimilarity.buildSeedSimilarityMap(
+                    table, afterFail, playedIds, ContentSimilarity.SimilarityOptions.DEFAULT);
             assertFalse(sim.containsKey("20"));
 
             // A passed play on map 20 DOES change profiles
             db.addScore(TestCatalogBuilder.PLAYER_ID, "20", "HR", "top", 500.0, "2026-10-06T00:00:00Z", "S");
             List<ScoreRepository.PlayerScore> afterPass = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
             assertNotEquals(modBefore, ModPreferences.getPreferredMods(TestCatalogBuilder.PLAYER_ID, afterPass, 3.0, 1.0, 0.25));
-            assertNotEquals(diffBefore, VariantRanking.getPlayerDifficultyProfiles(table, afterPass, 30.0, 1.0, 2.0, 0.05, false, null));
+            assertNotEquals(diffBefore, VariantRanking.getPlayerDifficultyProfiles(table, afterPass, weightParams, false, null));
         }
     }
 }

@@ -133,6 +133,7 @@ public final class SqliteStore {
         return query(conn -> execute(conn, sql, args));
     }
 
+    @SuppressWarnings("SqlSourceToSinkFlow")
     static int execute(Connection conn, String sql, Object... args) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             bindArgs(ps, args);

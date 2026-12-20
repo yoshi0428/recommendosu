@@ -101,7 +101,7 @@ def read_osu_header(path):
 
     return {
         "path": str(path),
-        "md5": hashlib.md5(raw).hexdigest(),
+        "md5": hashlib.md5(raw, usedforsecurity=False).hexdigest(),
         "mode": int(first(MODE_PATTERN) or 0),
         "file_beatmap_id": first(BEATMAP_ID_PATTERN),
         "file_beatmapset_id": first(BEATMAPSET_ID_PATTERN),
@@ -378,11 +378,11 @@ def _deduplicate_resolved_ids(resolutions, first_by_md5, api_confirmed, log_rows
         if len(md5s) == 1:
             continue
 
-        def rank(md5, beatmap_id=beatmap_id):
+        def rank(candidate_md5, target_id=beatmap_id):
             return (
-                md5 not in api_confirmed,
-                first_by_md5[md5]["file_beatmap_id"] != beatmap_id,
-                first_by_md5[md5]["path"],
+                candidate_md5 not in api_confirmed,
+                first_by_md5[candidate_md5]["file_beatmap_id"] != target_id,
+                first_by_md5[candidate_md5]["path"],
             )
 
         keep, *drop = sorted(md5s, key=rank)
@@ -394,6 +394,58 @@ def _deduplicate_resolved_ids(resolutions, first_by_md5, api_confirmed, log_rows
                 outcome="skipped",
                 note=f"resolves to {beatmap_id}, already taken by {first_by_md5[keep]['path']}",
             )
+
+
+def _index_headers(headers):
+    """Deduplicate scanned headers by MD5 and group MD5s by their declared BeatmapID."""
+    first_by_md5 = {}
+    for header in headers:
+        first_by_md5.setdefault(header["md5"], header)
+
+    md5s_by_file_id = defaultdict(set)
+    for header in first_by_md5.values():
+        if header["file_beatmap_id"] is not None:
+            md5s_by_file_id[header["file_beatmap_id"]].add(header["md5"])
+    return first_by_md5, md5s_by_file_id
+
+
+def _resolve_single_header(md5, header, md5s_by_file_id, overrides, seed, lookup, resolutions, log_rows, api_confirmed):
+    """Resolve one unique-MD5 file header into `resolutions` and `log_rows`."""
+    file_id = header["file_beatmap_id"]
+    problem = _classify_id_problem(md5, file_id, md5s_by_file_id, overrides)
+
+    if problem is None and header["has_ar"]:
+        resolutions[md5] = {
+            "beatmap_id": file_id,
+            "beatmapset_id": header["file_beatmapset_id"],
+            "ar": None,
+        }
+        return
+
+    row = new_log_row(header, problem=problem or "no ApproachRate")
+    log_rows[md5] = row
+
+    # Only the AR is missing. Keep the ID of the file, and find the AR in the cheapest source.
+    if problem is None:
+        ar, source = _resolve_missing_ar(md5, overrides, seed, lookup)
+        resolutions[md5] = {
+            "beatmap_id": file_id,
+            "beatmapset_id": header["file_beatmapset_id"],
+            "ar": ar,
+        }
+        row.update(source=source or "OD fallback", beatmap_id=file_id, beatmapset_id=header["file_beatmapset_id"] or "")
+        return
+
+    resolved = _resolve_problem_entry(md5, file_id, row, overrides, seed, lookup, api_confirmed)
+    if resolved is None:
+        return
+
+    resolutions[md5] = {
+        "beatmap_id": resolved["beatmap_id"],
+        "beatmapset_id": resolved["beatmapset_id"],
+        "ar": None if header["has_ar"] else resolved.get("ar"),
+    }
+    row.update(beatmap_id=resolved["beatmap_id"], beatmapset_id=resolved["beatmapset_id"] or "")
 
 
 def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
@@ -422,56 +474,16 @@ def resolve_beatmap_ids(headers, lookup, overrides=None, seed=None):
     """
     overrides = overrides or {}
     seed = seed or {}
-
-    first_by_md5 = {}
-    for header in headers:
-        first_by_md5.setdefault(header["md5"], header)
-
-    md5s_by_file_id = defaultdict(set)
-    for header in first_by_md5.values():
-        if header["file_beatmap_id"] is not None:
-            md5s_by_file_id[header["file_beatmap_id"]].add(header["md5"])
+    first_by_md5, md5s_by_file_id = _index_headers(headers)
 
     resolutions = {}
     log_rows = {}
     api_confirmed = set()
 
     for md5, header in tqdm(first_by_md5.items(), desc="Resolving beatmap IDs"):
-        file_id = header["file_beatmap_id"]
-        problem = _classify_id_problem(md5, file_id, md5s_by_file_id, overrides)
-
-        if problem is None and header["has_ar"]:
-            resolutions[md5] = {
-                "beatmap_id": file_id,
-                "beatmapset_id": header["file_beatmapset_id"],
-                "ar": None,
-            }
-            continue
-
-        row = new_log_row(header, problem=problem or "no ApproachRate")
-        log_rows[md5] = row
-
-        # Only the AR is missing. Keep the ID of the file, and find the AR in the cheapest source.
-        if problem is None:
-            ar, source = _resolve_missing_ar(md5, overrides, seed, lookup)
-            resolutions[md5] = {
-                "beatmap_id": file_id,
-                "beatmapset_id": header["file_beatmapset_id"],
-                "ar": ar,
-            }
-            row.update(source=source or "OD fallback", beatmap_id=file_id, beatmapset_id=header["file_beatmapset_id"] or "")
-            continue
-
-        resolved = _resolve_problem_entry(md5, file_id, row, overrides, seed, lookup, api_confirmed)
-        if resolved is None:
-            continue
-
-        resolutions[md5] = {
-            "beatmap_id": resolved["beatmap_id"],
-            "beatmapset_id": resolved["beatmapset_id"],
-            "ar": None if header["has_ar"] else resolved.get("ar"),
-        }
-        row.update(beatmap_id=resolved["beatmap_id"], beatmapset_id=resolved["beatmapset_id"] or "")
+        _resolve_single_header(
+            md5, header, md5s_by_file_id, overrides, seed, lookup, resolutions, log_rows, api_confirmed
+        )
 
     # Add the set IDs (and AR) that the file has as -1 or missing. Old files, and
     # some difficulties that were not submitted at export, have BeatmapSetID:-1

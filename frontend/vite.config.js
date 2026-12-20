@@ -38,12 +38,12 @@ export default defineConfig({
   },
   test: {
     dir: TESTS_DIR,
-    include: ["**/*.test.{js,jsx}"],
+    include: ["**/*.test.{js,jsx,ts,tsx}"],
     // jsdom is a fake browser (document, window, DOM events) running inside
     // Node, so React components can render without opening a real browser.
     environment: "jsdom",
     // Runs before every test file; adds matchers like toBeChecked().
-    setupFiles: [path.join(TESTS_DIR, "setup.js")],
+    setupFiles: [path.join(TESTS_DIR, "setup.ts")],
   },
   resolve: {
     alias: {

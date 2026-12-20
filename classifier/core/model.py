@@ -165,10 +165,11 @@ class NumpyMLP:  # pylint: disable=too-many-instance-attributes
             KeyError: If any expected weight array is missing from the archive.
         """
         with np.load(path, allow_pickle=False) as d:
-            return cls(
+            model = cls(
                 **{k: d[k].astype(np.float32) for k in _MLP_ARRAY_FIELDS},
                 clip=float(d["clip"]) if "clip" in d else 8.0,
             )
+        return model
 
 
 def resolve_device(device=None):

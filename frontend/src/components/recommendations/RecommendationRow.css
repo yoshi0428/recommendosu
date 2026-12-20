@@ -44,6 +44,7 @@
 .recommendation-cover {
   width: 104px;
   height: 58px;
+  cursor: pointer;
 }
 
 .recommendation-cover-overlay {
@@ -58,6 +59,7 @@
 }
 
 .recommendation-row {
+  cursor: pointer;
   transition: opacity 180ms ease, transform 180ms ease;
 }
 

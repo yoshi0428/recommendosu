@@ -232,9 +232,12 @@ final class VariantTableCache {
             CompletableFuture.allOf(batch1, batch2, batch3).join();
         }
 
-        var cols = new VariantTable.VariantColumns(rows, variantIds, beatmapCodes, beatmapsetCodes,
-                modCodes, statusCodes, year, hpDrain, circleSize, od, ar, starRating, maxCombo, bpm,
-                lengthSeconds, objectCount, pp, ppAim, ppSpeed, ppAcc, ppFlashlight);
+        var cols = VariantTable.VariantColumns.builder(rows)
+                .ids(variantIds, beatmapCodes, beatmapsetCodes, modCodes, statusCodes, year)
+                .difficulty(hpDrain, circleSize, od, ar, starRating)
+                .rhythm(maxCombo, bpm, lengthSeconds, objectCount)
+                .pp(pp, ppAim, ppSpeed, ppAcc, ppFlashlight)
+                .build();
         var preds = new VariantTable.NmPredictionColumns(nmPreds, hasPred, hasComplete);
         return VariantTable.fromCache(cols, meta.dicts(), preds, nmRows, meta.searchIndex(), meta.scaling());
     }
@@ -303,9 +306,10 @@ final class VariantTableCache {
             for (int i = 0; i < bms; i++) {
                 bmIdx.put(beatmapIds[i], i);
             }
-            var dicts = new VariantTable.BeatmapDictionaries(
-                    beatmapIds, beatmapsetIds, modNames, statusNames, Map.copyOf(bmIdx), titles, artists, creators, versions
-            );
+            var dicts = VariantTable.BeatmapDictionaries.builder()
+                    .codes(beatmapIds, beatmapsetIds, modNames, statusNames, Map.copyOf(bmIdx))
+                    .metadata(titles, artists, creators, versions)
+                    .build();
             return new MetaPayload(dicts, new ContentSimilarity.ReferenceScaling(means, stds), searchIndex);
         }
     }
