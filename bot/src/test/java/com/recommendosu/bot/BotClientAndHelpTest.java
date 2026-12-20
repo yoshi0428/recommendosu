@@ -105,13 +105,49 @@ class BotClientAndHelpTest {
             assertEquals(1, client.listPresets(99L).size());
             assertEquals("DT Farm", client.getPreset(99L, "DT Farm").orElseThrow().name());
             assertTrue(client.deletePreset(99L, "DT Farm"));
+            assertFalse(client.deletePreset(99L, "DT Farm"));
             assertEquals(Optional.empty(), client.getPreset(99L, "DT Farm"));
         } finally {
             server.stop(0);
         }
 
-        BackendClient dead = new BackendClient("http://127.0.0.1:1", "secret-key");
+        BackendClient dead = new BackendClient("http://127.0.0.1:1/", "secret-key");
         assertTrue(assertThrows(BackendClient.BackendException.class, () -> dead.getPlayer("anyone")).getMessage().contains("unreachable"));
+    }
+
+    @Test
+    void backendClientCoversClassifyPageNonLinkedAndErrorBodies() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/bot/recommend/rec1/page", ex ->
+                respond(ex, 200, "{\"recommendation_id\":\"rec1\",\"total_count\":1,\"offset\":0,\"recommendations\":[]}"));
+        server.createContext("/api/v1/bot/recommend", ex -> {
+            assertNull(ex.getRequestHeaders().getFirst("X-Linked-Player"));
+            respond(ex, 200, "{\"recommendation_id\":\"rec1\",\"player_id\":42,\"total_count\":0,\"offset\":0,\"recommendations\":[]}");
+        });
+        server.createContext("/api/v1/bot/classify/129891", ex ->
+                respond(ex, 200, "{\"beatmap_id\":\"129891\",\"beatmapset_id\":\"1\",\"title\":\"T\",\"artist\":\"A\",\"creator\":\"C\",\"version\":\"V\",\"beatmap_status\":\"ranked\",\"star_rating\":6.0,\"predictions\":{\"NM1\":0.5}}"));
+        server.createContext("/api/v1/bot/players/plain400", ex -> respond(ex, 400, "plain text error"));
+        server.createContext("/api/v1/bot/players/empty400", ex -> respond(ex, 400, "   "));
+        server.createContext("/api/v1/bot/players/badjson", ex -> respond(ex, 200, "{not valid json"));
+        server.createContext("/api/v1/bot/presets/77", ex -> respond(ex, 200, "{not valid json"));
+        server.createContext("/api/v1/changelog", ex -> respond(ex, 200, "{not valid json"));
+        server.createContext("/api/v1/bot/links/77", ex -> respond(ex, 200, "{\"deleted\":false}"));
+        server.start();
+        try {
+            BackendClient client = new BackendClient("http://127.0.0.1:" + server.getAddress().getPort() + "/", "key");
+            assertEquals("rec1", client.recommend(new RecommendationSettings(), 1L, false).recommendationId());
+            assertEquals(1, client.recommendationPage("rec1", 1L, 0, 50).totalCount());
+            assertEquals("129891", client.classify("129891").beatmapId());
+            assertFalse(client.deleteLink(77L));
+
+            assertEquals("plain text error", assertThrows(BackendClient.BackendException.class, () -> client.getPlayer("plain400")).getMessage());
+            assertEquals("Request failed.", assertThrows(BackendClient.BackendException.class, () -> client.getPlayer("empty400")).getMessage());
+            assertTrue(assertThrows(BackendClient.BackendException.class, () -> client.getPlayer("badjson")).getMessage().contains("Something went wrong"));
+            assertTrue(assertThrows(BackendClient.BackendException.class, () -> client.listPresets(77L)).getMessage().contains("Something went wrong"));
+            assertTrue(assertThrows(BackendClient.BackendException.class, client::changelog).getMessage().contains("Something went wrong"));
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
