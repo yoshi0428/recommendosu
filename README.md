@@ -249,7 +249,7 @@ Every module keeps its own tests right next to its code:
 | **Python classifier & catalog** | `classifier/tests/`, `catalog/tests/` | pytest (`pytest.ini`) |
 
 ```bash
-# Java backend (56 tests) + Discord bot (12 tests), from the repo root
+# Java backend + Discord bot tests, from the repo root
 mvn test
 
 # Offline Python classifier & DB setup tests, from the repo root
@@ -265,11 +265,33 @@ npm install
 npm test
 ```
 
-The backend test suite covers the HTTP API (`BackendIntegrationTest`), content similarity (`ContentSimilarityTest`), variant ranking (`VariantRankingTest`), scoring math and failed plays (`ScoringMathAndFailedScoresTest`), mod preferences (`ModPreferencesTest`), fuzzy search / result cache / OAuth refresh (`SearchAndInfrastructureTest`), feedback and played-maps sync (`FeedbackAndPlayedMapsTest`), score collection and osu! API retry/rate limiting (`ScoreCollectorAndApiClientTest`), read-only catalog / WAL `app.db` / `.jcache` sidecar / changelog (`DatabaseCatalogCacheAndChangelogTest`), and frontend/backend constant contracts (`SharedConstantsAndFrontendContractTest`).
+The backend test suite covers the HTTP API (`BackendIntegrationTest`, `SwaggerDisabledTest`), content similarity (`ContentSimilarityTest`), variant ranking (`VariantRankingTest`), scoring math and failed plays (`ScoringMathAndFailedScoresTest`), mod preferences (`ModPreferencesTest`), fuzzy search / result cache / OAuth refresh (`SearchAndInfrastructureTest`), feedback and played-maps sync (`FeedbackAndPlayedMapsTest`), score collection and osu! API retry/rate limiting (`ScoreCollectorAndApiClientTest`), read-only catalog / WAL `app.db` / `.jcache` sidecar / changelog (`DatabaseCatalogCacheAndChangelogTest`), frontend/backend constant contracts (`SharedConstantsAndFrontendContractTest`), and edge-case suites across algorithms, controllers, auth, and core services (`AlgorithmAndIndexEdgeCasesTest`, `ControllerAuthAndApiEdgeCasesTest`, `CoreServicesAndCatalogEdgeCasesTest`).
 
-The bot test suite covers option parsing and markdown/link escaping (`BotOptionsFormattingTest`), the HTTP backend client and `/help` embed limits (`BotClientAndHelpTest`), and `/changelog` embed limits (`BotChangelogTest`).
+The bot test suite covers option parsing and markdown/link escaping (`BotOptionsFormattingTest`), the HTTP backend client and `/help` embed limits (`BotClientAndHelpTest`), `/changelog` embed limits (`BotChangelogTest`), and end-to-end slash commands, pagination, cooldowns, and preset autocomplete (`RecommendOsuBotTest`).
 
 Offline Python tests that depend on files outside git (`dummy.db`, `.osu` files in `catalog/data`, or `osu-tools-py`) skip automatically when those files aren't present.
+
+### Code Coverage
+
+Each module has coverage reporting configured (generated reports are gitignored), along with matching IntelliJ IDEA run configurations in `.idea/runConfigurations/` (`Java tests (coverage)`, `Frontend tests (coverage)`, and `Python tests (coverage)`):
+
+| Module | Tool | HTML Report (open in browser) | Machine-Readable / Raw Data |
+|---|---|---|---|
+| **Java backend (`backend/`)** | JaCoCo (`jacoco-maven-plugin`) | `backend/target/site/jacoco/index.html` | `backend/target/site/jacoco/jacoco.xml`, `jacoco.csv`, `backend/target/jacoco.exec` |
+| **Discord bot (`bot/`)** | JaCoCo (`jacoco-maven-plugin`) | `bot/target/site/jacoco/index.html` | `bot/target/site/jacoco/jacoco.xml`, `jacoco.csv`, `bot/target/jacoco.exec` |
+| **Frontend (`frontend/`)** | Vitest + `@vitest/coverage-v8` | `frontend/coverage/index.html` (and `frontend/coverage/lcov-report/index.html`) | Terminal table, `frontend/coverage/lcov.info` |
+| **Python (`classifier/`, `catalog/`)** | `pytest-cov` (`requirements-dev.txt`) | `htmlcov/index.html` | Terminal missing-line table, `coverage.xml`, `.coverage` |
+
+```bash
+# Java backend + Discord bot (JaCoCo runs automatically in the test phase; `clean` ensures a fresh report)
+mvn clean test
+
+# Frontend coverage
+cd frontend && npm run test:coverage
+
+# Python coverage (fast offline tests; pass `-o addopts=""` to also include slow tests)
+python -m pytest --cov=classifier --cov=catalog --cov-report=term-missing --cov-report=html --cov-report=xml
+```
 
 # osu! API usage
 

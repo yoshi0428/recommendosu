@@ -2,7 +2,7 @@
 
 ## Preface
 
-Early on, this repository was small enough to hold in your head all at once: a Python script to build a beatmap table, a FastAPI endpoint to rank maps, and a single React form. As features accumulated (osu! OAuth sessions, rate-limited API syncing, full play-history tracking, fuzzy metadata search, saved filter presets, audio previews, optimistic dismiss/undo feedback, matched-play attribution, a Discord bot, an NM1–NM5 tournament-slot classifier, a Java 25 + Spring Boot 4 backend rewrite, and a TypeScript frontend) the codebase grew into six distinct modules across three languages.
+Early on, this repository was small enough to hold in your head all at once: a Python script to build a beatmap table, a FastAPI endpoint to rank maps, and a single React form. As features accumulated (osu! OAuth sessions, rate-limited API syncing, full play-history tracking, fuzzy metadata search, saved filter presets, audio previews, optimistic dismiss/undo feedback, matched-play attribution, a Discord bot, an NM1-NM5 tournament-slot classifier, a Java 25 + Spring Boot 4 backend rewrite, and a TypeScript frontend) the codebase grew into six distinct modules across three languages.
 
 Jumping into an arbitrary file now makes it easy to lose track of where data comes from or which layer owns a given invariant. This guide lays out a bottom-up reading order so each file builds on concepts you have already seen.
 
@@ -76,6 +76,12 @@ Base path: `backend/src/main/java/com/recommendosu/backend/`
     - [AuthController.java](../backend/src/main/java/com/recommendosu/backend/controller/AuthController.java) → [RecommendController.java](../backend/src/main/java/com/recommendosu/backend/controller/RecommendController.java) → [BotController.java](../backend/src/main/java/com/recommendosu/backend/controller/BotController.java) → [SystemController.java](../backend/src/main/java/com/recommendosu/backend/controller/SystemController.java).
 14. *(Optional CLI)* [BenchmarkRunner.java](../backend/src/main/java/com/recommendosu/backend/BenchmarkRunner.java) - offline load/query/search benchmark.
 
+### E. Test suite (`backend/src/test/java/com/recommendosu/backend/`)
+15. Shared fixture: [TestCatalogBuilder.java](../backend/src/test/java/com/recommendosu/backend/TestCatalogBuilder.java) - builds temporary SQLite catalogs and `app.db` instances for tests.
+16. Core algorithm & ranking tests: [ScoringMathAndFailedScoresTest.java](../backend/src/test/java/com/recommendosu/backend/ScoringMathAndFailedScoresTest.java), [ContentSimilarityTest.java](../backend/src/test/java/com/recommendosu/backend/ContentSimilarityTest.java), [ModPreferencesTest.java](../backend/src/test/java/com/recommendosu/backend/ModPreferencesTest.java), [VariantRankingTest.java](../backend/src/test/java/com/recommendosu/backend/VariantRankingTest.java), [AlgorithmAndIndexEdgeCasesTest.java](../backend/src/test/java/com/recommendosu/backend/AlgorithmAndIndexEdgeCasesTest.java).
+17. Catalog, persistence & service tests: [DatabaseCatalogCacheAndChangelogTest.java](../backend/src/test/java/com/recommendosu/backend/DatabaseCatalogCacheAndChangelogTest.java), [SearchAndInfrastructureTest.java](../backend/src/test/java/com/recommendosu/backend/SearchAndInfrastructureTest.java), [ScoreCollectorAndApiClientTest.java](../backend/src/test/java/com/recommendosu/backend/ScoreCollectorAndApiClientTest.java), [FeedbackAndPlayedMapsTest.java](../backend/src/test/java/com/recommendosu/backend/FeedbackAndPlayedMapsTest.java), [CoreServicesAndCatalogEdgeCasesTest.java](../backend/src/test/java/com/recommendosu/backend/CoreServicesAndCatalogEdgeCasesTest.java).
+18. Controller, auth & integration tests: [BackendIntegrationTest.java](../backend/src/test/java/com/recommendosu/backend/BackendIntegrationTest.java), [SwaggerDisabledTest.java](../backend/src/test/java/com/recommendosu/backend/SwaggerDisabledTest.java), [SharedConstantsAndFrontendContractTest.java](../backend/src/test/java/com/recommendosu/backend/SharedConstantsAndFrontendContractTest.java), [ControllerAuthAndApiEdgeCasesTest.java](../backend/src/test/java/com/recommendosu/backend/ControllerAuthAndApiEdgeCasesTest.java).
+
 ---
 
 ## 3. `bot/` - Discord Bot
@@ -86,6 +92,7 @@ Base path: `bot/src/main/java/com/recommendosu/bot/`
 2. [BotOptions.java](../bot/src/main/java/com/recommendosu/bot/BotOptions.java) - slash-command option parsing, preset overrides, and Discord markdown formatting.
 3. [BotHelp.java](../bot/src/main/java/com/recommendosu/bot/BotHelp.java) & [BotChangelog.java](../bot/src/main/java/com/recommendosu/bot/BotChangelog.java) - `/help` and `/changelog` embed builders.
 4. [RecommendOsuBot.java](../bot/src/main/java/com/recommendosu/bot/RecommendOsuBot.java) - JDA 6 listener, slash commands, pagination sessions, and preset autocomplete.
+5. **Test suite** (`bot/src/test/java/com/recommendosu/bot/`): [BotOptionsFormattingTest.java](../bot/src/test/java/com/recommendosu/bot/BotOptionsFormattingTest.java), [BotClientAndHelpTest.java](../bot/src/test/java/com/recommendosu/bot/BotClientAndHelpTest.java), [BotChangelogTest.java](../bot/src/test/java/com/recommendosu/bot/BotChangelogTest.java), [RecommendOsuBotTest.java](../bot/src/test/java/com/recommendosu/bot/RecommendOsuBotTest.java).
 
 ---
 
@@ -122,6 +129,11 @@ Base path: `frontend/src/`
 10. Static & info pages (`components/` and `pages/`)
     - [ContentPage.tsx](../frontend/src/components/ContentPage.tsx) → [About.tsx](../frontend/src/pages/About.tsx), [Changelog.tsx](../frontend/src/pages/Changelog.tsx), [Terms.tsx](../frontend/src/pages/Terms.tsx), [Privacy.tsx](../frontend/src/pages/Privacy.tsx).
 
+### D. Test suite (`frontend/tests/`)
+11. Harness & utilities: [setup.ts](../frontend/tests/setup.ts), [SettingsHarness.tsx](../frontend/tests/SettingsHarness.tsx), [recommendation.test.ts](../frontend/tests/recommendation.test.ts), [filterPresets.test.ts](../frontend/tests/filterPresets.test.ts), [client.test.ts](../frontend/tests/client.test.ts).
+12. Settings, search & recommendation components: [ModOptions.test.tsx](../frontend/tests/ModOptions.test.tsx), [CandidateFilters.test.tsx](../frontend/tests/CandidateFilters.test.tsx), [SettingsComponents.test.tsx](../frontend/tests/SettingsComponents.test.tsx), [SearchAndPresets.test.tsx](../frontend/tests/SearchAndPresets.test.tsx), [AudioPreview.test.tsx](../frontend/tests/AudioPreview.test.tsx), [RecommendationRow.test.tsx](../frontend/tests/RecommendationRow.test.tsx), [RecommendationBody.test.tsx](../frontend/tests/RecommendationBody.test.tsx).
+13. Shell, pages & routing: [PageErrorBoundary.test.tsx](../frontend/tests/PageErrorBoundary.test.tsx), [Changelog.test.tsx](../frontend/tests/Changelog.test.tsx), [LegalPages.test.tsx](../frontend/tests/LegalPages.test.tsx), [RecommendationsPage.test.tsx](../frontend/tests/RecommendationsPage.test.tsx), [App.test.tsx](../frontend/tests/App.test.tsx).
+
 ---
 
 # Part II: Offline Python Pipelines
@@ -153,6 +165,11 @@ Base path: `classifier/`
    - [classify_beatmap.py](../classifier/classify_beatmap.py) - interactive CLI to download and classify any osu! beatmap ID.
    - [model_evaluation.ipynb](../classifier/model_evaluation.ipynb) - evaluation notebook for inspecting fold metrics and class behavior.
 
+### C. Test suite (`classifier/tests/`)
+5. Shared fixtures: [conftest.py](../classifier/tests/conftest.py).
+6. Collection & DB setup tests: [test_osucollector_scraper.py](../classifier/tests/test_osucollector_scraper.py), [test_downloader_backoff.py](../classifier/tests/test_downloader_backoff.py), [test_classifier_populate.py](../classifier/tests/test_classifier_populate.py), [test_classifier_populate_extra.py](../classifier/tests/test_classifier_populate_extra.py).
+7. Feature, training & inference tests: [test_classifier_features.py](../classifier/tests/test_classifier_features.py), [test_classifier_features_extra.py](../classifier/tests/test_classifier_features_extra.py), [test_train_classifier.py](../classifier/tests/test_train_classifier.py), [test_classifier_inference.py](../classifier/tests/test_classifier_inference.py), [test_classify_beatmap.py](../classifier/tests/test_classify_beatmap.py).
+
 ---
 
 ## 6. `catalog/` - Offline Catalog Database Builder
@@ -177,3 +194,8 @@ Base path: `catalog/`
 ### C. Build & precompute entrypoints (`db_setup/`)
 4. [populate.py](../catalog/db_setup/populate.py) - end-to-end catalog builder: scans `.osu` files, resolves IDs, computes mod variants in parallel, and writes the read-only catalog DB.
 5. [precompute_nm1-5.py](../catalog/db_setup/precompute_nm1-5.py) - bridges `classifier/` and `catalog/`: extracts `.osu` features in parallel, runs batched inference via `classifier/core/inference.py`, and populates `variant_predictions` in `recommender.db`.
+
+### D. Test suite (`catalog/tests/`)
+6. Extraction, parsing & difficulty tests: [test_extract_osu.py](../catalog/tests/test_extract_osu.py), [test_parser.py](../catalog/tests/test_parser.py), [test_star_calculator.py](../catalog/tests/test_star_calculator.py), [test_beatmap_mods.py](../catalog/tests/test_beatmap_mods.py).
+7. API & ID resolution tests: [test_osu_api.py](../catalog/tests/test_osu_api.py), [test_beatmap_id_resolution.py](../catalog/tests/test_beatmap_id_resolution.py).
+8. Build & precompute tests: [test_populate_unit.py](../catalog/tests/test_populate_unit.py), [test_recommender_db_setup.py](../catalog/tests/test_recommender_db_setup.py), [test_precompute_nm.py](../catalog/tests/test_precompute_nm.py).
