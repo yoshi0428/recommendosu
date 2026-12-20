@@ -1,8 +1,4 @@
-// Tests for pages/RecommendationsPage.jsx: running and cancelling a request.
-//
-// vi.mock replaces a full module for this file. Thus the page uses fake API
-// functions, not fetch, and a stub replaces the results table (which needs a
-// real layout to render rows).
+// Tests for pages/RecommendationsPage.tsx: running and cancelling a request.
 
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, within } from "@testing-library/react";
@@ -16,13 +12,18 @@ import {
   sendFeedback,
   submitFeedback,
 } from "@/api/client";
+import type { RecommendationBodyProps } from "@/components/recommendations/RecommendationBody";
 import RecommendationsPage from "@/pages/RecommendationsPage";
 import { createQueryClient } from "@/queryClient";
+import type { Recommendation } from "@/types/recommendation";
 import { stubStorage } from "./setup";
 
 vi.mock("@/api/client", () => ({
   getRecommendations: vi.fn(),
-  getRecommendationPage: vi.fn(async () => ({ recommendations: [] })),
+  getRecommendationPage: vi.fn(async () => ({
+    recommendations: [],
+    total_count: 0,
+  })),
   cancelRecommendation: vi.fn(async () => ({})),
   sendFeedback: vi.fn(async () => {}),
   submitFeedback: vi.fn(async () => {}),
@@ -37,38 +38,59 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
     onDismiss,
     dismissingIds,
     emptyMessage,
-  }) => (
-    <div>
-      <button onClick={() => onFeedback("open", recommendations[1] ?? recommendations[0])}>
-        open item
-      </button>
-      <button onClick={() => onDirectOpen?.(recommendations[0])}>
-        direct open item
-      </button>
-      {recommendations.filter(Boolean).map((rec) => {
-        const key = rec.variant_id ?? rec.beatmap_id ?? rec.title;
-        return (
-          <div
-            key={key}
-            data-testid={`row-${key}`}
-            data-dismissing={dismissingIds?.has(key) ? "true" : "false"}
-          >
-            <span>{rec.title}</span>
-            <button onClick={() => onDismiss?.(rec)}>dismiss {rec.title}</button>
-          </div>
-        );
-      })}
-      {totalCount === 0 && emptyMessage ? <div>{emptyMessage}</div> : null}
-      {totalCount} results{recommendations[0] ? `: ${recommendations[0].title}` : ""}
-    </div>
-  ),
+  }: RecommendationBodyProps) => {
+    const loaded = recommendations.filter(
+      (rec): rec is Recommendation => rec !== undefined
+    );
+    return (
+      <div>
+        <button
+          onClick={() => {
+            const target = loaded[1] ?? loaded[0];
+            if (target) onFeedback?.("open", target);
+          }}
+        >
+          open item
+        </button>
+        <button
+          onClick={() => {
+            if (loaded[0]) onDirectOpen?.(loaded[0]);
+          }}
+        >
+          direct open item
+        </button>
+        {loaded.map((rec) => {
+          const key = rec.variant_id ?? rec.beatmap_id ?? rec.title ?? "row";
+          return (
+            <div
+              key={key}
+              data-testid={`row-${key}`}
+              data-dismissing={dismissingIds?.has(key) ? "true" : "false"}
+            >
+              <span>{rec.title}</span>
+              <button onClick={() => onDismiss?.(rec)}>
+                dismiss {rec.title}
+              </button>
+            </div>
+          );
+        })}
+        {totalCount === 0 && emptyMessage ? <div>{emptyMessage}</div> : null}
+        {totalCount} results{loaded[0] ? `: ${loaded[0].title}` : ""}
+      </div>
+    );
+  },
 }));
+
+const getRecommendationsMock = vi.mocked(getRecommendations);
+const getRecommendationPageMock = vi.mocked(getRecommendationPage);
+const sendFeedbackMock = vi.mocked(sendFeedback);
+const submitFeedbackMock = vi.mocked(submitFeedback);
 
 beforeEach(() => {
   stubStorage("localStorage");
 });
 
-function renderPage(logout = async () => {}) {
+function renderPage(logout: () => Promise<void> = async () => {}) {
   render(
     <QueryClientProvider client={createQueryClient()}>
       <MemoryRouter>
@@ -81,27 +103,29 @@ function renderPage(logout = async () => {}) {
 
 describe("RecommendationsPage", () => {
   it("sends the player's ID and shows the first page", async () => {
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "abc",
       total_count: 1,
-      recommendations: [{ title: "Song" }],
+      recommendations: [{ beatmap_id: 1, title: "Song" }],
     });
     const user = renderPage();
 
     await user.click(screen.getByText("Apply & Run"));
 
-    expect(getRecommendations.mock.calls[0][0]).toMatchObject({ player_id: 42 });
+    expect(getRecommendationsMock.mock.calls[0][0]).toMatchObject({
+      player_id: 42,
+    });
     expect(await screen.findByText("1 results: Song")).toBeInTheDocument();
   });
 
   it("logs feedback with the position and the player of the result", async () => {
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "abc",
       player_id: 77,
       total_count: 2,
       recommendations: [
-        { title: "Song", variant_id: 5, final_score: 0.9 },
-        { title: "Other", variant_id: 6, final_score: 0.8 },
+        { beatmap_id: 1, title: "Song", variant_id: 5, final_score: 0.9 },
+        { beatmap_id: 2, title: "Other", variant_id: 6, final_score: 0.8 },
       ],
     });
     const user = renderPage();
@@ -110,7 +134,7 @@ describe("RecommendationsPage", () => {
     await screen.findByText("2 results: Song");
     await user.click(screen.getByText("open item"));
 
-    expect(sendFeedback.mock.calls).toEqual([
+    expect(sendFeedbackMock.mock.calls).toEqual([
       [
         {
           event_type: "open",
@@ -125,9 +149,7 @@ describe("RecommendationsPage", () => {
   });
 
   it("doesn't show an error when the backend confirms a cancellation", async () => {
-    // The backend answers a cancelled POST /recommend with 204, and
-    // getRecommendations returns that as null.
-    getRecommendations.mockResolvedValue(null);
+    getRecommendationsMock.mockResolvedValue(null);
     const user = renderPage();
 
     await user.click(screen.getByText("Apply & Run"));
@@ -144,83 +166,100 @@ describe("RecommendationsPage", () => {
 
     await user.click(screen.getByText("Logout"));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to log out.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Failed to log out."
+    );
   });
 
   it("shows the search bar after results load, searches via API, preserves original feedback position, and clears back to full list", async () => {
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "rec-search",
       player_id: 42,
       total_count: 3,
       recommendations: [
-        { title: "Alpha", variant_id: 1, final_score: 0.9 },
-        { title: "Beta", variant_id: 2, final_score: 0.8 },
-        { title: "Raise My Sword", variant_id: 3, final_score: 0.7 },
+        { beatmap_id: 1, title: "Alpha", variant_id: 1, final_score: 0.9 },
+        { beatmap_id: 2, title: "Beta", variant_id: 2, final_score: 0.8 },
+        {
+          beatmap_id: 3,
+          title: "Raise My Sword",
+          variant_id: 3,
+          final_score: 0.7,
+        },
       ],
     });
-    getRecommendationPage.mockResolvedValue({
+    getRecommendationPageMock.mockResolvedValue({
       recommendation_id: "rec-search",
       total_count: 1,
-      offset: 0,
-      recommendations: [{ title: "Raise My Sword", variant_id: 3, final_score: 0.7 }],
+      recommendations: [
+        {
+          beatmap_id: 3,
+          title: "Raise My Sword",
+          variant_id: 3,
+          final_score: 0.7,
+        },
+      ],
       positions: [2],
     });
 
     const user = renderPage();
 
-    // Visible but disabled before any recommendations exist (prevents layout shift).
-    expect(screen.getByRole("searchbox", { name: "Search recommendations" })).toBeDisabled();
+    expect(
+      screen.getByRole("searchbox", { name: "Search recommendations" })
+    ).toBeDisabled();
 
     await user.click(screen.getByText("Apply & Run"));
     await screen.findByText("3 results: Alpha");
 
-    const searchInput = screen.getByRole("searchbox", { name: "Search recommendations" });
+    const searchInput = screen.getByRole("searchbox", {
+      name: "Search recommendations",
+    });
     expect(searchInput).toBeEnabled();
     await user.type(searchInput, "ralse swrd");
 
-    // Wait for debounce + API response.
-    expect(await screen.findByText("1 results: Raise My Sword")).toBeInTheDocument();
+    expect(
+      await screen.findByText("1 results: Raise My Sword")
+    ).toBeInTheDocument();
     expect(screen.getByText("1 of 3")).toBeInTheDocument();
-    expect(getRecommendationPage).toHaveBeenCalledWith(
+    expect(getRecommendationPageMock).toHaveBeenCalledWith(
       "rec-search",
       0,
       1000,
       expect.objectContaining({ query: "ralse swrd" })
     );
 
-    // Feedback while searching reports original rank index (2), not filtered index (0).
-    sendFeedback.mockClear();
+    sendFeedbackMock.mockClear();
     await user.click(screen.getByText("open item"));
-    expect(sendFeedback).toHaveBeenCalledWith(
+    expect(sendFeedbackMock).toHaveBeenCalledWith(
       expect.objectContaining({
         variant_id: 3,
         position: 2,
       })
     );
 
-    // Clearing restores the full list immediately.
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.getByText("3 results: Alpha")).toBeInTheDocument();
     expect(screen.getByText("3 results")).toBeInTheDocument();
 
-    // Re-running the same search query serves from the TanStack Query cache without re-fetching.
-    getRecommendationPage.mockClear();
+    getRecommendationPageMock.mockClear();
     await user.type(searchInput, "ralse swrd");
-    expect(await screen.findByText("1 results: Raise My Sword")).toBeInTheDocument();
-    expect(getRecommendationPage).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText("1 results: Raise My Sword")
+    ).toBeInTheDocument();
+    expect(getRecommendationPageMock).not.toHaveBeenCalled();
   });
 
   it("shows a helpful empty message when no recommendations match the search", async () => {
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "rec-empty",
       player_id: 42,
       total_count: 1,
-      recommendations: [{ title: "Alpha", variant_id: 1, final_score: 0.9 }],
+      recommendations: [
+        { beatmap_id: 1, title: "Alpha", variant_id: 1, final_score: 0.9 },
+      ],
     });
-    getRecommendationPage.mockResolvedValue({
+    getRecommendationPageMock.mockResolvedValue({
       recommendation_id: "rec-empty",
       total_count: 0,
-      offset: 0,
       recommendations: [],
       positions: [],
     });
@@ -241,26 +280,28 @@ describe("RecommendationsPage", () => {
   });
 
   it("applies starter presets, highlights active chip, and resets via Default", async () => {
-    getRecommendations.mockClear();
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockClear();
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "rec-preset",
       player_id: 42,
       total_count: 1,
-      recommendations: [{ title: "Freedom Dive" }],
+      recommendations: [{ beatmap_id: 1, title: "Freedom Dive" }],
     });
 
     const user = renderPage();
 
     const defaultChip = screen.getByRole("button", { name: "Default" });
-    const streamsChip = screen.getByRole("button", { name: "200+ BPM Streams" });
+    const streamsChip = screen.getByRole("button", {
+      name: "200+ BPM Streams",
+    });
 
     expect(defaultChip).toHaveAttribute("aria-pressed", "true");
     expect(streamsChip).toHaveAttribute("aria-pressed", "false");
 
     await user.click(streamsChip);
 
-    expect(getRecommendations).toHaveBeenCalledTimes(1);
-    expect(getRecommendations.mock.calls[0][0]).toMatchObject({
+    expect(getRecommendationsMock).toHaveBeenCalledTimes(1);
+    expect(getRecommendationsMock.mock.calls[0][0]).toMatchObject({
       player_id: 42,
       min_bpm: 200,
     });
@@ -269,8 +310,8 @@ describe("RecommendationsPage", () => {
 
     await user.click(defaultChip);
 
-    expect(getRecommendations).toHaveBeenCalledTimes(2);
-    expect(getRecommendations.mock.calls[1][0]).toMatchObject({
+    expect(getRecommendationsMock).toHaveBeenCalledTimes(2);
+    expect(getRecommendationsMock.mock.calls[1][0]).toMatchObject({
       player_id: 42,
       min_bpm: null,
       mods: [],
@@ -279,16 +320,15 @@ describe("RecommendationsPage", () => {
   });
 
   it("saves a custom preset from the bar and deletes presets persistently", async () => {
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "rec-custom",
       player_id: 42,
       total_count: 1,
-      recommendations: [{ title: "Custom Map" }],
+      recommendations: [{ beatmap_id: 1, title: "Custom Map" }],
     });
 
     const user = renderPage();
 
-    // Tweak a quick filter in the header and save it as a new preset.
     await user.type(screen.getByLabelText("Minimum BPM"), "215");
     await user.click(screen.getByRole("button", { name: /Save filters/i }));
     await user.type(screen.getByLabelText("Preset name"), "  Speed Maps  ");
@@ -297,21 +337,26 @@ describe("RecommendationsPage", () => {
     const savedChip = screen.getByRole("button", { name: "Speed Maps" });
     expect(savedChip).toHaveAttribute("aria-pressed", "true");
 
-    // Clicking delete opens a confirmation prompt showing the preset's settings.
-    await user.click(screen.getByRole("button", { name: "Delete preset DT Farm" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete preset DT Farm" })
+    );
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/Are you sure\?/i)).toBeInTheDocument();
     expect(within(dialog).getByText("Ranked")).toBeInTheDocument();
     expect(within(dialog).getByText("DT")).toBeInTheDocument();
 
-    // Canceling keeps the preset intact.
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: "DT Farm" })).toBeInTheDocument();
 
-    // Confirming deletes it.
-    await user.click(screen.getByRole("button", { name: "Delete preset DT Farm" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    expect(screen.queryByRole("button", { name: "DT Farm" })).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Delete preset DT Farm" })
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" })
+    );
+    expect(
+      screen.queryByRole("button", { name: "DT Farm" })
+    ).not.toBeInTheDocument();
   });
 
   it("allows saving a preset from inside the Advanced Settings modal", async () => {
@@ -322,13 +367,17 @@ describe("RecommendationsPage", () => {
     await user.type(screen.getByLabelText("Modal preset name"), "Modal Preset");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText('Saved "Modal Preset"')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Saved "Modal Preset"')
+    ).toBeInTheDocument();
     await user.click(screen.getByText("Close"));
-    expect(screen.getByRole("button", { name: "Modal Preset" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Modal Preset" })
+    ).toBeInTheDocument();
   });
 
   it("shows a one-time dismissible hint with mirror and web fallbacks on first .osz download click", async () => {
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "rec-direct",
       player_id: 42,
       total_count: 1,
@@ -358,8 +407,9 @@ describe("RecommendationsPage", () => {
     expect(webFallback).toHaveAttribute("href", "https://osu.ppy.sh/b/129891");
     expect(webFallback).toHaveAttribute("target", "_blank");
 
-    // Dismissing hides the banner and persists so future clicks do not re-show it.
-    await user.click(within(hintAlert).getByRole("button", { name: "Close alert" }));
+    await user.click(
+      within(hintAlert).getByRole("button", { name: "Close alert" })
+    );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await user.click(screen.getByText("direct open item"));
@@ -367,15 +417,27 @@ describe("RecommendationsPage", () => {
   });
 
   it("optimistically dismisses a card with an Undo toast that restores it", async () => {
-    submitFeedback.mockReset();
-    submitFeedback.mockResolvedValue();
-    getRecommendations.mockResolvedValue({
+    submitFeedbackMock.mockReset();
+    submitFeedbackMock.mockResolvedValue();
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "rec-dismiss",
       player_id: 42,
       total_count: 2,
       recommendations: [
-        { title: "Alpha", artist: "A", variant_id: 101, beatmap_id: 1, final_score: 0.9 },
-        { title: "Beta", artist: "B", variant_id: 102, beatmap_id: 2, final_score: 0.8 },
+        {
+          title: "Alpha",
+          artist: "A",
+          variant_id: 101,
+          beatmap_id: 1,
+          final_score: 0.9,
+        },
+        {
+          title: "Beta",
+          artist: "B",
+          variant_id: 102,
+          beatmap_id: 2,
+          final_score: 0.8,
+        },
       ],
     });
 
@@ -385,10 +447,12 @@ describe("RecommendationsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "dismiss Alpha" }));
 
-    // Immediately marked dismissing and shows Undo toast before the 180ms transition finishes.
-    expect(screen.getByTestId("row-101")).toHaveAttribute("data-dismissing", "true");
+    expect(screen.getByTestId("row-101")).toHaveAttribute(
+      "data-dismissing",
+      "true"
+    );
     expect(screen.getByText(/Dismissed A - Alpha/i)).toBeInTheDocument();
-    expect(submitFeedback).toHaveBeenCalledWith(
+    expect(submitFeedbackMock).toHaveBeenCalledWith(
       expect.objectContaining({
         event_type: "dismiss",
         variant_id: 101,
@@ -396,17 +460,15 @@ describe("RecommendationsPage", () => {
       })
     );
 
-    // After the 180ms transition, the row is removed from the visible list.
     await act(async () => {
       await new Promise((r) => setTimeout(r, 210));
     });
     expect(screen.queryByTestId("row-101")).not.toBeInTheDocument();
     expect(screen.getByText("1 results: Beta")).toBeInTheDocument();
 
-    // Clicking Undo restores the row immediately and sends undo_dismiss.
     await user.click(screen.getByRole("button", { name: "Undo" }));
     expect(screen.getByTestId("row-101")).toBeInTheDocument();
-    expect(submitFeedback).toHaveBeenCalledWith(
+    expect(submitFeedbackMock).toHaveBeenCalledWith(
       expect.objectContaining({
         event_type: "undo_dismiss",
         variant_id: 101,
@@ -416,21 +478,39 @@ describe("RecommendationsPage", () => {
   });
 
   it("rolls back only the failed card when rapidly dismissing multiple cards", async () => {
-    submitFeedback.mockReset();
-    submitFeedback.mockImplementation(async (payload) => {
+    submitFeedbackMock.mockReset();
+    submitFeedbackMock.mockImplementation(async (payload) => {
       if (payload.variant_id === 202) {
         throw new Error("Server error 500");
       }
     });
 
-    getRecommendations.mockResolvedValue({
+    getRecommendationsMock.mockResolvedValue({
       recommendation_id: "rec-rapid",
       player_id: 42,
       total_count: 3,
       recommendations: [
-        { title: "One", artist: "A", variant_id: 201, beatmap_id: 11, final_score: 0.9 },
-        { title: "Two", artist: "B", variant_id: 202, beatmap_id: 12, final_score: 0.8 },
-        { title: "Three", artist: "C", variant_id: 203, beatmap_id: 13, final_score: 0.7 },
+        {
+          title: "One",
+          artist: "A",
+          variant_id: 201,
+          beatmap_id: 11,
+          final_score: 0.9,
+        },
+        {
+          title: "Two",
+          artist: "B",
+          variant_id: 202,
+          beatmap_id: 12,
+          final_score: 0.8,
+        },
+        {
+          title: "Three",
+          artist: "C",
+          variant_id: 203,
+          beatmap_id: 13,
+          final_score: 0.7,
+        },
       ],
     });
 
@@ -446,8 +526,6 @@ describe("RecommendationsPage", () => {
       await new Promise((r) => setTimeout(r, 220));
     });
 
-    // Cards One and Three stay dismissed; only Two is restored with an error toast
-    // (and Two's Undo toast is removed rather than stacked alongside its error).
     expect(screen.queryByTestId("row-201")).not.toBeInTheDocument();
     expect(screen.getByTestId("row-202")).toBeInTheDocument();
     expect(screen.queryByTestId("row-203")).not.toBeInTheDocument();

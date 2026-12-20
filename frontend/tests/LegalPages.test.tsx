@@ -1,6 +1,7 @@
-// Tests for pages/Terms.jsx and pages/Privacy.jsx, and for the links to them.
+// Tests for pages/Terms.tsx and pages/Privacy.tsx, and for the links to them.
 
 import { render, screen } from "@testing-library/react";
+import type { ComponentType, ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
@@ -9,9 +10,9 @@ import About from "@/pages/About";
 import Privacy from "@/pages/Privacy";
 import Terms from "@/pages/Terms";
 
-const renderInRouter = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>);
+const renderInRouter = (ui: ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
-describe.each([
+describe.each<[string, ComponentType, string, string]>([
   ["Terms of Service", Terms, "Privacy Policy", "/privacy"],
   ["Privacy Policy", Privacy, "Terms of Service", "/terms"],
 ])("%s", (title, Page, otherTitle, otherPath) => {
@@ -24,14 +25,20 @@ describe.each([
   });
 });
 
-it.each([
+it.each<[string, ComponentType]>([
   ["login screen", AuthScreen],
   ["About page", About],
 ])("the %s links to both pages", (_, Page) => {
   renderInRouter(<Page />);
 
-  expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
-  expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+  expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute(
+    "href",
+    "/terms"
+  );
+  expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute(
+    "href",
+    "/privacy"
+  );
 });
 
 it("renders the Privacy Policy stored-data Markdown table and Contact section", () => {

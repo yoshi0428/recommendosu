@@ -34,7 +34,12 @@ describe("filterPresets utilities", () => {
       min_bpm: 200,
       exact_mods: true,
       top_weight: 5.5,
-      difficulty_feature_weights: { star_rating: 6.0, ar: 2.0, od: 1.0, bpm: 0.5 },
+      difficulty_feature_weights: {
+        star_rating: 6.0,
+        ar: 2.0,
+        od: 1.0,
+        bpm: 0.5,
+      },
     });
 
     expect(filters).not.toHaveProperty("player_id");
@@ -51,12 +56,22 @@ describe("filterPresets utilities", () => {
   });
 
   it("compares filter equivalence regardless of player_id or mod order", () => {
-    const a = { player_id: 1, mods: ["HD", "DT"], min_bpm: 180 };
-    const b = { player_id: 2, mods: ["DT", "HD"], min_bpm: 180 };
-    const c = { player_id: 1, mods: ["DT"], min_bpm: 180 };
+    const a = { player_id: 1, mods: ["HD", "DT"] as const, min_bpm: 180 };
+    const b = { player_id: 2, mods: ["DT", "HD"] as const, min_bpm: 180 };
+    const c = { player_id: 1, mods: ["DT"] as const, min_bpm: 180 };
 
-    expect(areFiltersEqual(a, b)).toBe(true);
-    expect(areFiltersEqual(a, c)).toBe(false);
+    expect(
+      areFiltersEqual(
+        { ...a, mods: [...a.mods] },
+        { ...b, mods: [...b.mods] }
+      )
+    ).toBe(true);
+    expect(
+      areFiltersEqual(
+        { ...a, mods: [...a.mods] },
+        { ...c, mods: [...c.mods] }
+      )
+    ).toBe(false);
   });
 
   it("seeds starter presets on first visit and persists empty array when all are deleted", () => {
@@ -79,10 +94,16 @@ describe("filterPresets utilities", () => {
     window.localStorage.setItem(PRESETS_STORAGE_KEY, "{not-valid-json");
     expect(loadFilterPresets()).toEqual(createStarterPresets());
 
-    window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify({ wrong: "shape" }));
+    window.localStorage.setItem(
+      PRESETS_STORAGE_KEY,
+      JSON.stringify({ wrong: "shape" })
+    );
     expect(loadFilterPresets()).toEqual(createStarterPresets());
 
-    window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify([{ bad: true }, 123]));
+    window.localStorage.setItem(
+      PRESETS_STORAGE_KEY,
+      JSON.stringify([{ bad: true }, 123])
+    );
     expect(loadFilterPresets()).toEqual(createStarterPresets());
   });
 

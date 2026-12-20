@@ -1,7 +1,4 @@
 // Component tests for the shared audio preview player.
-//
-// The results table is virtualized, so a row unmounts as soon as it scrolls
-// out of view. The preview must continue to play when that happens.
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,17 +6,29 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AudioPreviewProvider } from "@/components/recommendations/AudioPreview";
 import RecommendationRow from "@/components/recommendations/RecommendationRow";
+import type { FeedbackEventType, Recommendation } from "@/types/recommendation";
 
-const RECOMMENDATION = {
+const RECOMMENDATION: Recommendation = {
   beatmap_id: 1,
   beatmapset_id: 2,
   artist: "Artist",
   title: "Title",
   version: "Insane",
-  creator: "Mapper",
 };
 
-function PreviewHarness({ showRow = true, recommendation = RECOMMENDATION, playlist, onFeedback }) {
+interface PreviewHarnessProps {
+  showRow?: boolean;
+  recommendation?: Recommendation;
+  playlist?: Array<Recommendation | undefined>;
+  onFeedback?: (eventType: FeedbackEventType, recommendation: Recommendation) => void;
+}
+
+function PreviewHarness({
+  showRow = true,
+  recommendation = RECOMMENDATION,
+  playlist,
+  onFeedback,
+}: PreviewHarnessProps) {
   return (
     <AudioPreviewProvider playlist={playlist} onFeedback={onFeedback}>
       <table>
@@ -38,51 +47,55 @@ function PreviewHarness({ showRow = true, recommendation = RECOMMENDATION, playl
   );
 }
 
-const renderPreview = (props = {}) => ({
+const renderPreview = (props: PreviewHarnessProps = {}) => ({
   user: userEvent.setup(),
   ...render(<PreviewHarness {...props} />),
 });
 
 beforeEach(() => {
   // jsdom has no media playback.
-  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function () {
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
+    this: HTMLMediaElement
+  ) {
     this.dispatchEvent(new Event("play"));
     return Promise.resolve();
   });
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function () {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
+    this: HTMLMediaElement
+  ) {
     this.dispatchEvent(new Event("pause"));
   });
 });
 
 // Make each later play() fail, as for a set that has no preview on osu!.
 function failPlayback() {
-  HTMLMediaElement.prototype.play.mockImplementation(() =>
+  vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(() =>
     Promise.reject(new Error("no preview"))
   );
   vi.spyOn(console, "error").mockImplementation(() => {});
 }
 
 // The bar is hidden and the audio element has no source.
-async function expectPlayerClosed(container) {
+async function expectPlayerClosed(container: HTMLElement) {
   await waitFor(() =>
     expect(
       screen.queryByRole("button", { name: "Close audio preview" })
     ).not.toBeInTheDocument()
   );
-  expect(container.querySelector("audio").hasAttribute("src")).toBe(false);
+  expect(container.querySelector("audio")!.hasAttribute("src")).toBe(false);
 }
 
 describe("AudioPreviewProvider", () => {
   it("plays osu!'s preview for the row's beatmapset", async () => {
     const { user, container } = renderPreview();
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
 
     expect(
       await screen.findByRole("button", { name: "Pause preview" })
     ).toBeInTheDocument();
-    expect(container.querySelector("audio").getAttribute("src")).toBe(
+    expect(container.querySelector("audio")!.getAttribute("src")).toBe(
       "https://b.ppy.sh/preview/2.mp3"
     );
   });
@@ -91,9 +104,8 @@ describe("AudioPreviewProvider", () => {
     failPlayback();
     const { user, container } = renderPreview();
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
 
-    // The bar was never open, so wait for the failure first.
     await waitFor(() => expect(console.error).toHaveBeenCalled());
     await expectPlayerClosed(container);
   });
@@ -101,7 +113,7 @@ describe("AudioPreviewProvider", () => {
   it("keeps playing after the row that started it unmounts", async () => {
     const { user, container, rerender } = renderPreview();
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
 
     expect(
       await screen.findByRole("button", { name: "Pause preview" })
@@ -119,7 +131,7 @@ describe("AudioPreviewProvider", () => {
   it("closes the player and unloads the audio", async () => {
     const { user, container } = renderPreview();
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
     await user.click(
       await screen.findByRole("button", { name: "Close audio preview" })
     );
@@ -129,24 +141,26 @@ describe("AudioPreviewProvider", () => {
 });
 
 describe("previous, next and repeat", () => {
-  // Two variants of mapset 2 (the same preview audio), then mapset 3, then a
-  // row that did not load yet, then mapset 4.
-  const PLAYLIST = [
-    { ...RECOMMENDATION, variant_id: 10 },
+  const FIRST: Recommendation = { ...RECOMMENDATION, variant_id: 10 };
+  const PLAYLIST: Array<Recommendation | undefined> = [
+    FIRST,
     { ...RECOMMENDATION, variant_id: 11 },
     { ...RECOMMENDATION, beatmap_id: 3, beatmapset_id: 3, variant_id: 12 },
     undefined,
     { ...RECOMMENDATION, beatmap_id: 4, beatmapset_id: 4, variant_id: 13 },
   ];
-  const renderPlaylist = () => renderPreview({ playlist: PLAYLIST, recommendation: PLAYLIST[0] });
+  const renderPlaylist = () =>
+    renderPreview({ playlist: PLAYLIST, recommendation: FIRST });
 
   it("skips variants with the same preview and rows not fetched yet", async () => {
     const { user, container } = renderPlaylist();
-    const src = () => container.querySelector("audio").getAttribute("src");
+    const src = () => container.querySelector("audio")!.getAttribute("src");
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
     await screen.findByRole("button", { name: "Pause preview" });
-    expect(screen.getByRole("button", { name: "Previous preview" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Previous preview" })
+    ).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Next preview" }));
     await waitFor(() => expect(src()).toBe("https://b.ppy.sh/preview/3.mp3"));
@@ -162,11 +176,9 @@ describe("previous, next and repeat", () => {
   it("closes the player when the next preview fails to load", async () => {
     const { user, container } = renderPlaylist();
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
     await screen.findByRole("button", { name: "Pause preview" });
 
-    // The failed preview replaced the source of the audio element, so the
-    // first preview is gone. The bar must not stay open for an empty player.
     failPlayback();
     await user.click(screen.getByRole("button", { name: "Next preview" }));
 
@@ -176,12 +188,12 @@ describe("previous, next and repeat", () => {
   it("repeat loops the preview", async () => {
     const { user, container } = renderPlaylist();
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
     const repeat = await screen.findByRole("button", { name: "Repeat preview" });
-    expect(container.querySelector("audio").loop).toBe(false);
+    expect(container.querySelector("audio")!.loop).toBe(false);
 
     await user.click(repeat);
-    expect(container.querySelector("audio").loop).toBe(true);
+    expect(container.querySelector("audio")!.loop).toBe(true);
     expect(repeat).toHaveAttribute("aria-pressed", "true");
   });
 });
@@ -190,7 +202,7 @@ describe("feedback", () => {
   it("reports a preview when it starts, not when it pauses or resumes", async () => {
     const onFeedback = vi.fn();
     const { user, container } = renderPreview({ onFeedback });
-    const cover = container.querySelector(".recommendation-cover");
+    const cover = container.querySelector(".recommendation-cover")!;
 
     await user.click(cover);
     await screen.findByRole("button", { name: "Pause preview" });
@@ -205,7 +217,7 @@ describe("feedback", () => {
     const onFeedback = vi.fn();
     const { user, container } = renderPreview({ onFeedback });
 
-    await user.click(container.querySelector(".recommendation-cover"));
+    await user.click(container.querySelector(".recommendation-cover")!);
     await waitFor(() => expect(console.error).toHaveBeenCalled());
 
     expect(onFeedback).not.toHaveBeenCalled();
@@ -219,8 +231,12 @@ describe("feedback", () => {
     fireEvent.click(link);
     fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
     fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 2 }));
-    fireEvent.click(container.querySelector("tr"));
+    fireEvent.click(container.querySelector("tr")!);
 
-    expect(onFeedback.mock.calls.map(([type]) => type)).toEqual(["open", "open", "details"]);
+    expect(onFeedback.mock.calls.map(([type]) => type)).toEqual([
+      "open",
+      "open",
+      "details",
+    ]);
   });
 });

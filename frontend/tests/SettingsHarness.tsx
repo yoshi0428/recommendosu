@@ -11,14 +11,28 @@
 
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect, useState } from "react";
+import { type ComponentType, useEffect, useState } from "react";
 
+import type {
+  RecommendationSettings,
+  UpdateSettingFn,
+} from "@/types/recommendation";
 import { createDefaultSettings } from "@/utils/recommendation";
+
+interface SettingsComponentProps {
+  settings: RecommendationSettings;
+  updateSetting: UpdateSettingFn;
+}
 
 // Render a settings component in the harness. `latest.settings` is always the
 // newest settings object.
-export function renderSettings(component, initialSettings = {}) {
-  const latest = { settings: null };
+export function renderSettings(
+  component: ComponentType<SettingsComponentProps>,
+  initialSettings: Partial<RecommendationSettings> = {}
+) {
+  const latest: { settings: RecommendationSettings } = {
+    settings: { ...createDefaultSettings(), ...initialSettings },
+  };
   const user = userEvent.setup();
 
   render(
@@ -28,14 +42,24 @@ export function renderSettings(component, initialSettings = {}) {
       onSettingsChange={(settings) => {
         latest.settings = settings;
       }}
-    />,
+    />
   );
 
   return { user, latest };
 }
 
-function SettingsHarness({ component: Component, initialSettings, onSettingsChange }) {
-  const [settings, setSettings] = useState(() => ({
+interface SettingsHarnessProps {
+  component: ComponentType<SettingsComponentProps>;
+  initialSettings: Partial<RecommendationSettings>;
+  onSettingsChange?: (settings: RecommendationSettings) => void;
+}
+
+function SettingsHarness({
+  component: Component,
+  initialSettings,
+  onSettingsChange,
+}: SettingsHarnessProps) {
+  const [settings, setSettings] = useState<RecommendationSettings>(() => ({
     ...createDefaultSettings(),
     ...initialSettings,
   }));
@@ -44,7 +68,7 @@ function SettingsHarness({ component: Component, initialSettings, onSettingsChan
     onSettingsChange?.(settings);
   }, [settings, onSettingsChange]);
 
-  const updateSetting = (key, value) => {
+  const updateSetting: UpdateSettingFn = (key, value) => {
     setSettings((current) => ({ ...current, [key]: value }));
   };
 

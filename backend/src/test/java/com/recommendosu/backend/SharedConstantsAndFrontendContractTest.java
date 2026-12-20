@@ -34,9 +34,9 @@ class SharedConstantsAndFrontendContractTest {
     @Test
     void yearLimitsAndDefaultExcludedModsMatchFrontendAndPopulate() throws Exception {
         Path root = repoRoot();
-        Path basicOptions = root.resolve("frontend/src/components/BasicOptions.jsx");
-        Path recJs = root.resolve("frontend/src/utils/recommendation.js");
-        Path modCheckboxes = root.resolve("frontend/src/components/ModCheckboxes.jsx");
+        Path basicOptions = root.resolve("frontend/src/components/BasicOptions.tsx");
+        Path recTs = root.resolve("frontend/src/utils/recommendation.ts");
+        Path modCheckboxes = root.resolve("frontend/src/components/ModCheckboxes.tsx");
         Path populatePy = root.resolve("catalog/db_setup/populate.py");
         Assumptions.assumeTrue(Files.isRegularFile(basicOptions), "frontend sources not present");
 
@@ -47,7 +47,7 @@ class SharedConstantsAndFrontendContractTest {
         assertTrue(jsMaxYearExpr.contains("getUTCFullYear()"), "MAX_YEAR should derive dynamically from UTC year");
         assertTrue(Mods.maxBeatmapYear() >= 2026);
 
-        String recSrc = Files.readString(recJs);
+        String recSrc = Files.readString(recTs);
         assertEquals(Mods.DEFAULT_EXCLUDED_MODS, extractFirstStringList(extractJsConst(recSrc, "DEFAULT_EXCLUDED_MODS")));
 
         String modSrc = Files.readString(modCheckboxes);
@@ -66,13 +66,13 @@ class SharedConstantsAndFrontendContractTest {
     @Test
     void frontendDefaultSettingsMatchBackendAndPassValidation() throws Exception {
         Path root = repoRoot();
-        Path recJs = root.resolve("frontend/src/utils/recommendation.js");
-        Assumptions.assumeTrue(Files.isRegularFile(recJs), "frontend recommendation.js not present");
+        Path recTs = root.resolve("frontend/src/utils/recommendation.ts");
+        Assumptions.assumeTrue(Files.isRegularFile(recTs), "frontend recommendation.ts not present");
 
         Process checkNode = new ProcessBuilder("which", "node").start();
         Assumptions.assumeTrue(checkNode.waitFor() == 0, "node is not installed");
 
-        String script = "const m = await import(" + JsonSupport.MAPPER.writeValueAsString(recJs.toUri().toString()) + ");"
+        String script = "const m = await import(" + JsonSupport.MAPPER.writeValueAsString(recTs.toUri().toString()) + ");"
                 + "console.log(JSON.stringify(m.createDefaultSettings()));";
         Process p = new ProcessBuilder("node", "--input-type=module", "-e", script).start();
         String stdout = new String(p.getInputStream().readAllBytes());
@@ -105,7 +105,7 @@ class SharedConstantsAndFrontendContractTest {
     }
 
     private static String extractJsConst(String src, String name) {
-        Matcher m = Pattern.compile("const\\s+" + Pattern.quote(name) + "\\s*=\\s*(.*?);", Pattern.DOTALL).matcher(src);
+        Matcher m = Pattern.compile("const\\s+" + Pattern.quote(name) + "(?:\\s*:[^=]+)?\\s*=\\s*(.*?);", Pattern.DOTALL).matcher(src);
         assertTrue(m.find(), name + " not found");
         return m.group(1).trim();
     }

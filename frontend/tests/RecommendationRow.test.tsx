@@ -6,8 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AudioPreviewProvider } from "@/components/recommendations/AudioPreview";
 import RecommendationRow from "@/components/recommendations/RecommendationRow";
+import type { FeedbackEventType, Recommendation } from "@/types/recommendation";
 
-const RECOMMENDATION = {
+const RECOMMENDATION: Recommendation = {
   variant_id: 10,
   beatmap_id: 123456,
   beatmapset_id: 7890,
@@ -27,10 +28,12 @@ const RECOMMENDATION = {
 
 function renderRow({
   recommendation = RECOMMENDATION,
-  onSelectRecommendation = vi.fn(),
-  onFeedback = vi.fn(),
-  onDirectOpen = vi.fn(),
-  onDismiss = vi.fn(),
+  onSelectRecommendation = vi.fn<(recommendation: Recommendation) => void>(),
+  onFeedback = vi.fn<
+    (eventType: FeedbackEventType, recommendation: Recommendation) => void
+  >(),
+  onDirectOpen = vi.fn<(recommendation: Recommendation) => void>(),
+  onDismiss = vi.fn<(recommendation: Recommendation) => void>(),
   isDismissing = false,
 } = {}) {
   const user = userEvent.setup();
@@ -94,7 +97,8 @@ describe("RecommendationRow", () => {
   });
 
   it("invokes feedback and onDirectOpen without selecting the row when clicking the download button", async () => {
-    const { user, onSelectRecommendation, onFeedback, onDirectOpen } = renderRow();
+    const { user, onSelectRecommendation, onFeedback, onDirectOpen } =
+      renderRow();
 
     const downloadLink = screen.getByRole("link", {
       name: "Download Freedom Dive (.osz)",
@@ -197,7 +201,7 @@ describe("RecommendationRow", () => {
   });
 
   it("renders a matched-play attribution subtitle linking to the exact score with native tooltip", async () => {
-    const matchedRecommendation = {
+    const matchedRecommendation: Recommendation = {
       ...RECOMMENDATION,
       content_similarity: 0.94,
       similarity_score: 0.94,

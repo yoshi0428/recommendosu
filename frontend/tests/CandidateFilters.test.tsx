@@ -1,16 +1,14 @@
 // Component tests for CandidateFilters: the min/max number inputs.
-//
-// The important behavior is the value in settings at the end, because the
-// backend gets that value: numbers (not strings), and null when a box is
-// empty (null means "no filter").
 
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { renderSettings } from "./SettingsHarness";
 import CandidateFilters from "@/components/CandidateFilters";
+import type { RecommendationSettings } from "@/types/recommendation";
+import { renderSettings } from "./SettingsHarness";
 
-const renderFilters = (initialSettings) => renderSettings(CandidateFilters, initialSettings);
+const renderFilters = (initialSettings?: Partial<RecommendationSettings>) =>
+  renderSettings(CandidateFilters, initialSettings);
 
 describe("CandidateFilters", () => {
   it("starts with every filter empty", () => {
@@ -43,9 +41,6 @@ describe("CandidateFilters", () => {
   });
 
   it("each box updates its own setting", async () => {
-    // A copy-paste mistake (for example, "Max CS" connected to min_cs) is easy
-    // to make in a component like this, and hard to see. The test types into
-    // each box and checks each key, so it finds that mistake.
     const { user, latest } = renderFilters();
     const fields = {
       "Min Stars": "min_stars",
@@ -64,7 +59,7 @@ describe("CandidateFilters", () => {
       "Max Length": "max_length",
       "Min Combo": "min_combo",
       "Max Combo": "max_combo",
-    };
+    } as const;
 
     let value = 1;
     for (const label of Object.keys(fields)) {

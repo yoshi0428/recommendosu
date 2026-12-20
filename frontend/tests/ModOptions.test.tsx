@@ -1,32 +1,21 @@
 // Component tests for ModOptions.
-//
-// The approach of React Testing Library: test a component as a user uses it.
-// Find elements by what the user sees (a checkbox with the label "HD"), click
-// them, and check what changed. Do not look at React internals. If you later
-// change the style or the structure of the component, these tests still pass,
-// if it still *behaves* the same.
-//
-//   render(<X />)                  draws the component into the fake DOM
-//   screen.getByRole(...)          finds an element (throws if missing)
-//   userEvent.setup() + user.click simulates a real click, including focus
-//   expect(el).toBeChecked()       jest-dom matchers, from frontend/tests/setup.js
 
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { renderSettings } from "./SettingsHarness";
 import ModOptions from "@/components/ModOptions";
+import type { RecommendationSettings } from "@/types/recommendation";
+import { renderSettings } from "./SettingsHarness";
 
-const renderModOptions = (initialSettings) => renderSettings(ModOptions, initialSettings);
+const renderModOptions = (initialSettings?: Partial<RecommendationSettings>) =>
+  renderSettings(ModOptions, initialSettings);
 
-const mod = (name) => screen.getByRole("checkbox", { name });
+const mod = (name: string) => screen.getByRole("checkbox", { name });
 
 describe("ModOptions, normal mode", () => {
   it("shows the default exclusions as indeterminate", () => {
     renderModOptions();
 
-    // Here, an indeterminate checkbox (the dash) means "excluded".
-    // jest-dom checks for it with toBePartiallyChecked.
     expect(mod("EZ")).toBePartiallyChecked();
     expect(mod("HT")).toBePartiallyChecked();
     expect(mod("FL")).toBePartiallyChecked();
@@ -76,7 +65,11 @@ describe("ModOptions, exact combination mode", () => {
     const exactSwitch = screen.getByLabelText("Exact combination");
 
     await user.click(exactSwitch);
-    expect(latest.settings).toMatchObject({ exact_mods: true, mods: [], excluded_mods: [] });
+    expect(latest.settings).toMatchObject({
+      exact_mods: true,
+      mods: [],
+      excluded_mods: [],
+    });
 
     await user.click(exactSwitch);
     expect(latest.settings).toMatchObject({
@@ -87,16 +80,16 @@ describe("ModOptions, exact combination mode", () => {
   });
 
   it("only allows combinations that exist in the database", async () => {
-    const { user, latest } = renderModOptions({ exact_mods: true, excluded_mods: [] });
+    const { user, latest } = renderModOptions({
+      exact_mods: true,
+      excluded_mods: [],
+    });
 
     await user.click(mod("HD"));
     await user.click(mod("DT"));
     expect(latest.settings.mods).toEqual(["HD", "DT"]);
 
-    // HDHRDT is a stored variant, so HR can still be added,
     expect(mod("HR")).toBeEnabled();
-    // but there are no HDDTFL / EZHDDT / HTHDDT variants, and NM cannot
-    // combine with other mods.
     expect(mod("FL")).toBeDisabled();
     expect(mod("EZ")).toBeDisabled();
     expect(mod("HT")).toBeDisabled();
@@ -115,7 +108,10 @@ describe("ModOptions, exact combination mode", () => {
   });
 
   it("unchecking a mod in exact mode removes it without excluding it", async () => {
-    const { user, latest } = renderModOptions({ exact_mods: true, excluded_mods: [] });
+    const { user, latest } = renderModOptions({
+      exact_mods: true,
+      excluded_mods: [],
+    });
 
     await user.click(mod("HR"));
     await user.click(mod("HR"));

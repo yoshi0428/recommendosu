@@ -43,7 +43,7 @@ export default defineConfig({
     // Node, so React components can render without opening a real browser.
     environment: "jsdom",
     // Runs before every test file; adds matchers like toBeChecked().
-    setupFiles: [path.join(TESTS_DIR, "setup.js")],
+    setupFiles: [path.join(TESTS_DIR, "setup.ts")],
   },
   resolve: {
     alias: {

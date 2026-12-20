@@ -4,12 +4,12 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 
-export function stubStorage(name) {
-  const store = new Map();
+export function stubStorage(name: "localStorage" | "sessionStorage"): Map<string, string> {
+  const store = new Map<string, string>();
   vi.stubGlobal(name, {
-    getItem: (key) => store.get(key) ?? null,
-    setItem: (key, value) => store.set(key, String(value)),
-    removeItem: (key) => store.delete(key),
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => store.set(key, String(value)),
+    removeItem: (key: string) => store.delete(key),
   });
   return store;
 }

@@ -1,17 +1,11 @@
-// Tests for src/utils/recommendation.js.
-//
-// Vitest works much like pytest, with different names:
-//   describe("group", () => {...})  groups related tests (like a test class)
-//   it("does something", () => {})  one test (like `def test_...`)
-//   expect(actual).toBe(expected)   an assertion (like `assert actual == expected`)
-//
-// toBe compares with ===, so use it for numbers, strings and booleans. For
-// objects and arrays, use toEqual, which compares the contents, as == in
-// Python compares dicts and lists.
+// Tests for src/utils/recommendation.ts.
 
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_EXCLUDED_MODS, createDefaultSettings } from "@/utils/recommendation";
+import {
+  DEFAULT_EXCLUDED_MODS,
+  createDefaultSettings,
+} from "@/utils/recommendation";
 
 describe("createDefaultSettings", () => {
   it("starts with the default status and mod exclusions", () => {
@@ -45,7 +39,13 @@ describe("createDefaultSettings", () => {
     // the backend apply, not a second copy here.
     const settings = createDefaultSettings();
 
-    for (const key of ["limit", "similarity_feature_weights", "recommendation_config", "feature_target_z", "feature_max_z"]) {
+    for (const key of [
+      "limit",
+      "similarity_feature_weights",
+      "recommendation_config",
+      "feature_target_z",
+      "feature_max_z",
+    ]) {
       expect(settings, key).not.toHaveProperty(key);
     }
   });
