@@ -44,6 +44,12 @@ export default defineConfig({
     environment: "jsdom",
     // Runs before every test file; adds matchers like toBeChecked().
     setupFiles: [path.join(TESTS_DIR, "setup.ts")],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "html", "lcov"],
+      include: ["src/**/*.{js,jsx,ts,tsx}"],
+      exclude: ["src/main.tsx", "src/types/**", "src/**/*.d.ts"],
+    },
   },
   resolve: {
     alias: {

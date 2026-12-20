@@ -1,9 +1,12 @@
 """Format-version-aware wrapper around `osu_tools.OsuCalculator` for accurate legacy beatmap difficulty calculation."""
 
-from osu_tools import OsuCalculator
+try:
+    from osu_tools import OsuCalculator as _BaseOsuCalculator
+except ModuleNotFoundError:
+    _BaseOsuCalculator = object
 
 
-class VersionAwareOsuCalculator(OsuCalculator):
+class VersionAwareOsuCalculator(_BaseOsuCalculator):
     """An `OsuCalculator` that obeys the `"osu file format vN"` header.
 
     `osu-tools-py` instantiates `LegacyBeatmapDecoder()` directly, which always
@@ -25,6 +28,10 @@ class VersionAwareOsuCalculator(OsuCalculator):
         Raises:
             ImportError: If `osu.Game` .NET assemblies fail to load after runtime startup.
         """
+        if _BaseOsuCalculator is object:
+            raise ModuleNotFoundError(
+                "osu_tools (osu-tools-py) is required to instantiate VersionAwareOsuCalculator"
+            )
         super().__init__(*args, **kwargs)
 
         # These .NET modules are available only after OsuCalculator starts the runtime.
