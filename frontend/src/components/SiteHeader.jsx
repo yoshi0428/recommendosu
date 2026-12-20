@@ -94,10 +94,12 @@ function SiteHeader({
               href="https://buymeacoffee.com/recommendosu"
               target="_blank"
               rel="noopener noreferrer"
-              className="btn btn-sm text-decoration-none text-nowrap btn-outline-warning d-inline-flex align-items-center gap-1"
+              aria-label="Buy me a coffee!"
+              title="Buy me a coffee!"
+              className="btn btn-sm text-decoration-none text-nowrap btn-outline-warning d-inline-flex align-items-center justify-content-center gap-1"
             >
               <CupHot aria-hidden="true" />
-              Buy me a coffee!
+              <span className="site-header-coffee-label">Buy me a coffee!</span>
             </a>
           </div>
 

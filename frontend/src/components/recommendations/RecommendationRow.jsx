@@ -185,7 +185,7 @@ function DownloadButton({ url, label, onDownload }) {
       href={url}
       target="_blank"
       rel="noreferrer"
-      className={`recommendation-direct-link btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center flex-shrink-0${
+      className={`recommendation-direct-link btn btn-sm btn-outline-secondary align-items-center justify-content-center flex-shrink-0${
         coolingDown ? " is-cooling-down" : ""
       }`}
       aria-label={label}
@@ -304,8 +304,8 @@ function RecommendationRow({
       style={{ cursor: "pointer" }}
       title="Click to view score breakdown"
     >
-      <td className="text-start" style={{ width: "40%" }}>
-        <div className="d-flex align-items-center gap-2 gap-md-3 text-start">
+      <td className="recommendation-main-cell text-start">
+        <div className="recommendation-row-content d-flex align-items-center gap-2 gap-md-3 text-start">
           <div className="d-flex align-items-stretch gap-1 flex-shrink-0">
             <CoverPreviewButton
               coverUrl={coverUrl}

@@ -13,11 +13,24 @@
   color: var(--status-loved-color);
 }
 
+.recommendation-scroll {
+  overflow: auto;
+}
+
 /* Wide enough for all the stat columns. When the page is zoomed in, the
    scroll container scrolls horizontally. */
 .recommendation-table {
   width: 100%;
   min-width: 850px;
+}
+
+.recommendation-main-cell {
+  width: 40%;
+}
+
+.recommendation-row-content {
+  width: 100%;
+  min-width: 0;
 }
 
 .recommendation-table thead th {
@@ -55,6 +68,7 @@
 }
 
 .recommendation-direct-link {
+  display: inline-flex;
   width: 1.5rem;
   padding: 0;
 }
@@ -100,15 +114,28 @@
 }
 
 /* Phones and narrow windows (below about 900px, where the 850px table
-   would scroll to the side): hide the stat columns and show the stats under
-   the title. Thus nothing is off the screen on the right. */
+   would scroll to the side): switch the table to block layout so long
+   truncated subtitles cannot widen the row past the viewport, hide the stat
+   columns, and show the stats under the title. */
 @media (max-width: 899.98px) {
+  .recommendation-scroll {
+    overflow-x: hidden;
+  }
+
+  .recommendation-table,
+  .recommendation-table tbody,
+  .recommendation-table tr,
+  .recommendation-table td {
+    display: block;
+    width: 100%;
+  }
+
   .recommendation-table {
     min-width: 0;
   }
 
   .recommendation-table thead,
-  .recommendation-stat {
+  .recommendation-table td.recommendation-stat {
     display: none;
   }
 
@@ -124,6 +151,28 @@
     row-gap: 0.1rem;
     margin-top: 0.15rem;
     line-height: 1.3;
+  }
+}
+
+/* Mobile viewports and touch devices do not need the desktop .osz mirror
+   download button; hiding it frees horizontal space for the beatmap info. */
+@media (max-width: 767.98px), (hover: none) and (pointer: coarse) {
+  .recommendation-direct-link {
+    display: none;
+  }
+}
+
+/* Compact phone layout: shrink the cover thumbnail slightly so the title,
+   matched-play subtitle, stats, and dismiss button fit comfortably even on
+   320px-wide screens without horizontal overflow. */
+@media (max-width: 575.98px) {
+  .recommendation-cover {
+    width: 72px;
+    height: 40px;
+  }
+
+  .recommendation-mobile-stats {
+    column-gap: 0.45rem;
   }
 }
 

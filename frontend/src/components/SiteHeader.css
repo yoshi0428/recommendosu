@@ -4,7 +4,7 @@
   }
 
   /* Unwrap the middle column/form on phones so the title sits on top and
-     [Buy me a coffee!] [Apply & Run] [Filters] [About] [Logout] share one row. */
+     [Coffee icon] [Apply & Run] [Filters] [About] [Logout] share one row. */
   .site-header-grid {
     --bs-gutter-x: 0;
     --bs-gutter-y: 0;
@@ -33,6 +33,10 @@
     width: auto;
     flex: 0 0 auto;
     padding: 0;
+  }
+
+  .site-header-coffee-label {
+    display: none;
   }
 
   .site-header-actions > * {

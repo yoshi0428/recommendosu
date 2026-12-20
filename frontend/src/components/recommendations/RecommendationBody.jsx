@@ -129,7 +129,7 @@ function RecommendationBody({
   return (
     <div
       ref={scrollRef}
-      className="recommendation-scroll flex-grow-1 overflow-auto position-relative"
+      className="recommendation-scroll flex-grow-1 position-relative"
       // minHeight: 0 overrides flex items' default min-height: auto so the container
       // can shrink and scroll inside the viewport; extra bottom padding clears the audio bar.
       style={{ minHeight: 0, paddingBottom: playerOpen ? "5rem" : 0 }}
