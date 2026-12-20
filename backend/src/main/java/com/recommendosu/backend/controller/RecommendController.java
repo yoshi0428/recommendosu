@@ -182,14 +182,14 @@ public class RecommendController {
     }
 
     /**
-     * Records an implicit user interaction ({@code details}, {@code preview}, or {@code open})
+     * Records a user interaction ({@code details}, {@code preview}, {@code open}, {@code dismiss}, or {@code undo_dismiss})
      * against a recommended beatmap variant.
      *
      * @param event validated feedback event payload
      * @param playerId authenticated player ID
      * @return {@code 204 No Content} once stored
      */
-    @Operation(summary = "Log implicit feedback", description = "Records a user interaction (details, preview, or open) with a recommended beatmap variant.")
+    @Operation(summary = "Log feedback", description = "Records a user interaction (details, preview, open, dismiss, or undo_dismiss) with a recommended beatmap variant.")
     @ApiResponse(responseCode = "204", description = "Feedback event recorded")
     @ApiResponse(responseCode = "400", description = "Invalid feedback payload", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))

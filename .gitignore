@@ -262,6 +262,7 @@ bot/data-dev/
 
 docs/DEPLOYMENT.local.md
 docs/CONNECT.local.md
+docs/debug
 
 # Java / Maven
 *.jar

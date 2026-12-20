@@ -277,8 +277,11 @@ export function useRecommendationResults() {
       }
 
       const firstPage = Math.floor(startIndex / RECOMMENDATION_PAGE_SIZE);
+      // Offset endIndex by dismissedIds.size so dismissing rows from an earlier page
+      // still triggers fetching the next page as soon as its shifted slots enter view.
       const lastPage = Math.floor(
-        Math.min(endIndex, totalCount - 1) / RECOMMENDATION_PAGE_SIZE
+        Math.min(endIndex + dismissedIds.size, totalCount - 1) /
+          RECOMMENDATION_PAGE_SIZE
       );
 
       for (let page = firstPage; page <= lastPage; page++) {
@@ -325,7 +328,7 @@ export function useRecommendationResults() {
           });
       }
     },
-    [fetchPage, result, searchResult, isSearchActive]
+    [fetchPage, result, searchResult, isSearchActive, dismissedIds.size]
   );
 
   const runSearch = useCallback(
