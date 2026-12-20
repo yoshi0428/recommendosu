@@ -1,6 +1,6 @@
 # Tech Stack Rationale
 
-This document explains the main tech choices behind the live application: why the backend and Discord bot moved from Python + FastAPI to Java 25 + Spring Boot 4, and why the frontend uses React, Bootstrap, and TanStack.
+This document explains the main tech choices behind the live application: why the backend and Discord bot moved from Python + FastAPI to Java 25 + Spring Boot 4, and why the frontend uses React, TypeScript, Bootstrap, and TanStack.
 
 ## Backend: Java + Spring Boot over Python + FastAPI
 
@@ -56,9 +56,15 @@ It's not strictly better in every single metric. Full container boot with the ca
 
 ---
 
-## Frontend: React, Bootstrap, and TanStack
+## Frontend: React, TypeScript, Bootstrap, and TanStack
 
 The frontend is intentionally simple. Most of the interesting engineering in this project is in the classifier and the recommender, so I wanted UI tools that stay out of the way and let me ship changes without fighting CSS or state boilerplate.
+
+### Why TypeScript
+
+The frontend originally started in plain JavaScript + JSX, which was quick when it was just a form and a table. Once it grew to ~4,800 lines of source code (plus ~1,800 lines of tests) with nested filter/settings objects (`RecommendationSettings`, `FilterPreset`), a ~25-field `Recommendation` DTO, sparse paginated arrays, optimistic dismiss/undo mutations, and a multi-phase audio preview state machine, plain JS started to show friction. I was already writing verbose JSDoc `@param` / `@returns` comments across components just to remember prop shapes—paying most of the annotation cost without compiler verification.
+
+Migrating to strict TypeScript (`tsc --noEmit` with `strict: true`) replaced those unchecked JSDoc blocks with shared domain interfaces in `frontend/src/types/recommendation.ts`, catches prop/API mismatches immediately when refactoring or adding features, and pairs naturally with the already-typed libraries in the stack (React 19, Vite, Vitest, TanStack Query/Virtual, and React-Bootstrap). The backend and bot already benefited from compile-time contracts in `shared/`, and moving the frontend to TypeScript brings that same safety to the UI layer.
 
 ### React + Bootstrap
 
@@ -68,6 +74,6 @@ I picked React with Bootstrap (`react-bootstrap` and `react-bootstrap-icons`) ma
 
 As the frontend picked up more features (virtualized recommendation lists, paged fetching, cancellation, auth state, changelog loading, and static info pages), hand-rolled React state started getting noisy. Bringing in three focused TanStack libraries simplified a lot of that code without forcing a big framework migration:
 
-- **`@tanstack/react-virtual`:** A recommendation query can return tens of thousands of rows—or up to ~3 million variants in the worst case—which would instantly freeze the browser if rendered directly in the DOM. `useVirtualizer` in `RecommendationBody.jsx` only mounts the rows currently on screen, so scrolling stays smooth regardless of list size.
-- **`@tanstack/react-query`:** Replaced manual `useEffect`, loading/error state, and `AbortController` plumbing across `useAuth.js`, `Changelog.jsx`, and `useRecommendationResults.js`. It handles caching, request deduplication, cancellation, and lazy 1,000-row page fetches as you scroll cleanly in one place.
-- **`@tanstack/markdown`:** Before this, `About.jsx`, `Privacy.jsx`, and `Terms.jsx` were hundreds of lines of repetitive JSX just to render static text and headings. Moving those pages into plain Markdown files under `frontend/src/content/` and rendering them through a single `ContentPage` component cut out a big chunk of boilerplate and made text edits much easier.
+- **`@tanstack/react-virtual`:** A recommendation query can return tens of thousands of rows—or up to ~3 million variants in the worst case—which would instantly freeze the browser if rendered directly in the DOM. `useVirtualizer` in `RecommendationBody.tsx` only mounts the rows currently on screen, so scrolling stays smooth regardless of list size.
+- **`@tanstack/react-query`:** Replaced manual `useEffect`, loading/error state, and `AbortController` plumbing across `useAuth.ts`, `Changelog.tsx`, and `useRecommendationResults.ts`. It handles caching, request deduplication, cancellation, and lazy 1,000-row page fetches as you scroll cleanly in one place.
+- **`@tanstack/markdown`:** Before this, `About.tsx`, `Privacy.tsx`, and `Terms.tsx` were hundreds of lines of repetitive JSX just to render static text and headings. Moving those pages into plain Markdown files under `frontend/src/content/` and rendering them through a single `ContentPage` component cut out a big chunk of boilerplate and made text edits much easier.
