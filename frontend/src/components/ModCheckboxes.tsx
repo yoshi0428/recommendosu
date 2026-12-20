@@ -61,7 +61,7 @@ function ModCheckboxes({
   updateSetting,
   idPrefix,
   compact = false,
-}: ModCheckboxesProps) {
+}: Readonly<ModCheckboxesProps>) {
   const currentMods = settings.mods ?? [];
   const excludedMods = settings.excluded_mods ?? [];
   const exactMods = settings.exact_mods ?? false;

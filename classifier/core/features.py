@@ -258,6 +258,19 @@ def _resolve_object_timings(objects, timing, slider_multiplier):
             o["dur_beats"] = 0.0
 
 
+def _dispatch_osu_line(section, line, hdr, timing, timing_state, objects):
+    """Route a non-header line to the appropriate `.osu` section parser. Returns `False` if non-standard."""
+    if section in ("General", "Difficulty"):
+        return _parse_header_line(section, line, hdr)
+    if section == "TimingPoints":
+        _parse_timing_point_line(line, timing, timing_state)
+    elif section == "HitObjects":
+        obj = _parse_hit_object_line(line)
+        if obj is not None:
+            objects.append(obj)
+    return True
+
+
 def _parse_osu_text(text):
     """Parse an osu!standard .osu file into timing-resolved objects and header settings."""
     section = None
@@ -278,15 +291,8 @@ def _parse_osu_text(text):
             section = line[1:-1]
             continue
 
-        if section in ("General", "Difficulty"):
-            if not _parse_header_line(section, line, hdr):
-                return None
-        elif section == "TimingPoints":
-            _parse_timing_point_line(line, timing, timing_state)
-        elif section == "HitObjects":
-            obj = _parse_hit_object_line(line)
-            if obj is not None:
-                objects.append(obj)
+        if not _dispatch_osu_line(section, line, hdr, timing, timing_state, objects):
+            return None
 
     if len(objects) < 4 or not any(bl for _, bl, _ in timing):
         return None

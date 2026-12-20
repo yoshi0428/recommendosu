@@ -37,7 +37,7 @@ export interface CandidateFiltersProps {
 /**
  * Settings card rendering min/max numeric filter pairs for candidate beatmap attributes.
  */
-function CandidateFilters({ settings, updateSetting }: CandidateFiltersProps) {
+function CandidateFilters({ settings, updateSetting }: Readonly<CandidateFiltersProps>) {
   return (
     <Card className="mb-4">
       <Card.Header>

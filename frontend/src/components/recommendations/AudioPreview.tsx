@@ -117,11 +117,7 @@ const neighbour = (
   const currentSet = playlist[index]?.beatmapset_id;
   for (let i = index + step; i >= 0 && i < playlist.length; i += step) {
     const row = playlist[i];
-    if (
-      row !== undefined &&
-      row.beatmapset_id &&
-      row.beatmapset_id !== currentSet
-    ) {
+    if (row?.beatmapset_id && row.beatmapset_id !== currentSet) {
       return row;
     }
   }
@@ -164,7 +160,7 @@ function IconButton({
   className = "",
   children,
   ...props
-}: IconButtonProps) {
+}: Readonly<IconButtonProps>) {
   const buttonClassName = [
     "audio-preview-icon-button btn",
     active && "active",
@@ -200,7 +196,7 @@ export function AudioPreviewProvider({
   children,
   playlist = null,
   onFeedback,
-}: AudioPreviewProviderProps) {
+}: Readonly<AudioPreviewProviderProps>) {
   // Mirror phase state in a ref so async play() handlers can detect stale loads.
   const [preview, setPreview] = useState<PreviewPhase>(CLOSED);
   const previewRef = useRef<PreviewPhase>(CLOSED);

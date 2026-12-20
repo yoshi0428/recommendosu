@@ -17,7 +17,7 @@ function MarkdownLink({
   href = "",
   children,
   ...props
-}: AnchorHTMLAttributes<HTMLAnchorElement>) {
+}: Readonly<AnchorHTMLAttributes<HTMLAnchorElement>>) {
   if (href.startsWith("/")) {
     return (
       <Link to={href} {...props}>
@@ -36,7 +36,7 @@ function MarkdownLink({
 function MarkdownTable({
   children,
   ...props
-}: TableHTMLAttributes<HTMLTableElement>) {
+}: Readonly<TableHTMLAttributes<HTMLTableElement>>) {
   return (
     <div className="table-responsive my-3">
       <table className="table mb-0" {...props}>
@@ -55,7 +55,7 @@ const BLOCK_COMPONENTS = {
 // (e.g. changelog <li> items) render valid inline content without paragraph margins.
 const INLINE_COMPONENTS = {
   ...BLOCK_COMPONENTS,
-  p: ({ children }: { children?: ReactNode }) => <Fragment>{children}</Fragment>,
+  p: ({ children }: Readonly<{ children?: ReactNode }>) => <Fragment>{children}</Fragment>,
 };
 
 export interface MarkdownContentProps {
@@ -71,7 +71,7 @@ export function MarkdownContent({
   children,
   autolinks = false,
   inline = false,
-}: MarkdownContentProps) {
+}: Readonly<MarkdownContentProps>) {
   return (
     <Markdown
       components={inline ? INLINE_COMPONENTS : BLOCK_COMPONENTS}
@@ -102,7 +102,7 @@ function ContentPage({
   title,
   subtitle,
   children,
-}: ContentPageProps) {
+}: Readonly<ContentPageProps>) {
   return (
     <PageShell>
       <nav className="page-nav mb-4" aria-label="Pages">

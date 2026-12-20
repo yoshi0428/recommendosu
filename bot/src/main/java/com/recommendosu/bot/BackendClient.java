@@ -37,8 +37,8 @@ public final class BackendClient {
     private static final String HEADER_BOT_KEY = "X-Bot-Key";
     private static final String HEADER_DISCORD_USER_ID = "X-Discord-User-Id";
     private static final String HEADER_LINKED_PLAYER = "X-Linked-Player";
-    private static final String LINKS_PATH = "/api/v1/bot/links/";
-    private static final String PRESETS_PATH = "/api/v1/bot/presets/";
+    private static final String LINKS_ENDPOINT = "/api/v1/bot/links/";
+    private static final String PRESETS_ENDPOINT = "/api/v1/bot/presets/";
     private static final String SERVER_ERROR = "Something went wrong on the server. Try again in a bit.";
     private static final String UNREACHABLE_ERROR = "The recommender is unreachable right now. Try again in a bit.";
 
@@ -120,7 +120,7 @@ public final class BackendClient {
      * @throws BackendException if the backend is unreachable or returns a non-404 error
      */
     public Optional<BotPlayerResponse> getLink(long discordUserId) {
-        String body = send("GET", LINKS_PATH + discordUserId, null, Map.of(), true);
+        String body = send("GET", LINKS_ENDPOINT + discordUserId, null, Map.of(), true);
         return body == null ? Optional.empty() : Optional.of(parseJson(body, BotPlayerResponse.class));
     }
 
@@ -134,7 +134,7 @@ public final class BackendClient {
      * @throws BackendException if the backend request fails
      */
     public BotPlayerResponse setLink(long discordUserId, long playerId, String username) {
-        return parseJson(send("PUT", LINKS_PATH + discordUserId,
+        return parseJson(send("PUT", LINKS_ENDPOINT + discordUserId,
                 new BotLinkRequest(playerId, username), Map.of(), false), BotPlayerResponse.class);
     }
 
@@ -146,7 +146,7 @@ public final class BackendClient {
      * @throws BackendException if the backend request fails
      */
     public boolean deleteLink(long discordUserId) {
-        BotLinkDeleteResponse resp = parseJson(send("DELETE", LINKS_PATH + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
+        BotLinkDeleteResponse resp = parseJson(send("DELETE", LINKS_ENDPOINT + discordUserId, null, Map.of(), false), BotLinkDeleteResponse.class);
         return resp != null && resp.deleted();
     }
 
@@ -158,7 +158,7 @@ public final class BackendClient {
      * @throws BackendException if the backend request or JSON parsing fails
      */
     public List<BotPresetResponse> listPresets(long discordUserId) {
-        String body = send("GET", PRESETS_PATH + discordUserId, null, Map.of(), false);
+        String body = send("GET", PRESETS_ENDPOINT + discordUserId, null, Map.of(), false);
         try {
             return JsonSupport.MAPPER.readValue(body, new TypeReference<>() {});
         } catch (JacksonException e) {
@@ -176,7 +176,7 @@ public final class BackendClient {
      */
     public Optional<BotPresetResponse> getPreset(long discordUserId, String name) {
         String encoded = encodePathSegment(name);
-        String body = send("GET", PRESETS_PATH + discordUserId + "/" + encoded, null, Map.of(), true);
+        String body = send("GET", PRESETS_ENDPOINT + discordUserId + "/" + encoded, null, Map.of(), true);
         return body == null ? Optional.empty() : Optional.of(parseJson(body, BotPresetResponse.class));
     }
 
@@ -190,7 +190,7 @@ public final class BackendClient {
      * @throws BackendException if validation or the backend request fails
      */
     public BotPresetResponse savePreset(long discordUserId, String name, RecommendationSettings settings) {
-        return parseJson(send("PUT", PRESETS_PATH + discordUserId,
+        return parseJson(send("PUT", PRESETS_ENDPOINT + discordUserId,
                 new BotPresetRequest(name, settings), Map.of(), false), BotPresetResponse.class);
     }
 
@@ -205,7 +205,7 @@ public final class BackendClient {
     public boolean deletePreset(long discordUserId, String name) {
         String encoded = encodePathSegment(name);
         BotPresetDeleteResponse resp = parseJson(
-                send("DELETE", PRESETS_PATH + discordUserId + "/" + encoded, null, Map.of(), false),
+                send("DELETE", PRESETS_ENDPOINT + discordUserId + "/" + encoded, null, Map.of(), false),
                 BotPresetDeleteResponse.class);
         return resp != null && resp.deleted();
     }

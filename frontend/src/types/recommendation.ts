@@ -127,7 +127,7 @@ export interface Recommendation {
   matched_beatmap_artist?: string | null;
   matched_difficulty_name?: string | null;
   matched_mods?: string | null;
-  matched_source?: "TOP_PLAY" | "RECENT_PLAY" | string | null;
+  matched_source?: "TOP_PLAY" | "RECENT_PLAY" | null;
 }
 
 export interface RecommendationPageResponse {

@@ -3,7 +3,6 @@ package com.recommendosu.backend.cache;
 import com.recommendosu.backend.core.BeatmapSearchIndex;
 import com.recommendosu.backend.core.VariantTable;
 import com.recommendosu.shared.dto.Recommendation;
-import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -16,7 +15,6 @@ import java.util.function.LongSupplier;
  * In-memory result cache (30-minute idle TTL, 1 cached result per owner, plus atomic
  * per-result caching of the most recent filtered search query and 0-based positions).
  */
-@Service
 public class ResultCache {
     /** Default sliding idle TTL before cached recommendation results are evicted (30 minutes). */
     public static final long RESULT_TTL_NANOS = Duration.ofMinutes(30).toNanos();

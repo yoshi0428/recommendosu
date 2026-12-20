@@ -15,7 +15,7 @@ export interface ModOptionsProps {
 /**
  * Settings card for toggling exact-combination mod matching and selecting required/excluded mods.
  */
-function ModOptions({ settings, updateSetting }: ModOptionsProps) {
+function ModOptions({ settings, updateSetting }: Readonly<ModOptionsProps>) {
   const exactMods = settings.exact_mods ?? false;
 
   const handleExactModsChange = (enabled: boolean) => {

@@ -14,8 +14,10 @@ RUN mvn -q -B -pl bot -am package -DskipTests
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 
+RUN addgroup -S app && adduser -S app -G app
 COPY --from=build /src/bot/target/lib /app/lib
 COPY --from=build /src/bot/target/bot-*.jar /app/bot.jar
 
+USER app
 ENV JAVA_OPTS="-XX:+UseSerialGC -Xms64m -Xmx256m"
 CMD ["sh", "-c", "exec java $JAVA_OPTS -jar /app/bot.jar"]

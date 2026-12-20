@@ -24,7 +24,7 @@ function NumberInput<TEmpty extends number | null = number>({
   className,
   style,
   labelClassName,
-}: NumberInputProps<TEmpty>) {
+}: Readonly<NumberInputProps<TEmpty>>) {
   const id = useId();
 
   return (

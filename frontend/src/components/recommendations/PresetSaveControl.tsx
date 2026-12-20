@@ -1,7 +1,7 @@
 import {
   type CSSProperties,
-  type FormEvent,
   type ReactNode,
+  type SyntheticEvent,
   useEffect,
   useRef,
   useState,
@@ -46,7 +46,7 @@ function PresetSaveControl({
   inputStyle,
   stopEscapePropagation = false,
   showSavedNotice = false,
-}: PresetSaveControlProps) {
+}: Readonly<PresetSaveControlProps>) {
   const [saving, setSaving] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
@@ -73,7 +73,7 @@ function PresetSaveControl({
     setDraftName("");
   };
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!trimmedName) {
       return;

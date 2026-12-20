@@ -47,7 +47,7 @@ export interface ScoringOptionsProps {
 /**
  * Settings card for configuring mod interaction weights and ability profile parameters.
  */
-function ScoringOptions({ settings, updateSetting }: ScoringOptionsProps) {
+function ScoringOptions({ settings, updateSetting }: Readonly<ScoringOptionsProps>) {
   return (
     <Card className="mb-4">
       <Card.Header>

@@ -57,12 +57,12 @@ function isBeatmapStatus(value: unknown): value is BeatmapStatus {
  * excluding `player_id`).
  */
 export function createDefaultFilters(): RecommendationFilters {
-  const { player_id: _playerId, ...defaults } = createDefaultSettings();
-  void _playerId;
-  return {
+  const defaults: Partial<RecommendationSettings> & RecommendationFilters = {
     ...OPTIONAL_FILTER_DEFAULTS,
-    ...defaults,
+    ...createDefaultSettings(),
   };
+  delete defaults.player_id;
+  return defaults;
 }
 
 /**

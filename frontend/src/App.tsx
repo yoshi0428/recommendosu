@@ -15,7 +15,7 @@ const Changelog = lazy(() => import("./pages/Changelog"));
 const Terms = lazy(() => import("./pages/Terms"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 
-function LoadingScreen({ label }: { label: string }) {
+function LoadingScreen({ label }: Readonly<{ label: string }>) {
   return (
     <PageShell containerClassName="text-center">
       <Spinner animation="border" />

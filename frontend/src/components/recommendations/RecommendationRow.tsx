@@ -132,7 +132,7 @@ function CoverPreviewButton({
   isLoading,
   label,
   onToggle,
-}: CoverPreviewButtonProps) {
+}: Readonly<CoverPreviewButtonProps>) {
   const overlayVisible = !coverUrl || isPlaying || isLoading;
   const PreviewIcon = isPlaying ? PauseFill : PlayFill;
 
@@ -189,7 +189,7 @@ interface DownloadButtonProps {
   onDownload: () => void;
 }
 
-function DownloadButton({ url, label, onDownload }: DownloadButtonProps) {
+function DownloadButton({ url, label, onDownload }: Readonly<DownloadButtonProps>) {
   const [coolingDown, setCoolingDown] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -277,7 +277,7 @@ function RecommendationRow({
   isDismissing = false,
   virtualRow,
   rowVirtualizer,
-}: RecommendationRowProps) {
+}: Readonly<RecommendationRowProps>) {
   const {
     beatmap_id,
     beatmapset_id,

@@ -33,7 +33,7 @@ function FilterPresetBar({
   onSelectPreset,
   onSavePreset,
   onDeletePreset,
-}: FilterPresetBarProps) {
+}: Readonly<FilterPresetBarProps>) {
   const [pendingDelete, setPendingDelete] = useState<FilterPreset | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);

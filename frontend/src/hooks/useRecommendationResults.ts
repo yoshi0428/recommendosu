@@ -302,7 +302,7 @@ export function useRecommendationResults() {
 
   const fetchPage = useCallback(
     (recommendationId: string, page: number, query = "") =>
-      queryClient.fetchQuery({
+      queryClient.query({
         queryKey: ["recommendationPage", recommendationId, query, page],
         queryFn: ({ signal }) =>
           getRecommendationPage(
@@ -550,9 +550,7 @@ export function useRecommendationResults() {
       positionOverride?: number
     ): FeedbackEvent | null => {
       const position =
-        positionOverride !== undefined
-          ? positionOverride
-          : resolveOriginalPosition(recommendation);
+        positionOverride ?? resolveOriginalPosition(recommendation);
       if (!result.id || position === -1) {
         return null;
       }

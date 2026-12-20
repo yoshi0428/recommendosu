@@ -58,7 +58,7 @@ function SettingsHarness({
   component: Component,
   initialSettings,
   onSettingsChange,
-}: SettingsHarnessProps) {
+}: Readonly<SettingsHarnessProps>) {
   const [settings, setSettings] = useState<RecommendationSettings>(() => ({
     ...createDefaultSettings(),
     ...initialSettings,

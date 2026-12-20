@@ -28,7 +28,7 @@ const ROW_HEIGHT = 70;
 
 // Uses a full-width colSpan spacer row instead of CSS transforms or padding on <tbody>
 // so sticky <thead> cells and column widths remain aligned under native table layout.
-function SpacerRow({ height }: { height: number }) {
+function SpacerRow({ height }: Readonly<{ height: number }>) {
   return (
     <tr>
       <td
@@ -72,7 +72,7 @@ function RecommendationBody({
   dismissingIds,
   emptyMessage = "No recommendations yet. Apply some settings and run the recommender.",
   listKey = "",
-}: RecommendationBodyProps) {
+}: Readonly<RecommendationBodyProps>) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { playerOpen } = useAudioPreview();
 

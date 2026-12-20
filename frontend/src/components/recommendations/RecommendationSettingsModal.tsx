@@ -37,7 +37,7 @@ function RecommendationSettingsModal({
   onCancelRecommendations,
   onSavePreset,
   loading,
-}: RecommendationSettingsModalProps) {
+}: Readonly<RecommendationSettingsModalProps>) {
   const [show, setShow] = useState(false);
 
   const handleClose = () => {

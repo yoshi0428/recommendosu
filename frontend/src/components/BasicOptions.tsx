@@ -86,7 +86,7 @@ function YearInput({
   min,
   max,
   onCommit,
-}: YearInputProps) {
+}: Readonly<YearInputProps>) {
   const [text, setText] = useState(value?.toString() ?? "");
 
   const handleBlur = () => {
@@ -131,7 +131,7 @@ export interface BasicOptionsProps {
 /**
  * Settings card for player ID, played/recent/status filters, and beatmap year range.
  */
-function BasicOptions({ settings, updateSetting }: BasicOptionsProps) {
+function BasicOptions({ settings, updateSetting }: Readonly<BasicOptionsProps>) {
   return (
     <Card className="mb-4">
       <Card.Header>

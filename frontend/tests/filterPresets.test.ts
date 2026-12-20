@@ -22,7 +22,7 @@ describe("filterPresets utilities", () => {
 
     const longName = "  Very Long Preset Name Exceeding Limit  ";
     const normalized = normalizePresetName(longName);
-    expect(normalized.length).toBe(MAX_PRESET_NAME_LENGTH);
+    expect(normalized).toHaveLength(MAX_PRESET_NAME_LENGTH);
     expect(normalized).toBe("Very Long Preset Name Ex");
   });
 

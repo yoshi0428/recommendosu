@@ -27,7 +27,7 @@ function FeatureInputs({
   setting,
   updateNestedSetting,
   className,
-}: FeatureInputsProps) {
+}: Readonly<FeatureInputsProps>) {
   return (
     <Row className={className}>
       {DIFFICULTY_FEATURES.map(([key, label]) => (
@@ -54,7 +54,7 @@ export interface DifficultyProfileProps {
 function DifficultyProfile({
   settings,
   updateNestedSetting,
-}: DifficultyProfileProps) {
+}: Readonly<DifficultyProfileProps>) {
   return (
     <Card className="mb-4">
       <Card.Header>

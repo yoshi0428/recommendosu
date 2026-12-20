@@ -65,7 +65,7 @@ export interface RecommendationsPageProps {
  * Authenticated main workspace displaying recommendation filters, searchable
  * virtualized results, audio previews, and click-to-inspect score breakdowns.
  */
-function RecommendationsPage({ user, logout }: RecommendationsPageProps) {
+function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps>) {
   const [settings, setSettings] = useState<RecommendationSettings>(() => ({
     ...createDefaultSettings(),
     player_id: user?.player_id ?? null,
@@ -270,7 +270,7 @@ function RecommendationsPage({ user, logout }: RecommendationsPageProps) {
             >
               Downloading <code>.osz</code> via osu.direct mirror. Didn&apos;t
               start?{" "}
-              {directHintRecommendation.beatmapset_id && (
+              {Boolean(directHintRecommendation.beatmapset_id) && (
                 <>
                   <a
                     href={`https://beatconnect.io/b/${directHintRecommendation.beatmapset_id}`}
@@ -283,7 +283,7 @@ function RecommendationsPage({ user, logout }: RecommendationsPageProps) {
                   {directHintRecommendation.beatmap_id ? " or " : "."}
                 </>
               )}
-              {directHintRecommendation.beatmap_id && (
+              {Boolean(directHintRecommendation.beatmap_id) && (
                 <>
                   <a
                     href={`https://osu.ppy.sh/b/${directHintRecommendation.beatmap_id}`}

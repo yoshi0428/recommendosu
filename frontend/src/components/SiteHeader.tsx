@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SyntheticEvent } from "react";
 import { Form, Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
 import { CupHot } from "react-bootstrap-icons";
@@ -45,7 +45,7 @@ function RangeInput({
   step,
   inputMode,
   width,
-}: RangeInputProps) {
+}: Readonly<RangeInputProps>) {
   const input = (bound: "min" | "max", srBound: string, placeholder: string) => {
     const key = `${bound}_${name}` as const;
     const id = `header-${bound}-${name}`;
@@ -109,14 +109,14 @@ function SiteHeader({
   onSavePreset,
   loading,
   logout,
-}: SiteHeaderProps) {
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+}: Readonly<SiteHeaderProps>) {
+  const handleSubmit = (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (loading) {
-      onCancelRecommendations?.();
+      void onCancelRecommendations?.();
     } else {
-      onRunRecommendations?.();
+      void onRunRecommendations?.();
     }
   };
 
@@ -177,7 +177,7 @@ function SiteHeader({
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        onCancelRecommendations?.();
+                        void onCancelRecommendations?.();
                       }}
                     >
                       Cancel

@@ -34,7 +34,7 @@ function RecommendationSearchBar({
   filteredCount,
   isFiltered,
   searching,
-}: RecommendationSearchBarProps) {
+}: Readonly<RecommendationSearchBarProps>) {
   const resultLabel = totalCount === 1 ? "result" : "results";
   const countText = isFiltered
     ? `${filteredCount.toLocaleString()} of ${totalCount.toLocaleString()}`

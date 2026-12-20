@@ -14,7 +14,7 @@ function PageShell({
   className = "",
   containerClassName = "",
   children,
-}: PageShellProps) {
+}: Readonly<PageShellProps>) {
   return (
     <div className={`bg-dark text-light min-vh-100 ${className}`.trim()}>
       <Container className={`py-5 ${containerClassName}`.trim()}>
