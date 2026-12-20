@@ -204,10 +204,11 @@ public class RecommenderService {
                 ? playedBeatmaps.loadPlayedBeatmapIds(playerId, playerScores)
                 : Set.of();
 
-        double[] similarity = ContentSimilarity.buildSeedSimilarityArray(
+        ContentSimilarity.SeedSimilarityResult simResult = ContentSimilarity.buildSeedSimilarity(
                 catalog, playerScores, playedIds, s.neighborsK, s.similarityFeatureWeights,
                 s.excludeAlreadyPlayed, "all".equals(s.beatmapStatus) ? null : s.beatmapStatus, cancelToken
         );
+        double[] similarity = simResult.similarities();
         if (!hasAnyMatch(similarity)) {
             return VariantTable.VariantRows.empty(catalog);
         }
@@ -226,7 +227,9 @@ public class RecommenderService {
         );
         ContentSimilarity.checkCancelled(cancelToken);
 
-        VariantTable.VariantRows ranked = VariantRanking.rankVariants(catalog, similarity, modPrefs, diffProfile, categoryPrefs, s, cancelToken);
+        VariantTable.VariantRows ranked = VariantRanking.rankVariants(
+                catalog, similarity, modPrefs, diffProfile, categoryPrefs, s, cancelToken
+        ).withAttribution(simResult.attribution());
         log.info("Player {}: {} recommendations", playerId, ranked.size());
         return ranked;
     }

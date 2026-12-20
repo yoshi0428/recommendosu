@@ -59,7 +59,6 @@ function RecommendationsPage({ user, logout }) {
     loadDirectHintDismissed
   );
   const [directHintRecommendation, setDirectHintRecommendation] = useState(null);
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const searchInputRef = useRef(null);
 
   const {
@@ -93,12 +92,6 @@ function RecommendationsPage({ user, logout }) {
     deletePreset,
   } = useFilterPresets(settings);
 
-  const openMobileSearch = useCallback(() => {
-    setMobileSearchOpen(true);
-    // Defer focus by one frame so the search bar is no longer display: none on mobile when focused.
-    requestAnimationFrame(() => searchInputRef.current?.focus());
-  }, []);
-
   // Press "/" to focus the search bar when recommendations are visible.
   useEffect(() => {
     if (!hasResults) {
@@ -121,12 +114,12 @@ function RecommendationsPage({ user, logout }) {
       }
 
       e.preventDefault();
-      openMobileSearch();
+      searchInputRef.current?.focus();
     };
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [hasResults, openMobileSearch]);
+  }, [hasResults]);
 
   // Hide the score breakdown automatically after 2 seconds.
   useEffect(() => {
@@ -152,10 +145,7 @@ function RecommendationsPage({ user, logout }) {
     }));
   };
 
-  const handleSubmit = () =>
-    runRecommendations(settings, {
-      onSuccess: () => setMobileSearchOpen(false),
-    });
+  const handleSubmit = () => runRecommendations(settings);
 
   const applyAndRunFilters = (filters) => {
     const nextSettings = applyPresetFilters(
@@ -163,25 +153,12 @@ function RecommendationsPage({ user, logout }) {
       settings.player_id ?? user?.player_id ?? null
     );
     setSettings(nextSettings);
-    void runRecommendations(nextSettings, {
-      onSuccess: () => setMobileSearchOpen(false),
-    });
+    void runRecommendations(nextSettings);
   };
 
   const handleSelectDefault = () => applyAndRunFilters(createDefaultFilters());
 
   const handleSelectPreset = (preset) => applyAndRunFilters(preset.filters);
-
-  const isMobileSearchShown = mobileSearchOpen || searchQuery.length > 0;
-
-  const handleToggleMobileSearch = useCallback(() => {
-    if (isMobileSearchShown) {
-      resetSearch();
-      setMobileSearchOpen(false);
-    } else {
-      openMobileSearch();
-    }
-  }, [isMobileSearchShown, resetSearch, openMobileSearch]);
 
   const handleLogout = async () => {
     try {
@@ -223,9 +200,6 @@ function RecommendationsPage({ user, logout }) {
           onCancelRecommendations={cancelRecommendations}
           onSavePreset={savePreset}
           loading={loading}
-          showSearchToggle={hasResults && !loading}
-          searchOpen={isMobileSearchShown}
-          onToggleSearch={handleToggleMobileSearch}
           logout={handleLogout}
         />
 
@@ -262,8 +236,6 @@ function RecommendationsPage({ user, logout }) {
             query={searchQuery}
             onChange={handleSearchChange}
             onClear={resetSearch}
-            onCloseMobile={() => setMobileSearchOpen(false)}
-            mobileOpen={mobileSearchOpen}
             inputRef={searchInputRef}
             totalCount={isSearchActive ? result.totalCount : activeTotalCount}
             filteredCount={activeTotalCount}

@@ -91,10 +91,6 @@
     gap: 0.5rem;
   }
 
-  .recommendation-search-row:not(.mobile-open) {
-    display: none;
-  }
-
   .recommendation-search-input-wrap {
     order: initial;
     flex: 1 1 auto;

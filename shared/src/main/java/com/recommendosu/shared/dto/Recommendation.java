@@ -1,6 +1,7 @@
 package com.recommendosu.shared.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -100,5 +101,50 @@ public record Recommendation(
         @Schema(description = "NM1-NM5 tournament classifier alignment score in [0, 1]")
         @JsonProperty("classifier_score") double classifierScore,
         @Schema(description = "Weighted composite score used for primary ranking")
-        @JsonProperty("final_score") double finalScore
-) {}
+        @JsonProperty("final_score") double finalScore,
+        @Schema(description = "Numeric osu! beatmap ID of the highest-similarity matched seed play", nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("matched_beatmap_id") Integer matchedBeatmapId,
+        @Schema(description = "Unique osu! score ID of the highest-similarity matched seed play", nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("matched_score_id") String matchedScoreId,
+        @Schema(description = "Song title of the matched seed play", nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("matched_beatmap_title") String matchedBeatmapTitle,
+        @Schema(description = "Song artist of the matched seed play", nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("matched_beatmap_artist") String matchedBeatmapArtist,
+        @Schema(description = "Difficulty name of the matched seed play", nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("matched_difficulty_name") String matchedDifficultyName,
+        @Schema(description = "Canonical mod combination of the matched seed play", nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("matched_mods") String matchedMods,
+        @Schema(description = "Content similarity score to the matched seed play in [0, 1]", nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("similarity_score") Double similarityScore,
+        @Schema(description = "Source of the matched seed play", allowableValues = {"TOP_PLAY", "RECENT_PLAY"}, nullable = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("matched_source") String matchedSource
+) {
+    /** Backwards-compatible constructor omitting matched-play attribution fields. */
+    public Recommendation(
+            String beatmapId, String beatmapsetId, long variantId,
+            String title, String artist, String creator, String version,
+            String status, String mods,
+            double hpDrain, double circleSize, double od, double ar, double starRating,
+            Integer maxCombo, Double bpm, Double minBpm, Double maxBpm,
+            double lengthSeconds, int objectCount,
+            Double pp, Double ppAim, Double ppSpeed, Double ppAcc, Double ppFlashlight,
+            double contentSimilarity, double modPreference, double difficultyScore,
+            double classifierScore, double finalScore
+    ) {
+        this(
+                beatmapId, beatmapsetId, variantId, title, artist, creator, version, status, mods,
+                hpDrain, circleSize, od, ar, starRating, maxCombo, bpm, minBpm, maxBpm,
+                lengthSeconds, objectCount, pp, ppAim, ppSpeed, ppAcc, ppFlashlight,
+                contentSimilarity, modPreference, difficultyScore, classifierScore, finalScore,
+                null, null, null, null, null, null, null, null
+        );
+    }
+}

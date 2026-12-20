@@ -195,4 +195,66 @@ describe("RecommendationRow", () => {
       screen.getByRole("button", { name: "Not interested in Freedom Dive" })
     ).toBeDisabled();
   });
+
+  it("renders a matched-play attribution subtitle linking to the exact score with native tooltip", async () => {
+    const matchedRecommendation = {
+      ...RECOMMENDATION,
+      content_similarity: 0.94,
+      similarity_score: 0.94,
+      matched_beatmap_id: 75,
+      matched_score_id: "4667390940",
+      matched_beatmap_title: "The Big Black",
+      matched_beatmap_artist: "The Quick Brown Fox",
+      matched_difficulty_name: "WHO'S AFRAID OF THE BIG BLACK",
+      matched_mods: "DT",
+      matched_source: "TOP_PLAY",
+    };
+    const { user, onSelectRecommendation } = renderRow({
+      recommendation: matchedRecommendation,
+    });
+
+    const subtitle = screen.getByRole("link", {
+      name: /Matched Top Play: The Big Black/i,
+    });
+    expect(subtitle).toHaveAttribute(
+      "href",
+      "https://osu.ppy.sh/scores/4667390940"
+    );
+    expect(subtitle).toHaveAttribute("target", "_blank");
+    expect(subtitle).toHaveAttribute("rel", "noreferrer");
+    expect(subtitle).toHaveTextContent("94% match - The Big Black +DT");
+    expect(subtitle).toHaveAttribute(
+      "title",
+      "Top Play: The Quick Brown Fox - The Big Black [WHO'S AFRAID OF THE BIG BLACK] +DT"
+    );
+
+    // Clicking the attribution subtitle does not select the row.
+    await user.click(subtitle);
+    expect(onSelectRecommendation).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the beatmap page when matched_score_id is absent", () => {
+    renderRow({
+      recommendation: {
+        ...RECOMMENDATION,
+        matched_beatmap_id: 75,
+        matched_beatmap_title: "The Big Black",
+        matched_mods: "NM",
+        matched_source: "RECENT_PLAY",
+      },
+    });
+
+    const subtitle = screen.getByRole("link", {
+      name: /Matched Recent Play: The Big Black/i,
+    });
+    expect(subtitle).toHaveAttribute("href", "https://osu.ppy.sh/b/75");
+  });
+
+  it("omits the matched-play attribution pill when metadata is absent", () => {
+    renderRow();
+
+    expect(
+      screen.queryByRole("link", { name: /Matched (Top|Recent) Play/i })
+    ).not.toBeInTheDocument();
+  });
 });

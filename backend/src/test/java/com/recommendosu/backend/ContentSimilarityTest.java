@@ -153,6 +153,49 @@ class ContentSimilarityTest {
         }
     }
 
+    @Test
+    void seedAttributionTracksWinningPlayAndMaterializesIntoRecommendations() throws Exception {
+        try (TestCatalogBuilder db = new TestCatalogBuilder(tempDir)) {
+            db.addBeatmap(1, 5.0, 180.0);
+            db.addBeatmap(2, 7.0, 220.0);
+            db.addBeatmap(10, 5.05, 181.0);
+            db.addBeatmap(11, 6.95, 219.0);
+            db.addScore(100L, 1, "DT", "top", 350.0);
+            db.addScore(100L, 2, "HD", "recent", 200.0);
+
+            VariantTable table = db.loadTable();
+            List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(100L);
+            Set<String> played = Set.of("1", "2");
+
+            for (Integer topK : new Integer[]{null, 1}) {
+                ContentSimilarity.SeedSimilarityResult res = ContentSimilarity.buildSeedSimilarity(
+                        table, scores, played, topK, null, true, null, null);
+                ContentSimilarity.MatchedPlay match10 = res.attribution().forBeatmapCode(table.beatmapCodeById.get("10"));
+                ContentSimilarity.MatchedPlay match11 = res.attribution().forBeatmapCode(table.beatmapCodeById.get("11"));
+                assertNotNull(match10);
+                assertNotNull(match11);
+                assertEquals("1", match10.beatmapId());
+                assertEquals("DT", match10.mods());
+                assertEquals(ContentSimilarity.SOURCE_TOP_PLAY, match10.source());
+                assertEquals("2", match11.beatmapId());
+                assertEquals("HD", match11.mods());
+                assertEquals(ContentSimilarity.SOURCE_RECENT_PLAY, match11.source());
+
+                int row10 = table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")];
+                VariantTable.VariantRows rows = new VariantTable.VariantRows(
+                        table, new int[]{row10}, new float[]{0.94f}, new float[]{0.5f},
+                        new float[]{0.5f}, new float[]{0.5f}, new float[]{0.8f}
+                ).withAttribution(res.attribution());
+                var rec = rows.select(new int[]{0}).slice(0, 1).getFirst();
+                assertEquals(1, rec.matchedBeatmapId());
+                assertNotNull(rec.matchedScoreId());
+                assertEquals("DT", rec.matchedMods());
+                assertEquals(ContentSimilarity.SOURCE_TOP_PLAY, rec.matchedSource());
+                assertEquals(0.94, rec.similarityScore(), 1e-5);
+            }
+        }
+    }
+
     private static Map<String, Double> simMap(
             TestCatalogBuilder db, Set<String> played, Integer topK, Map<String, Double> weights) throws Exception {
         return ContentSimilarity.buildSeedSimilarityMap(

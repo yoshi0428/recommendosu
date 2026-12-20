@@ -47,7 +47,10 @@ function RecommendationSettingsModal({
         size="sm"
         onClick={() => setShow(true)}
       >
-        Advanced
+        <span className="d-none d-md-inline">Advanced</span>
+        <span className="d-inline d-md-none" aria-hidden="true">
+          Filters
+        </span>
       </Button>
 
       <Modal
