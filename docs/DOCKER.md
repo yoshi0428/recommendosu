@@ -10,8 +10,8 @@ Each stack uses a long `docker compose` prefix, so define these two helper funct
 # Local stack (runs containers as your UID/GID)
 dc_local() { HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose -p recommendosu-local -f compose.yml -f compose.local.yml "$@"; }
 
-# Production stack
-dc_prod() { docker compose -p recommendosu-prod -f compose.yml -f compose.production.yml "$@"; }
+# Production stack (runs backend as your UID/GID)
+dc_prod() { HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose -p recommendosu-prod -f compose.yml -f compose.production.yml "$@"; }
 ```
 
 ## Local Stack & Dev Discord Bot

@@ -158,6 +158,8 @@ jobs:
 
           echo "Updated $OLD_SHA -> $NEW_SHA"
 
+          export HOST_UID=$(id -u)
+          export HOST_GID=$(id -g)
           DC="docker compose -p recommendosu-prod -f compose.yml -f compose.production.yml"
 
           NEED_BACKEND=false
