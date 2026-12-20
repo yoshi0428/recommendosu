@@ -103,10 +103,14 @@ class ContentSimilarityTest {
             List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
             Set<String> played = db.playedBeatmaps.loadPlayedBeatmapIds(TestCatalogBuilder.PLAYER_ID, scores);
 
-            Map<String, Double> allExcluded = ContentSimilarity.buildSeedSimilarityMap(table, scores, played, null, null, true, null);
-            Map<String, Double> allIncluded = ContentSimilarity.buildSeedSimilarityMap(table, scores, played, null, null, false, null);
-            Map<String, Double> rankedOnly = ContentSimilarity.buildSeedSimilarityMap(table, scores, played, null, null, true, "ranked");
-            Map<String, Double> lovedOnly = ContentSimilarity.buildSeedSimilarityMap(table, scores, played, null, null, true, "loved");
+            Map<String, Double> allExcluded = ContentSimilarity.buildSeedSimilarityMap(
+                    table, scores, played, ContentSimilarity.SimilarityOptions.DEFAULT);
+            Map<String, Double> allIncluded = ContentSimilarity.buildSeedSimilarityMap(
+                    table, scores, played, new ContentSimilarity.SimilarityOptions(null, null, false, null));
+            Map<String, Double> rankedOnly = ContentSimilarity.buildSeedSimilarityMap(
+                    table, scores, played, new ContentSimilarity.SimilarityOptions(null, null, true, "ranked"));
+            Map<String, Double> lovedOnly = ContentSimilarity.buildSeedSimilarityMap(
+                    table, scores, played, new ContentSimilarity.SimilarityOptions(null, null, true, "loved"));
 
             assertFalse(allExcluded.containsKey("1"));
             assertTrue(allIncluded.containsKey("1"));
@@ -139,7 +143,8 @@ class ContentSimilarityTest {
     @Test
     void playerWithoutScoresGetsEmptyIndex() throws Exception {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
-            assertTrue(ContentSimilarity.buildSeedSimilarityMap(db.loadTable(), List.of(), Set.of(), null, null, true, null).isEmpty());
+            assertTrue(ContentSimilarity.buildSeedSimilarityMap(
+                    db.loadTable(), List.of(), Set.of(), ContentSimilarity.SimilarityOptions.DEFAULT).isEmpty());
         }
     }
 
@@ -149,7 +154,8 @@ class ContentSimilarityTest {
             VariantTable table = db.loadTable();
             List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
             assertThrows(ContentSimilarity.CancellationException.class, () ->
-                    ContentSimilarity.buildSeedSimilarityArray(table, scores, Set.of("1"), null, null, true, null, new AtomicBoolean(true)));
+                    ContentSimilarity.buildSeedSimilarityArray(
+                            table, scores, Set.of("1"), ContentSimilarity.SimilarityOptions.DEFAULT, new AtomicBoolean(true)));
         }
     }
 
@@ -169,7 +175,7 @@ class ContentSimilarityTest {
 
             for (Integer topK : new Integer[]{null, 1}) {
                 ContentSimilarity.SeedSimilarityResult res = ContentSimilarity.buildSeedSimilarity(
-                        table, scores, played, topK, null, true, null, null);
+                        table, scores, played, new ContentSimilarity.SimilarityOptions(topK, null, true, null), null);
                 ContentSimilarity.MatchedPlay match10 = res.attribution().forBeatmapCode(table.beatmapCodeById.get("10"));
                 ContentSimilarity.MatchedPlay match11 = res.attribution().forBeatmapCode(table.beatmapCodeById.get("11"));
                 assertNotNull(match10);
@@ -199,6 +205,7 @@ class ContentSimilarityTest {
     private static Map<String, Double> simMap(
             TestCatalogBuilder db, Set<String> played, Integer topK, Map<String, Double> weights) throws Exception {
         return ContentSimilarity.buildSeedSimilarityMap(
-                db.loadTable(), db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID), played, topK, weights, true, null);
+                db.loadTable(), db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID), played,
+                new ContentSimilarity.SimilarityOptions(topK, weights, true, null));
     }
 }

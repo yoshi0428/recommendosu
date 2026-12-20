@@ -204,9 +204,12 @@ public class RecommenderService {
                 ? playedBeatmaps.loadPlayedBeatmapIds(playerId, playerScores)
                 : Set.of();
 
+        ContentSimilarity.SimilarityOptions simOptions = new ContentSimilarity.SimilarityOptions(
+                s.neighborsK, s.similarityFeatureWeights,
+                s.excludeAlreadyPlayed, "all".equals(s.beatmapStatus) ? null : s.beatmapStatus
+        );
         ContentSimilarity.SeedSimilarityResult simResult = ContentSimilarity.buildSeedSimilarity(
-                catalog, playerScores, playedIds, s.neighborsK, s.similarityFeatureWeights,
-                s.excludeAlreadyPlayed, "all".equals(s.beatmapStatus) ? null : s.beatmapStatus, cancelToken
+                catalog, playerScores, playedIds, simOptions, cancelToken
         );
         double[] similarity = simResult.similarities();
         if (!hasAnyMatch(similarity)) {

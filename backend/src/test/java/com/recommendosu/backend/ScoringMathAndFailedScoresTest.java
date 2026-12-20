@@ -111,7 +111,8 @@ class ScoringMathAndFailedScoresTest {
             // Failed map still counts as played and is excluded from candidates
             Set<String> playedIds = db.playedBeatmaps.loadPlayedBeatmapIds(TestCatalogBuilder.PLAYER_ID, afterFail);
             assertTrue(playedIds.contains("20"));
-            Map<String, Double> sim = ContentSimilarity.buildSeedSimilarityMap(table, afterFail, playedIds, null, null, true, null);
+            Map<String, Double> sim = ContentSimilarity.buildSeedSimilarityMap(
+                    table, afterFail, playedIds, ContentSimilarity.SimilarityOptions.DEFAULT);
             assertFalse(sim.containsKey("20"));
 
             // A passed play on map 20 DOES change profiles

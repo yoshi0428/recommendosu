@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,8 +42,8 @@ public final class ContentSimilarity {
     /**
      * Source play metadata for a single seed beatmap used to explain a recommendation's content similarity.
      *
-     * @param beatmapCode catalog beatmap code
      * @param beatmapId numeric osu! beatmap ID
+     * @param scoreId osu! score ID (may be {@code null})
      * @param title song title
      * @param artist song artist
      * @param difficultyName difficulty version name
@@ -50,7 +51,6 @@ public final class ContentSimilarity {
      * @param source {@link #SOURCE_TOP_PLAY} or {@link #SOURCE_RECENT_PLAY}
      */
     public record MatchedPlay(
-            int beatmapCode,
             String beatmapId,
             String scoreId,
             String title,
@@ -59,6 +59,24 @@ public final class ContentSimilarity {
             String mods,
             String source
     ) {}
+
+    /**
+     * Configuration controlling candidate filtering, feature weighting, and per-seed neighbor caps.
+     *
+     * @param topK optional per-seed nearest-neighbor cap ({@code null} scans all candidates)
+     * @param featureWeights optional per-feature weight overrides (defaults to {@code 1.0} per missing key)
+     * @param excludeAlreadyPlayed whether to mask out beatmaps in {@code playedBeatmapIds}
+     * @param statusFilter optional beatmap status ({@code "ranked"}, {@code "loved"}, or {@code null}/{@code "all"})
+     */
+    public record SimilarityOptions(
+            Integer topK,
+            Map<String, Double> featureWeights,
+            boolean excludeAlreadyPlayed,
+            String statusFilter
+    ) {
+        /** Default options: scan all unplayed candidates across all statuses with unit weights. */
+        public static final SimilarityOptions DEFAULT = new SimilarityOptions(null, null, true, null);
+    }
 
     /**
      * Compact attribution lookup mapping each catalog beatmap code to its highest-similarity seed play.
@@ -75,6 +93,25 @@ public final class ContentSimilarity {
             int idx = matchedSeedIdxByBm[bmCode];
             return (idx >= 0 && idx < seeds.length) ? seeds[idx] : null;
         }
+
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof SeedAttribution(var otherIdx, var otherSeeds)
+                    && Arrays.equals(matchedSeedIdxByBm, otherIdx)
+                    && Arrays.equals(seeds, otherSeeds);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.hashCode(matchedSeedIdxByBm) + Arrays.hashCode(seeds);
+        }
+
+        @Override
+        @NonNull
+        public String toString() {
+            return "SeedAttribution[matchedSeedIdxByBm=" + Arrays.toString(matchedSeedIdxByBm)
+                    + ", seeds=" + Arrays.toString(seeds) + "]";
+        }
     }
 
     /**
@@ -83,7 +120,26 @@ public final class ContentSimilarity {
      * @param similarities array indexed by beatmap code with similarities in {@code [0, 1]} or {@link Double#NaN}
      * @param attribution lookup from candidate beatmap code to winning {@link MatchedPlay}
      */
-    public record SeedSimilarityResult(double[] similarities, SeedAttribution attribution) {}
+    public record SeedSimilarityResult(double[] similarities, SeedAttribution attribution) {
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof SeedSimilarityResult(var otherSim, var otherAttribution)
+                    && Arrays.equals(similarities, otherSim)
+                    && Objects.equals(attribution, otherAttribution);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.hashCode(similarities) + Objects.hashCode(attribution);
+        }
+
+        @Override
+        @NonNull
+        public String toString() {
+            return "SeedSimilarityResult[similarities=" + Arrays.toString(similarities)
+                    + ", attribution=" + attribution + "]";
+        }
+    }
 
     /**
      * Per-feature winsorized mean and standard deviation across all catalog NM variants.
@@ -198,24 +254,17 @@ public final class ContentSimilarity {
      *
      * @param table catalog table providing standardized NM features
      * @param playerScores player's stored scores (failed plays are ignored as seeds)
-     * @param playedBeatmapIds beatmap IDs excluded when {@code excludeAlreadyPlayed} is {@code true}
-     * @param topK optional per-seed nearest-neighbor cap ({@code null} scans all candidates)
-     * @param featureWeights optional per-feature weight overrides (defaults to {@code 1.0} per missing key)
-     * @param excludeAlreadyPlayed whether to mask out beatmaps in {@code playedBeatmapIds}
-     * @param statusFilter optional beatmap status ({@code "ranked"}, {@code "loved"}, or {@code null}/{@code "all"})
+     * @param playedBeatmapIds beatmap IDs excluded when {@code options.excludeAlreadyPlayed()} is {@code true}
+     * @param options candidate filtering, feature weighting, and neighbor-cap options
      * @param cancelled optional cooperative cancellation flag
      * @return array indexed by beatmap code with similarities in {@code [0, 1]} or {@link Double#NaN}
      * @throws CancellationException if {@code cancelled} becomes {@code true} during execution
      */
     public static double[] buildSeedSimilarityArray(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, Set<String> playedBeatmapIds,
-            Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed,
-            String statusFilter, AtomicBoolean cancelled
+            SimilarityOptions options, AtomicBoolean cancelled
     ) {
-        return buildSeedSimilarity(
-                table, playerScores, playedBeatmapIds, topK, featureWeights,
-                excludeAlreadyPlayed, statusFilter, cancelled
-        ).similarities();
+        return buildSeedSimilarity(table, playerScores, playedBeatmapIds, options, cancelled).similarities();
     }
 
     /**
@@ -224,53 +273,51 @@ public final class ContentSimilarity {
      *
      * @param table catalog table providing standardized NM features
      * @param playerScores player's stored scores (failed plays are ignored as seeds)
-     * @param playedBeatmapIds beatmap IDs excluded when {@code excludeAlreadyPlayed} is {@code true}
-     * @param topK optional per-seed nearest-neighbor cap ({@code null} scans all candidates)
-     * @param featureWeights optional per-feature weight overrides (defaults to {@code 1.0} per missing key)
-     * @param excludeAlreadyPlayed whether to mask out beatmaps in {@code playedBeatmapIds}
-     * @param statusFilter optional beatmap status ({@code "ranked"}, {@code "loved"}, or {@code null}/{@code "all"})
+     * @param playedBeatmapIds beatmap IDs excluded when {@code options.excludeAlreadyPlayed()} is {@code true}
+     * @param options candidate filtering, feature weighting, and neighbor-cap options
      * @param cancelled optional cooperative cancellation flag
      * @return {@link SeedSimilarityResult} containing per-beatmap similarities and winning seed attribution
      * @throws CancellationException if {@code cancelled} becomes {@code true} during execution
      */
     public static SeedSimilarityResult buildSeedSimilarity(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, Set<String> playedBeatmapIds,
-            Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed,
-            String statusFilter, AtomicBoolean cancelled
+            SimilarityOptions options, AtomicBoolean cancelled
     ) {
         long startNs = System.nanoTime();
+        SimilarityOptions opts = options != null ? options : SimilarityOptions.DEFAULT;
         double[] bestByBm = new double[table.beatmapCount];
         Arrays.fill(bestByBm, Double.NaN);
         int[] matchedSeedIdxByBm = new int[table.beatmapCount];
         Arrays.fill(matchedSeedIdxByBm, -1);
 
-        MatchedPlay[] seeds = collectSeedPlays(table, playerScores);
-        if (seeds.length == 0) {
-            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, seeds));
+        CollectedSeeds collected = collectSeedPlays(table, playerScores);
+        if (collected.plays().length == 0) {
+            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays()));
         }
-        int[] seedCodes = new int[seeds.length];
-        for (int i = 0; i < seeds.length; i++) {
-            seedCodes[i] = seeds[i].beatmapCode();
-        }
-        int[] candCodes = collectNmBeatmapCodes(table, statusFilter, buildExcludedMask(table, playedBeatmapIds, excludeAlreadyPlayed));
+        int[] seedCodes = collected.beatmapCodes();
+        int[] candCodes = collectNmBeatmapCodes(
+                table, opts.statusFilter(), buildExcludedMask(table, playedBeatmapIds, opts.excludeAlreadyPlayed()));
         if (candCodes.length == 0) {
-            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, seeds));
+            return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays()));
         }
 
         float[] stdFeatures = table.standardizedNmFeatures();
-        float[] weights = resolveWeights(featureWeights);
-        float[] seedVecs = buildWeightedMatrix(stdFeatures, seedCodes, weights);
-        float[] candVecs = buildWeightedMatrix(stdFeatures, candCodes, weights);
+        float[] weights = resolveWeights(opts.featureWeights());
+        ScanInput scanInput = new ScanInput(
+                buildWeightedMatrix(stdFeatures, seedCodes, weights), seedCodes.length,
+                buildWeightedMatrix(stdFeatures, candCodes, weights), candCodes.length);
         checkCancelled(cancelled);
 
         double[] bestCandSim = new double[candCodes.length];
         Arrays.fill(bestCandSim, Double.NaN);
         int[] bestCandSeedIdx = new int[candCodes.length];
         Arrays.fill(bestCandSeedIdx, -1);
+        ScanOutput scanOutput = new ScanOutput(bestCandSim, bestCandSeedIdx);
+        Integer topK = opts.topK();
         if (topK == null || topK >= candCodes.length) {
-            scanFullPool(seedVecs, seedCodes.length, candVecs, candCodes.length, bestCandSim, bestCandSeedIdx, cancelled);
+            scanFullPool(scanInput, scanOutput, cancelled);
         } else {
-            scanTopKPerSeed(seedVecs, seedCodes.length, candVecs, candCodes.length, topK, bestCandSim, bestCandSeedIdx, cancelled);
+            scanTopKPerSeed(scanInput, topK, scanOutput, cancelled);
         }
         checkCancelled(cancelled);
 
@@ -288,7 +335,7 @@ public final class ContentSimilarity {
                     seedCodes.length, candCodes.length, matched,
                     String.format(Locale.US, "%.1f", (System.nanoTime() - startNs) / 1e6));
         }
-        return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, seeds));
+        return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays()));
     }
 
     /**
@@ -296,18 +343,15 @@ public final class ContentSimilarity {
      *
      * @param table catalog table
      * @param playerScores player's stored scores
-     * @param playedBeatmapIds beatmap IDs excluded when {@code excludeAlreadyPlayed} is {@code true}
-     * @param topK optional per-seed nearest-neighbor cap
-     * @param featureWeights optional per-feature weights
-     * @param excludeAlreadyPlayed whether to exclude played beatmaps
-     * @param statusFilter optional beatmap status filter
+     * @param playedBeatmapIds beatmap IDs excluded when {@code options.excludeAlreadyPlayed()} is {@code true}
+     * @param options candidate filtering, feature weighting, and neighbor-cap options
      * @return map of beatmap ID to best similarity in {@code [0, 1]}
      */
     public static Map<String, Double> buildSeedSimilarityMap(
             VariantTable table, List<ScoreRepository.PlayerScore> playerScores, Set<String> playedBeatmapIds,
-            Integer topK, Map<String, Double> featureWeights, boolean excludeAlreadyPlayed, String statusFilter
+            SimilarityOptions options
     ) {
-        double[] arr = buildSeedSimilarityArray(table, playerScores, playedBeatmapIds, topK, featureWeights, excludeAlreadyPlayed, statusFilter, null);
+        double[] arr = buildSeedSimilarityArray(table, playerScores, playedBeatmapIds, options, null);
         Map<String, Double> out = new HashMap<>();
         for (int bm = 0; bm < arr.length; bm++) {
             if (!Double.isNaN(arr[bm])) {
@@ -317,34 +361,46 @@ public final class ContentSimilarity {
         return out;
     }
 
-    private static MatchedPlay[] collectSeedPlays(VariantTable table, List<ScoreRepository.PlayerScore> scores) {
+    private record CollectedSeeds(int[] beatmapCodes, MatchedPlay[] plays) {}
+
+    private record ScanInput(float[] seedVecs, int seedCount, float[] candVecs, int candCount) {}
+
+    private record ScanOutput(double[] bestCandSim, int[] bestCandSeedIdx) {}
+
+    private static CollectedSeeds collectSeedPlays(VariantTable table, List<ScoreRepository.PlayerScore> scores) {
         TreeMap<String, ScoreRepository.PlayerScore> bestScoreById = new TreeMap<>();
         for (ScoreRepository.PlayerScore score : scores) {
-            if (score.isFail() || score.beatmapId() == null) {
-                continue;
+            if (!score.isFail() && score.beatmapId() != null) {
+                bestScoreById.merge(score.beatmapId(), score, ContentSimilarity::preferSeedScore);
             }
-            bestScoreById.merge(score.beatmapId(), score, ContentSimilarity::preferSeedScore);
         }
-        MatchedPlay[] out = new MatchedPlay[bestScoreById.size()];
+        int[] codes = new int[bestScoreById.size()];
+        MatchedPlay[] plays = new MatchedPlay[bestScoreById.size()];
         int count = 0;
         for (Map.Entry<String, ScoreRepository.PlayerScore> entry : bestScoreById.entrySet()) {
-            String id = entry.getKey();
-            Integer code = table.beatmapCodeById.get(id);
+            Integer code = table.beatmapCodeById.get(entry.getKey());
             if (code != null && table.nmRowByBeatmapCode[code] >= 0) {
-                ScoreRepository.PlayerScore score = entry.getValue();
-                out[count++] = new MatchedPlay(
-                        code,
-                        id,
-                        score.scoreId(),
-                        table.titles[code] != null ? table.titles[code] : "",
-                        table.artists[code] != null ? table.artists[code] : "",
-                        table.versions[code] != null ? table.versions[code] : "",
-                        safeCanonicalMods(score.mods()),
-                        AbilityMath.isTopSource(score.source()) ? SOURCE_TOP_PLAY : SOURCE_RECENT_PLAY
-                );
+                codes[count] = code;
+                plays[count] = toMatchedPlay(table, code, entry.getKey(), entry.getValue());
+                count++;
             }
         }
-        return Arrays.copyOf(out, count);
+        return new CollectedSeeds(Arrays.copyOf(codes, count), Arrays.copyOf(plays, count));
+    }
+
+    private static MatchedPlay toMatchedPlay(
+            VariantTable table, int code, String beatmapId, ScoreRepository.PlayerScore score
+    ) {
+        String source = AbilityMath.isTopSource(score.source()) ? SOURCE_TOP_PLAY : SOURCE_RECENT_PLAY;
+        return new MatchedPlay(
+                beatmapId,
+                score.scoreId(),
+                VariantTable.nonNull(table.titles[code]),
+                VariantTable.nonNull(table.artists[code]),
+                VariantTable.nonNull(table.versions[code]),
+                safeCanonicalMods(score.mods()),
+                source
+        );
     }
 
     private static ScoreRepository.PlayerScore preferSeedScore(
@@ -394,10 +450,14 @@ public final class ContentSimilarity {
         return weights;
     }
 
-    private static void scanFullPool(
-            float[] seedVecs, int seedCount, float[] candVecs, int candCount,
-            double[] bestCandSim, int[] bestCandSeedIdx, AtomicBoolean cancelled
-    ) {
+    private static void scanFullPool(ScanInput input, ScanOutput output, AtomicBoolean cancelled) {
+        float[] seedVecs = input.seedVecs();
+        int seedCount = input.seedCount();
+        float[] candVecs = input.candVecs();
+        int candCount = input.candCount();
+        double[] bestCandSim = output.bestCandSim();
+        int[] bestCandSeedIdx = output.bestCandSeedIdx();
+
         int numChunks = (candCount + CHUNK_SIZE - 1) / CHUNK_SIZE;
         IntStream.range(0, numChunks).parallel().forEach(chunk -> {
             if (isCancelled(cancelled)) {
@@ -406,22 +466,11 @@ public final class ContentSimilarity {
             int start = chunk * CHUNK_SIZE;
             int end = Math.min(candCount, start + CHUNK_SIZE);
             for (int c = start; c < end; c++) {
-                int b = c * NUM_FEATURES;
-                // Keep all 10 candidate coordinates in registers while scanning the L1-resident seed matrix.
-                float c0 = candVecs[b];
-                float c1 = candVecs[b + 1];
-                float c2 = candVecs[b + 2];
-                float c3 = candVecs[b + 3];
-                float c4 = candVecs[b + 4];
-                float c5 = candVecs[b + 5];
-                float c6 = candVecs[b + 6];
-                float c7 = candVecs[b + 7];
-                float c8 = candVecs[b + 8];
-                float c9 = candVecs[b + 9];
+                int candBase = c * NUM_FEATURES;
                 float minSq = Float.POSITIVE_INFINITY;
                 int bestSeed = -1;
                 for (int s = 0; s < seedCount; s++) {
-                    float sq = squaredDistance10(seedVecs, s * NUM_FEATURES, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9);
+                    float sq = squaredDistance10(seedVecs, s * NUM_FEATURES, candVecs, candBase);
                     if (sq < minSq) {
                         minSq = sq;
                         bestSeed = s;
@@ -433,30 +482,24 @@ public final class ContentSimilarity {
         });
     }
 
-    private static void scanTopKPerSeed(
-            float[] seedVecs, int seedCount, float[] candVecs, int candCount, int topK,
-            double[] bestCandSim, int[] bestCandSeedIdx, AtomicBoolean cancelled
-    ) {
+    private static void scanTopKPerSeed(ScanInput input, int topK, ScanOutput output, AtomicBoolean cancelled) {
+        float[] seedVecs = input.seedVecs();
+        int seedCount = input.seedCount();
+        float[] candVecs = input.candVecs();
+        int candCount = input.candCount();
+        double[] bestCandSim = output.bestCandSim();
+        int[] bestCandSeedIdx = output.bestCandSeedIdx();
+
         int k = Math.min(topK, candCount);
         TopKMaxHeap[] heaps = new TopKMaxHeap[seedCount];
         IntStream.range(0, seedCount).parallel().forEach(s -> {
             if (isCancelled(cancelled)) {
                 return;
             }
-            int b = s * NUM_FEATURES;
-            float s0 = seedVecs[b];
-            float s1 = seedVecs[b + 1];
-            float s2 = seedVecs[b + 2];
-            float s3 = seedVecs[b + 3];
-            float s4 = seedVecs[b + 4];
-            float s5 = seedVecs[b + 5];
-            float s6 = seedVecs[b + 6];
-            float s7 = seedVecs[b + 7];
-            float s8 = seedVecs[b + 8];
-            float s9 = seedVecs[b + 9];
+            int seedBase = s * NUM_FEATURES;
             TopKMaxHeap heap = new TopKMaxHeap(k);
             for (int c = 0; c < candCount; c++) {
-                heap.offer(c, squaredDistance10(candVecs, c * NUM_FEATURES, s0, s1, s2, s3, s4, s5, s6, s7, s8, s9));
+                heap.offer(c, squaredDistance10(candVecs, c * NUM_FEATURES, seedVecs, seedBase));
             }
             heaps[s] = heap;
         });
@@ -475,21 +518,17 @@ public final class ContentSimilarity {
     }
 
     // Manually unrolled 10-D squared Euclidean distance eliminates loop bounds checks in the hot inner loop.
-    private static float squaredDistance10(
-            float[] vecs, int base,
-            float v0, float v1, float v2, float v3, float v4,
-            float v5, float v6, float v7, float v8, float v9
-    ) {
-        float d0 = vecs[base] - v0;
-        float d1 = vecs[base + 1] - v1;
-        float d2 = vecs[base + 2] - v2;
-        float d3 = vecs[base + 3] - v3;
-        float d4 = vecs[base + 4] - v4;
-        float d5 = vecs[base + 5] - v5;
-        float d6 = vecs[base + 6] - v6;
-        float d7 = vecs[base + 7] - v7;
-        float d8 = vecs[base + 8] - v8;
-        float d9 = vecs[base + 9] - v9;
+    private static float squaredDistance10(float[] left, int leftBase, float[] right, int rightBase) {
+        float d0 = left[leftBase] - right[rightBase];
+        float d1 = left[leftBase + 1] - right[rightBase + 1];
+        float d2 = left[leftBase + 2] - right[rightBase + 2];
+        float d3 = left[leftBase + 3] - right[rightBase + 3];
+        float d4 = left[leftBase + 4] - right[rightBase + 4];
+        float d5 = left[leftBase + 5] - right[rightBase + 5];
+        float d6 = left[leftBase + 6] - right[rightBase + 6];
+        float d7 = left[leftBase + 7] - right[rightBase + 7];
+        float d8 = left[leftBase + 8] - right[rightBase + 8];
+        float d9 = left[leftBase + 9] - right[rightBase + 9];
         return d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4
                 + d5 * d5 + d6 * d6 + d7 * d7 + d8 * d8 + d9 * d9;
     }

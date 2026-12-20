@@ -692,7 +692,7 @@ public final class VariantTable {
                             var otherDiff,
                             var otherClass,
                             var otherFinal,
-                            var _)
+                            _)
                     && Objects.equals(table, otherTable)
                     && Arrays.equals(rows, otherRows)
                     && Arrays.equals(contentScores, otherContent)
