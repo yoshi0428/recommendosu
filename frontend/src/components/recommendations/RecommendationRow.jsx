@@ -1,9 +1,13 @@
 import "./RecommendationRow.css";
 
+import { useEffect, useRef, useState } from "react";
 import { Spinner } from "react-bootstrap";
-import { PauseFill, PlayFill } from "react-bootstrap-icons";
+import { Check2, Download, PauseFill, PlayFill } from "react-bootstrap-icons";
 
 import { previewKeyOf, useAudioPreview } from "./AudioPreview";
+
+const DOWNLOAD_LINK_TOOLTIP = "Download beatmap (.osz) via mirror";
+const DOWNLOAD_COOLDOWN_MS = 2000;
 
 const formatDuration = (totalSeconds) => {
   if (totalSeconds == null || Number.isNaN(totalSeconds)) return "—";
@@ -33,6 +37,7 @@ const formatCombo = (combo) => (combo != null ? `${combo.toLocaleString()}x` : "
  * @param {object} props.recommendation - Beatmap variant recommendation data.
  * @param {(recommendation: object) => void} [props.onSelectRecommendation] - Called when the row is clicked to open the score breakdown.
  * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Logs `"details"` or `"open"` interaction events.
+ * @param {(recommendation: object) => void} [props.onDirectOpen] - Called when the user clicks the beatmap `.osz` download button.
  * @param {{ index: number }} props.virtualRow - Virtualizer item metadata for row measurement.
  * @param {{ measureElement: (node: HTMLElement | null) => void }} props.rowVirtualizer - TanStack Virtual instance measuring dynamic row heights.
  * @returns {import("react").JSX.Element} Table row element.
@@ -41,6 +46,7 @@ function RecommendationRow({
   recommendation,
   onSelectRecommendation,
   onFeedback,
+  onDirectOpen,
   virtualRow,
   rowVirtualizer,
 }) {
@@ -73,6 +79,9 @@ function RecommendationRow({
   const isLoading = loadingKey === previewKey;
 
   const beatmapUrl = beatmap_id ? `https://osu.ppy.sh/b/${beatmap_id}` : "#";
+  const downloadUrl = beatmapset_id
+    ? `https://osu.direct/api/d/${beatmapset_id}`
+    : null;
 
   const coverUrl = beatmap_id
     ? `https://assets.ppy.sh/beatmaps/${beatmapset_id}/covers/list.jpg`
@@ -85,6 +94,33 @@ function RecommendationRow({
   const previewButtonLabel = isPlaying
     ? `Pause ${previewTargetLabel} preview`
     : `Play ${previewTargetLabel} preview`;
+  const downloadButtonLabel = `Download ${previewTargetLabel} (.osz)`;
+
+  const [downloadCoolingDown, setDownloadCoolingDown] = useState(false);
+  const cooldownTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(cooldownTimerRef.current);
+    };
+  }, []);
+
+  const triggerDownload = (e) => {
+    e.stopPropagation();
+    if (downloadCoolingDown) {
+      e.preventDefault();
+      return;
+    }
+
+    setDownloadCoolingDown(true);
+    cooldownTimerRef.current = setTimeout(() => {
+      setDownloadCoolingDown(false);
+      cooldownTimerRef.current = null;
+    }, DOWNLOAD_COOLDOWN_MS);
+
+    onFeedback?.("open", recommendation);
+    onDirectOpen?.(recommendation);
+  };
 
   const handleRowSelect = () => {
     onFeedback?.("details", recommendation);
@@ -115,58 +151,90 @@ function RecommendationRow({
     >
       <td className="text-start" style={{ width: "40%" }}>
         <div className="d-flex align-items-center gap-2 gap-md-3 text-start">
-          <button
-            type="button"
-            className="recommendation-cover border-0 p-0 rounded flex-shrink-0 shadow-sm position-relative overflow-hidden bg-secondary"
-            style={{ cursor: "pointer" }}
-            aria-label={previewButtonLabel}
-            onClick={(e) => {
-              e.stopPropagation();
-              void togglePreview(recommendation);
-            }}
-          >
-            {coverUrl && (
-              <img
-                src={coverUrl}
-                alt=""
-                width="104"
-                height="58"
-                className="w-100 h-100 object-fit-cover"
-                loading="lazy"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-              />
-            )}
-
-            <div
-              className={`recommendation-cover-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center${
-                overlayVisible ? " is-visible" : ""
-              }`}
+          <div className="d-flex align-items-stretch gap-1 flex-shrink-0">
+            <button
+              type="button"
+              className="recommendation-cover border-0 p-0 rounded flex-shrink-0 shadow-sm position-relative overflow-hidden bg-secondary"
+              style={{ cursor: "pointer" }}
+              aria-label={previewButtonLabel}
+              title={previewButtonLabel}
+              onClick={(e) => {
+                e.stopPropagation();
+                void togglePreview(recommendation);
+              }}
             >
-              {isLoading ? (
-                <Spinner
-                  animation="border"
-                  size="sm"
-                  variant="light"
-                  role="status"
-                  aria-label="Loading preview"
-                />
-              ) : (
-                <PreviewIcon
-                  size={24}
-                  className="text-white"
-                  style={{ filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))" }}
+              {coverUrl && (
+                <img
+                  src={coverUrl}
+                  alt=""
+                  width="104"
+                  height="58"
+                  className="w-100 h-100 object-fit-cover"
+                  loading="lazy"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                  }}
                 />
               )}
-            </div>
-          </button>
 
-          <div className="text-break" style={{ minWidth: 0 }}>
+              <div
+                className={`recommendation-cover-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center${
+                  overlayVisible ? " is-visible" : ""
+                }`}
+              >
+                {isLoading ? (
+                  <Spinner
+                    animation="border"
+                    size="sm"
+                    variant="light"
+                    role="status"
+                    aria-label="Loading preview"
+                  />
+                ) : (
+                  <PreviewIcon
+                    size={24}
+                    className="text-white"
+                    style={{ filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))" }}
+                  />
+                )}
+              </div>
+            </button>
+
+            {downloadUrl && (
+              <a
+                href={downloadUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={`recommendation-direct-link btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center flex-shrink-0${
+                  downloadCoolingDown ? " is-cooling-down" : ""
+                }`}
+                aria-label={downloadButtonLabel}
+                aria-disabled={downloadCoolingDown || undefined}
+                title={
+                  downloadCoolingDown
+                    ? "Download started — please wait a moment"
+                    : DOWNLOAD_LINK_TOOLTIP
+                }
+                onClick={triggerDownload}
+                onAuxClick={(e) => {
+                  if (e.button === 1) triggerDownload(e);
+                }}
+              >
+                {downloadCoolingDown ? (
+                  <Check2 size={14} aria-hidden="true" />
+                ) : (
+                  <Download size={13} aria-hidden="true" />
+                )}
+              </a>
+            )}
+          </div>
+
+          <div className="text-break flex-grow-1" style={{ minWidth: 0 }}>
             <a
               href={beatmapUrl}
               target="_blank"
               rel="noreferrer"
+              title="Open beatmap on osu.ppy.sh"
               className="text-body d-block link-underline link-underline-opacity-0 link-underline-opacity-100-hover"
               onClick={(e) => {
                 e.stopPropagation();

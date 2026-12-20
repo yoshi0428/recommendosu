@@ -44,6 +44,7 @@ function SpacerRow({ height }) {
  * @param {boolean} props.loading - Whether a new recommendation run is currently executing.
  * @param {(recommendation: object) => void} [props.onSelectRecommendation] - Invoked when a user clicks a row to inspect its score breakdown.
  * @param {(eventType: string, recommendation: object) => void} [props.onFeedback] - Telemetry callback forwarded to each row.
+ * @param {(recommendation: object) => void} [props.onDirectOpen] - Invoked when a user clicks a row's `osu://` direct client link.
  * @param {string} [props.emptyMessage] - Message displayed when `totalCount` is 0.
  * @param {string} [props.listKey=""] - Composite key whose change resets scroll position to the top.
  * @returns {import("react").JSX.Element} Virtualized table, loading indicator, or empty-state alert.
@@ -55,6 +56,7 @@ function RecommendationBody({
   loading,
   onSelectRecommendation,
   onFeedback,
+  onDirectOpen,
   emptyMessage = "No recommendations yet. Apply some settings and run the recommender.",
   listKey = "",
 }) {
@@ -175,6 +177,7 @@ function RecommendationBody({
                   recommendation={recommendation}
                   onSelectRecommendation={onSelectRecommendation}
                   onFeedback={onFeedback}
+                  onDirectOpen={onDirectOpen}
                   virtualRow={virtualRow}
                   rowVirtualizer={rowVirtualizer}
                 />

@@ -44,6 +44,16 @@
   opacity: 1;
 }
 
+.recommendation-direct-link {
+  width: 1.5rem;
+  padding: 0;
+}
+
+.recommendation-direct-link.is-cooling-down {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .recommendation-mobile-stats {
   display: none;
 }
