@@ -38,7 +38,7 @@ export default defineConfig({
   },
   test: {
     dir: TESTS_DIR,
-    include: ["**/*.test.{js,jsx}"],
+    include: ["**/*.test.{js,jsx,ts,tsx}"],
     // jsdom is a fake browser (document, window, DOM events) running inside
     // Node, so React components can render without opening a real browser.
     environment: "jsdom",
