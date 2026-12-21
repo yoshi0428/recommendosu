@@ -57,4 +57,9 @@
       <excludeFolder url="file://$MODULE_DIR$/htmlcov" />
     </content>
   </component>
+  <component name="FacetManager">
+    <facet type="Python" name="Python">
+      <configuration sdkName="~/miniconda3/envs/recommendosu" />
+    </facet>
+  </component>
 </module>

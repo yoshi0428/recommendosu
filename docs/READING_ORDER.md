@@ -153,6 +153,7 @@ Base path: `classifier/`
    - [db_insertion.py](../classifier/db_setup/db_insertion.py) - builds NM/HD/HR/DT variant stat rows and inserts labeled beatmaps.
    - [populate.py](../classifier/db_setup/populate.py) - orchestrates building both training databases from downloaded `.osu` files.
    - *(Optional SQL utilities)* [view_multicategory_maps.sql](../classifier/view_multicategory_maps.sql) & [clean_multicategory_maps.sql](../classifier/clean_multicategory_maps.sql) - inspect or deduplicate maps appearing in multiple slots.
+   - [dataset_analysis.ipynb](../classifier/dataset_analysis.ipynb) - exploratory data analysis of `expanded_collection.db` (beatmap distributions, mod physics, tournament slot fingerprints, and cross-slot versatility).
 
 ### B. Feature engineering, model training & inference
 3. `core/`
