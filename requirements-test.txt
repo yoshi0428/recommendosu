@@ -1,0 +1,4 @@
+# Python test and coverage dependencies
+-r requirements.txt
+pytest
+pytest-cov

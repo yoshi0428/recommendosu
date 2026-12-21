@@ -1,3 +1,11 @@
--r requirements.txt
-pytest
-pytest-cov
+# Full local Python development dependencies (tests, Jupyter notebooks, visualization, PyTorch)
+-r requirements-test.txt
+ipykernel
+jinja2
+jupyterlab
+matplotlib
+notebook
+pandas
+pandas-stubs
+seaborn
+torch

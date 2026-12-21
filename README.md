@@ -109,8 +109,8 @@ Every module keeps its own tests right next to its code (see [docs/READING_ORDER
 # Java backend + Discord bot tests, from the repo root
 mvn test
 
-# Offline Python classifier & DB setup tests, from the repo root
-pip install -r requirements-dev.txt
+# Offline Python classifier & DB setup tests, from the repo root (use requirements-dev.txt to also include Jupyter/PyTorch)
+pip install -r requirements-test.txt
 python -m pytest
 
 # Include slower Python tests that read the real catalog/dummy.db
@@ -131,7 +131,7 @@ Each module has coverage reporting configured (generated reports are gitignored)
 | **Java backend (`backend/`)** | JaCoCo (`jacoco-maven-plugin`) | `backend/target/site/jacoco/index.html` | `backend/target/site/jacoco/jacoco.xml`, `jacoco.csv`, `backend/target/jacoco.exec` |
 | **Discord bot (`bot/`)** | JaCoCo (`jacoco-maven-plugin`) | `bot/target/site/jacoco/index.html` | `bot/target/site/jacoco/jacoco.xml`, `jacoco.csv`, `bot/target/jacoco.exec` |
 | **Frontend (`frontend/`)** | Vitest + `@vitest/coverage-v8` | `frontend/coverage/index.html` (and `frontend/coverage/lcov-report/index.html`) | Terminal table, `frontend/coverage/lcov.info` |
-| **Python (`classifier/`, `catalog/`)** | `pytest-cov` (`requirements-dev.txt`) | `htmlcov/index.html` | Terminal missing-line table, `coverage.xml`, `.coverage` |
+| **Python (`classifier/`, `catalog/`)** | `pytest-cov` (`requirements-test.txt`) | `htmlcov/index.html` | Terminal missing-line table, `coverage.xml`, `.coverage` |
 
 ```bash
 # Java backend + Discord bot (JaCoCo runs automatically in the test phase; `clean` ensures a fresh report)

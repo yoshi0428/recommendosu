@@ -8,4 +8,3 @@ python-dotenv>=1.2.2
 scikit-learn
 tqdm
 xgboost
-# Optional: install torch only when retraining the SmallMLP branch in classifier/train_classifier.py

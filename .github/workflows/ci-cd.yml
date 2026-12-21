@@ -75,12 +75,14 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: requirements*.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-test.txt
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          pip install -r requirements-test.txt
 
       - name: Run pytest
         # test_star_calculator.py requires local .osu files in catalog/data/ and boots .NET in its module fixture.
