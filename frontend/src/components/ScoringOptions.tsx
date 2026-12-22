@@ -49,18 +49,18 @@ export interface ScoringOptionsProps {
  */
 function ScoringOptions({ settings, updateSetting }: Readonly<ScoringOptionsProps>) {
   return (
-    <Card className="mb-4">
-      <Card.Header>
-        <strong>Scoring &amp; Ability</strong>
+    <Card className="mb-0">
+      <Card.Header className="py-2">
+        <strong className="small">Scoring &amp; Ability</strong>
       </Card.Header>
-      <Card.Body>
-        {SECTIONS.map(([heading, fields]) => (
+      <Card.Body className="py-3">
+        {SECTIONS.map(([heading, fields], idx) => (
           <Fragment key={heading}>
-            <h6>{heading}</h6>
+            <h6 className="small fw-semibold mb-2">{heading}</h6>
 
-            <Row className="g-3 mb-4">
+            <Row className={`g-2 g-md-3${idx < SECTIONS.length - 1 ? " mb-3" : ""}`}>
               {fields.map(([key, label]) => (
-                <Col xl={3} key={key}>
+                <Col xs={6} md={3} key={key}>
                   <NumberInput
                     label={label}
                     value={settings[key]}

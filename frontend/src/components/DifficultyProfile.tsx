@@ -31,7 +31,7 @@ function FeatureInputs({
   return (
     <Row className={className}>
       {DIFFICULTY_FEATURES.map(([key, label]) => (
-        <Col xl={3} key={key}>
+        <Col xs={6} md={3} key={key}>
           <NumberInput
             label={label}
             value={settings[setting][key]}
@@ -56,30 +56,32 @@ function DifficultyProfile({
   updateNestedSetting,
 }: Readonly<DifficultyProfileProps>) {
   return (
-    <Card className="mb-4">
-      <Card.Header>
-        <strong>Difficulty Profile</strong>
+    <Card className="mb-3">
+      <Card.Header className="py-2">
+        <strong className="small">Difficulty Profile</strong>
       </Card.Header>
-      <Card.Body>
-        <p className="text-muted">
+      <Card.Body className="py-3">
+        <p className="small text-body-secondary mb-3">
           Controls how strongly the recommender compares a candidate&apos;s
           difficulty to the player&apos;s estimated ability.
         </p>
 
-        <h6 className="mt-3">Difficulty Standard Deviation Floors</h6>
+        <h6 className="small fw-semibold mb-2">
+          Difficulty Standard Deviation Floors
+        </h6>
         <FeatureInputs
           settings={settings}
           setting="difficulty_std_floors"
           updateNestedSetting={updateNestedSetting}
-          className="g-3 mb-4"
+          className="g-2 g-md-3 mb-3"
         />
 
-        <h6>Difficulty Feature Weights</h6>
+        <h6 className="small fw-semibold mb-2">Difficulty Feature Weights</h6>
         <FeatureInputs
           settings={settings}
           setting="difficulty_feature_weights"
           updateNestedSetting={updateNestedSetting}
-          className="g-3"
+          className="g-2 g-md-3"
         />
       </Card.Body>
     </Card>

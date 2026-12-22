@@ -2,7 +2,9 @@ import "./RecommendationRow.css";
 
 import {
   type KeyboardEvent,
+  memo,
   type MouseEvent,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -14,6 +16,7 @@ import {
   EyeSlash,
   PauseFill,
   PlayFill,
+  Search,
 } from "react-bootstrap-icons";
 
 import type {
@@ -24,6 +27,15 @@ import { previewKeyOf, useAudioPreview } from "./AudioPreview";
 
 const DOWNLOAD_LINK_TOOLTIP = "Download beatmap (.osz) via mirror";
 const DOWNLOAD_COOLDOWN_MS = 2000;
+
+const modTextClass = (modValue: string): string => {
+  if (modValue === "NM") return "text-body-secondary";
+  if (modValue.includes("DT")) return "fw-semibold text-info";
+  if (modValue.includes("HR")) return "fw-semibold text-danger";
+  if (modValue.includes("HD")) return "fw-semibold text-warning";
+  if (modValue.includes("EZ")) return "fw-semibold text-success";
+  return "fw-semibold text-body";
+};
 
 const formatDuration = (totalSeconds: number | null | undefined): string => {
   if (totalSeconds == null || Number.isNaN(totalSeconds)) return "—";
@@ -99,8 +111,12 @@ function buildMatchedPlayInfo(
       : null;
   const modText =
     matched_mods && matched_mods !== "NM" ? `+${matched_mods}` : "NM";
-  const sourceLabel =
-    matched_source === "RECENT_PLAY" ? "Recent Play" : "Top Play";
+  let sourceLabel = "Top Play";
+  if (matched_source === "SEED_MAP") {
+    sourceLabel = "Seed Map";
+  } else if (matched_source === "RECENT_PLAY") {
+    sourceLabel = "Recent Play";
+  }
   const matchPrefix = matchPercent != null ? `${matchPercent}% match - ` : "";
   const fullTitle = matched_beatmap_artist
     ? `${matched_beatmap_artist} - ${matched_beatmap_title}`
@@ -120,6 +136,7 @@ function buildMatchedPlayInfo(
 
 interface CoverPreviewButtonProps {
   coverUrl: string | null;
+  deferCover?: boolean;
   isPlaying: boolean;
   isLoading: boolean;
   label: string;
@@ -128,12 +145,21 @@ interface CoverPreviewButtonProps {
 
 function CoverPreviewButton({
   coverUrl,
+  deferCover = false,
   isPlaying,
   isLoading,
   label,
   onToggle,
 }: Readonly<CoverPreviewButtonProps>) {
-  const overlayVisible = !coverUrl || isPlaying || isLoading;
+  // Once a row has been allowed to load its cover (idle or scrolled into view),
+  // keep it rendered even if scrolling resumes so already-fetched covers don't flash.
+  const [coverAllowed, setCoverAllowed] = useState(!deferCover);
+  if (!deferCover && !coverAllowed) {
+    setCoverAllowed(true);
+  }
+
+  const effectiveCoverUrl = coverAllowed ? coverUrl : null;
+  const overlayVisible = !effectiveCoverUrl || isPlaying || isLoading;
   const PreviewIcon = isPlaying ? PauseFill : PlayFill;
 
   return (
@@ -144,14 +170,15 @@ function CoverPreviewButton({
       title={label}
       onClick={onToggle}
     >
-      {coverUrl && (
+      {effectiveCoverUrl && (
         <img
-          src={coverUrl}
+          src={effectiveCoverUrl}
           alt=""
           width="104"
           height="58"
           className="w-100 h-100 object-fit-cover"
           loading="lazy"
+          decoding="async"
           onError={(e) => {
             e.currentTarget.style.display = "none";
           }}
@@ -259,25 +286,42 @@ export interface RecommendationRowProps {
   ) => void;
   onDirectOpen?: (recommendation: Recommendation) => void;
   onDismiss?: (recommendation: Recommendation) => void;
+  onFindSimilar?: (recommendation: Recommendation) => void;
   isDismissing?: boolean;
+  deferCover?: boolean;
   virtualRow: { index: number };
-  rowVirtualizer: { measureElement: (node: HTMLElement | null) => void };
+  rowVirtualizer?: { measureElement: (node: HTMLElement | null) => void };
+  measureRef?: (node: HTMLTableRowElement | null) => void;
+}
+
+export interface MemoizedRecommendationRowProps
+  extends Omit<RecommendationRowProps, "virtualRow"> {
+  rowIndex: number;
+  isPlaying: boolean;
+  isLoading: boolean;
+  onTogglePreview: (recommendation: Recommendation) => Promise<void>;
 }
 
 /**
- * Single virtualized table row displaying a beatmap cover with audio preview toggle,
+ * Memoized virtualized table row displaying a beatmap cover with audio preview toggle,
  * link to osu!, matched-play attribution, and responsive beatmap statistics.
  */
-function RecommendationRow({
+export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow({
   recommendation,
   onSelectRecommendation,
   onFeedback,
   onDirectOpen,
   onDismiss,
+  onFindSimilar,
   isDismissing = false,
-  virtualRow,
+  deferCover = false,
+  isPlaying,
+  isLoading,
+  onTogglePreview,
+  rowIndex,
   rowVirtualizer,
-}: Readonly<RecommendationRowProps>) {
+  measureRef,
+}: Readonly<MemoizedRecommendationRowProps>) {
   const {
     beatmap_id,
     beatmapset_id,
@@ -296,16 +340,13 @@ function RecommendationRow({
     pp,
   } = recommendation;
 
-  const {
-    activeKey,
-    loadingKey,
-    isPlaying: previewPlaying,
-    togglePreview,
-  } = useAudioPreview();
-  const previewKey = previewKeyOf(recommendation);
-  const isPlaying =
-    previewKey !== undefined && activeKey === previewKey && previewPlaying;
-  const isLoading = previewKey !== undefined && loadingKey === previewKey;
+  const fallbackMeasureRef = useCallback(
+    (node: HTMLTableRowElement | null) => {
+      rowVirtualizer?.measureElement(node);
+    },
+    [rowVirtualizer]
+  );
+  const rowRef = measureRef ?? fallbackMeasureRef;
 
   const beatmapUrl = beatmap_id ? `https://osu.ppy.sh/b/${beatmap_id}` : "#";
   const downloadUrl = beatmapset_id
@@ -320,6 +361,7 @@ function RecommendationRow({
     ? `Pause ${targetLabel} preview`
     : `Play ${targetLabel} preview`;
   const matchedPlay = buildMatchedPlayInfo(recommendation);
+  const modLabel = mods || "NM";
 
   const handleRowSelect = () => {
     onFeedback?.("details", recommendation);
@@ -336,13 +378,11 @@ function RecommendationRow({
 
   return (
     <tr
-      data-index={virtualRow.index}
-      className={`recommendation-row${isDismissing ? " is-dismissing" : ""}`}
-      // A wrapper function, because the react-hooks/refs lint rule rejects
-      // a direct ref={rowVirtualizer.measureElement} here.
-      ref={(node) => {
-        rowVirtualizer.measureElement(node);
-      }}
+      data-index={rowIndex}
+      className={`recommendation-row${isDismissing ? " is-dismissing" : ""}${
+        isPlaying ? " table-active is-playing" : ""
+      }`}
+      ref={rowRef}
       tabIndex={0}
       onClick={handleRowSelect}
       onKeyDown={handleRowKeyDown}
@@ -353,12 +393,13 @@ function RecommendationRow({
           <div className="d-flex align-items-stretch gap-1 flex-shrink-0">
             <CoverPreviewButton
               coverUrl={coverUrl}
+              deferCover={deferCover}
               isPlaying={isPlaying}
               isLoading={isLoading}
               label={previewButtonLabel}
               onToggle={(e) => {
                 e.stopPropagation();
-                void togglePreview(recommendation);
+                void onTogglePreview(recommendation);
               }}
             />
 
@@ -420,7 +461,7 @@ function RecommendationRow({
               <span className="fw-semibold text-body">
                 {formatStat(pp, 0, "pp")}
               </span>
-              <span>{mods || "NM"}</span>
+              <span>{modLabel}</span>
               <span>{formatStat(star_rating, 2, "★")}</span>
               <span>{formatStat(bpm, 0, " BPM")}</span>
               <span>
@@ -433,41 +474,92 @@ function RecommendationRow({
             </div>
           </div>
 
-          {onDismiss && (
-            <button
-              type="button"
-              className="recommendation-action-btn btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center flex-shrink-0 ms-auto"
-              aria-label={`Not interested in ${targetLabel}`}
-              title="Not interested — hide from list"
-              disabled={isDismissing}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDismiss(recommendation);
-              }}
-            >
-              <EyeSlash size={14} aria-hidden="true" />
-            </button>
+          {(onFindSimilar || onDismiss) && (
+            <div className="d-inline-flex align-items-center gap-1 flex-shrink-0 ms-auto">
+              {onFindSimilar && (
+                <button
+                  type="button"
+                  className="recommendation-action-btn btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center"
+                  aria-label={`Find maps similar to ${targetLabel}`}
+                  title="Find similar maps"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onFindSimilar(recommendation);
+                  }}
+                >
+                  <Search size={13} aria-hidden="true" />
+                </button>
+              )}
+              {onDismiss && (
+                <button
+                  type="button"
+                  className="recommendation-action-btn btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center"
+                  aria-label={`Not interested in ${targetLabel}`}
+                  title="Not interested — hide from list"
+                  disabled={isDismissing}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDismiss(recommendation);
+                  }}
+                >
+                  <EyeSlash size={14} aria-hidden="true" />
+                </button>
+              )}
+            </div>
           )}
         </div>
       </td>
 
       {/* The stat columns. Phones hide them (see RecommendationRow.css). */}
-      {[
-        { key: "pp", value: formatStat(pp, 0) },
-        { key: "mods", value: mods || "NM" },
-        { key: "star_rating", value: formatStat(star_rating, 2) },
-        { key: "bpm", value: formatStat(bpm, 0) },
-        { key: "cs", value: formatStat(circle_size, 1) },
-        { key: "ar", value: formatStat(ar, 1) },
-        { key: "od", value: formatStat(od, 1) },
-        { key: "length", value: formatDuration(length_seconds) },
-        { key: "combo", value: formatCombo(max_combo) },
-      ].map(({ key, value }) => (
-        <td key={key} className="text-center recommendation-stat">
-          {value}
-        </td>
-      ))}
+      <td className="text-center recommendation-stat">{formatStat(pp, 0)}</td>
+      <td className="text-center recommendation-stat">
+        <span className={modTextClass(modLabel)}>{modLabel}</span>
+      </td>
+      <td className="text-center recommendation-stat">
+        {formatStat(star_rating, 2)}
+      </td>
+      <td className="text-center recommendation-stat">{formatStat(bpm, 0)}</td>
+      <td className="text-center recommendation-stat">
+        {formatStat(circle_size, 1)}
+      </td>
+      <td className="text-center recommendation-stat">{formatStat(ar, 1)}</td>
+      <td className="text-center recommendation-stat">{formatStat(od, 1)}</td>
+      <td className="text-center recommendation-stat">
+        {formatDuration(length_seconds)}
+      </td>
+      <td className="text-center recommendation-stat">
+        {formatCombo(max_combo)}
+      </td>
     </tr>
+  );
+});
+
+/**
+ * Single virtualized table row connected to AudioPreviewContext.
+ */
+function RecommendationRow({
+  virtualRow,
+  ...rest
+}: Readonly<RecommendationRowProps>) {
+  const {
+    activeKey,
+    loadingKey,
+    isPlaying: previewPlaying,
+    togglePreview,
+  } = useAudioPreview();
+  const previewKey = previewKeyOf(rest.recommendation);
+  const isPlaying =
+    previewKey !== undefined && activeKey === previewKey && previewPlaying;
+  const isLoading = previewKey !== undefined && loadingKey === previewKey;
+
+  return (
+    <MemoizedRecommendationRow
+      {...rest}
+      rowIndex={virtualRow.index}
+      isPlaying={isPlaying}
+      isLoading={isLoading}
+      onTogglePreview={togglePreview}
+    />
   );
 }
 

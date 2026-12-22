@@ -39,15 +39,15 @@ export interface CandidateFiltersProps {
  */
 function CandidateFilters({ settings, updateSetting }: Readonly<CandidateFiltersProps>) {
   return (
-    <Card className="mb-4">
-      <Card.Header>
-        <strong>Candidate Filters</strong>
+    <Card className="mb-0">
+      <Card.Header className="py-2">
+        <strong className="small">Candidate Filters</strong>
       </Card.Header>
-      <Card.Body className="candidate-filters-body">
+      <Card.Body className="candidate-filters-body py-3">
         <div className="candidate-filters-grid">
           {RANGE_FILTERS.map(([name, label]) => (
             <div key={name}>
-              <div className="d-flex gap-3">
+              <div className="d-flex gap-2">
                 {(["min", "max"] as const).map((bound) => {
                   const key = `${bound}_${name}` as const;
 

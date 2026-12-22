@@ -17,11 +17,12 @@
   overflow: auto;
 }
 
-/* Wide enough for all the stat columns. When the page is zoomed in, the
-   scroll container scrolls horizontally. */
+/* Wide enough for all the stat columns. Fixed table layout prevents columns
+   from jittering horizontally as virtualized rows mount and unmount. */
 .recommendation-table {
   width: 100%;
   min-width: 850px;
+  table-layout: fixed;
 }
 
 .recommendation-main-cell {
@@ -63,6 +64,45 @@
   transition: opacity 180ms ease, transform 180ms ease;
 }
 
+.recommendation-row.is-playing > td {
+  --bs-table-bg-state: var(--bs-table-active-bg);
+}
+
+.recommendation-row.is-playing > td:first-child {
+  box-shadow:
+    inset 3px 0 0 var(--bs-primary),
+    inset 0 0 0 9999px var(--bs-table-bg-state);
+}
+
+.recommendation-stat {
+  font-variant-numeric: tabular-nums;
+}
+
+.recommendation-body-wrap {
+  min-height: 0;
+}
+
+.recommendation-scroll-top-btn {
+  position: absolute;
+  top: 2.6rem;
+  right: 1rem;
+  z-index: 1025;
+  opacity: 0.9;
+  transition: opacity 0.15s ease;
+}
+
+.recommendation-scroll-top-btn:hover,
+.recommendation-scroll-top-btn:focus-visible {
+  opacity: 1;
+}
+
+@media (max-width: 899.98px) {
+  .recommendation-scroll-top-btn {
+    top: 0.5rem;
+    right: 0.5rem;
+  }
+}
+
 .recommendation-row.is-dismissing {
   opacity: 0;
   transform: translateX(-10px);
@@ -95,6 +135,7 @@
 
 .recommendation-mobile-stats {
   display: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .recommendation-attribution-wrap {
@@ -134,8 +175,10 @@
 
   .recommendation-table {
     min-width: 0;
+    table-layout: auto;
   }
 
+  .recommendation-table colgroup,
   .recommendation-table thead,
   .recommendation-table td.recommendation-stat {
     display: none;

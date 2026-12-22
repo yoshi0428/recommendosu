@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Button, Modal } from "react-bootstrap";
-import { BookmarkPlus } from "react-bootstrap-icons";
+import { Button, Modal, Nav, Tab } from "react-bootstrap";
+import { BookmarkPlus, Check2, Link45deg } from "react-bootstrap-icons";
 
 import type { SavePresetResult } from "../../hooks/useFilterPresets";
 import type {
@@ -14,6 +14,7 @@ import CandidateFilters from "../CandidateFilters";
 import DifficultyProfile from "../DifficultyProfile";
 import ScoringOptions from "../ScoringOptions";
 import PresetSaveControl from "./PresetSaveControl";
+import "./RecommendationSettingsModal.css";
 
 export interface RecommendationSettingsModalProps {
   settings: RecommendationSettings;
@@ -22,6 +23,7 @@ export interface RecommendationSettingsModalProps {
   onRunRecommendations: () => void | Promise<void>;
   onCancelRecommendations?: () => void | Promise<void>;
   onSavePreset?: (name: string) => SavePresetResult;
+  onCopyFilterLink?: () => void;
   loading: boolean;
 }
 
@@ -36,15 +38,16 @@ function RecommendationSettingsModal({
   onRunRecommendations,
   onCancelRecommendations,
   onSavePreset,
+  onCopyFilterLink,
   loading,
 }: Readonly<RecommendationSettingsModalProps>) {
   const [show, setShow] = useState(false);
+  const [activeTab, setActiveTab] = useState<"filters" | "tuning">("filters");
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const handleClose = () => {
     setShow(false);
   };
-
-  const footerButtonStyle = { minWidth: "min(160px, 40vw)" };
 
   return (
     <>
@@ -66,65 +69,130 @@ function RecommendationSettingsModal({
         fullscreen="sm-down"
         scrollable
         centered
+        dialogClassName="settings-modal"
       >
-        <Modal.Header closeButton>
-          <Modal.Title>Recommendation Settings</Modal.Title>
+        <Modal.Header closeButton className="py-2 px-3">
+          <Modal.Title as="h5" className="mb-0">
+            Recommendation Settings
+          </Modal.Title>
         </Modal.Header>
 
-        <Modal.Body>
-          <BasicOptions settings={settings} updateSetting={updateSetting} />
+        <Tab.Container
+          activeKey={activeTab}
+          onSelect={(key) => {
+            if (key === "filters" || key === "tuning") {
+              setActiveTab(key);
+            }
+          }}
+        >
+          <div className="border-bottom px-3 pt-2">
+            <Nav variant="tabs" className="border-bottom-0">
+              <Nav.Item>
+                <Nav.Link eventKey="filters" className="py-2 small fw-semibold">
+                  Filters &amp; Mods
+                </Nav.Link>
+              </Nav.Item>
+              <Nav.Item>
+                <Nav.Link eventKey="tuning" className="py-2 small fw-semibold">
+                  Scoring &amp; Tuning
+                </Nav.Link>
+              </Nav.Item>
+            </Nav>
+          </div>
 
-          <ModOptions settings={settings} updateSetting={updateSetting} />
+          <Modal.Body className="p-3">
+            <Tab.Content>
+              <Tab.Pane eventKey="filters">
+                <BasicOptions
+                  settings={settings}
+                  updateSetting={updateSetting}
+                />
 
-          <CandidateFilters settings={settings} updateSetting={updateSetting} />
+                <ModOptions settings={settings} updateSetting={updateSetting} />
 
-          <DifficultyProfile
-            settings={settings}
-            updateNestedSetting={updateNestedSetting}
-          />
+                <CandidateFilters
+                  settings={settings}
+                  updateSetting={updateSetting}
+                />
+              </Tab.Pane>
 
-          <ScoringOptions settings={settings} updateSetting={updateSetting} />
-        </Modal.Body>
+              <Tab.Pane eventKey="tuning">
+                <DifficultyProfile
+                  settings={settings}
+                  updateNestedSetting={updateNestedSetting}
+                />
 
-        <Modal.Footer className="justify-content-between flex-wrap gap-2">
-          {onSavePreset ? (
-            <PresetSaveControl
-              onSave={onSavePreset}
-              triggerLabel="Save as Preset"
-              triggerIcon={<BookmarkPlus aria-hidden="true" />}
-              inputAriaLabel="Modal preset name"
-              cancelAriaLabel="Cancel saving preset in modal"
-              inputClassName=""
-              inputStyle={{ width: "11rem" }}
-              stopEscapePropagation
-              showSavedNotice
-            />
-          ) : (
-            <div />
-          )}
+                <ScoringOptions
+                  settings={settings}
+                  updateSetting={updateSetting}
+                />
+              </Tab.Pane>
+            </Tab.Content>
+          </Modal.Body>
+        </Tab.Container>
 
-          <div className="d-flex gap-2 justify-content-center">
-            <Button
-              variant="secondary"
-              onClick={handleClose}
-              style={footerButtonStyle}
-            >
+        <Modal.Footer className="justify-content-between flex-wrap gap-2 py-2 px-3">
+          <div className="d-flex align-items-center flex-wrap gap-2">
+            {onSavePreset && (
+              <PresetSaveControl
+                onSave={onSavePreset}
+                triggerLabel="Save as Preset"
+                triggerIcon={<BookmarkPlus aria-hidden="true" />}
+                triggerSize="sm"
+                inputAriaLabel="Modal preset name"
+                cancelAriaLabel="Cancel saving preset in modal"
+                inputClassName=""
+                inputStyle={{ width: "11rem" }}
+                stopEscapePropagation
+                showSavedNotice
+              />
+            )}
+            {onCopyFilterLink && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline-secondary"
+                className="d-inline-flex align-items-center gap-1"
+                title="Copy shareable link with these filters"
+                onClick={() => {
+                  onCopyFilterLink();
+                  setCopiedLink(true);
+                  setTimeout(() => setCopiedLink(false), 1500);
+                }}
+              >
+                {copiedLink ? (
+                  <>
+                    <Check2 size={15} aria-hidden="true" />
+                    <span>Link Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Link45deg size={16} aria-hidden="true" />
+                    <span>Share Filters</span>
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
+
+          <div className="d-flex gap-2 justify-content-end ms-auto">
+            <Button variant="secondary" size="sm" onClick={handleClose}>
               Close
             </Button>
 
             {loading ? (
               <Button
                 variant="outline-danger"
+                size="sm"
                 onClick={onCancelRecommendations}
-                style={footerButtonStyle}
               >
                 Cancel Request
               </Button>
             ) : (
               <Button
                 variant="primary"
+                size="sm"
                 onClick={onRunRecommendations}
-                style={footerButtonStyle}
               >
                 Run Recommender
               </Button>

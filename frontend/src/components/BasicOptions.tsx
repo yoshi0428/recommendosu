@@ -1,40 +1,47 @@
-import { Card, Col, Form, Row } from "react-bootstrap";
-import { useState } from "react";
+import { Button, Card, Form } from "react-bootstrap";
+import { useEffect, useState } from "react";
+import { clearDismissedMaps, getDismissedCount } from "../api/client";
 import type {
   BeatmapStatus,
   RecommendationSettings,
   UpdateSettingFn,
 } from "../types/recommendation";
+import "./BasicOptions.css";
 
 // The years that have ranked maps (MIN_BEATMAP_YEAR / maxBeatmapYear() in
 // shared/.../Mods.java).
 const MIN_YEAR = 2007;
 const MAX_YEAR = Math.max(2026, new Date().getUTCFullYear());
 
-type SelectFieldConfig =
-  | {
-      id: string;
-      label: string;
-      key: "exclude_already_played" | "exclude_recent_plays";
-      boolean: true;
-      fallback: boolean;
-      options: ReadonlyArray<readonly [string, string]>;
-    }
-  | {
-      id: string;
-      label: string;
-      key: "beatmap_status";
-      boolean?: false;
-      fallback: BeatmapStatus;
-      options: ReadonlyArray<readonly [BeatmapStatus, string]>;
-    };
+interface ExclusionFieldConfig {
+  id: string;
+  label: string;
+  key: "exclude_already_played" | "exclude_dismissed" | "exclude_recent_plays";
+  fallback: boolean;
+  options: ReadonlyArray<readonly [string, string]>;
+}
 
-const SELECT_FIELDS: readonly SelectFieldConfig[] = [
+const STATUS_OPTIONS: ReadonlyArray<readonly [BeatmapStatus, string]> = [
+  ["all", "All"],
+  ["ranked", "Ranked"],
+  ["loved", "Loved"],
+];
+
+const EXCLUSION_FIELDS: readonly ExclusionFieldConfig[] = [
   {
     id: "exclude-already-played",
     label: "Already Played",
     key: "exclude_already_played",
-    boolean: true,
+    fallback: true,
+    options: [
+      ["true", "Exclude"],
+      ["false", "Include"],
+    ],
+  },
+  {
+    id: "exclude-dismissed",
+    label: "Dismissed Maps",
+    key: "exclude_dismissed",
     fallback: true,
     options: [
       ["true", "Exclude"],
@@ -45,22 +52,10 @@ const SELECT_FIELDS: readonly SelectFieldConfig[] = [
     id: "exclude-recent-plays",
     label: "Recent Plays",
     key: "exclude_recent_plays",
-    boolean: true,
     fallback: false,
     options: [
       ["false", "Include"],
       ["true", "Exclude"],
-    ],
-  },
-  {
-    id: "beatmap-status",
-    label: "Map Status",
-    key: "beatmap_status",
-    fallback: "all",
-    options: [
-      ["all", "All"],
-      ["ranked", "Ranked"],
-      ["loved", "Loved"],
     ],
   },
 ];
@@ -111,6 +106,7 @@ function YearInput({
       </Form.Label>
       <Form.Control
         id={id}
+        size="sm"
         type="text"
         inputMode="numeric"
         maxLength={4}
@@ -132,99 +128,181 @@ export interface BasicOptionsProps {
  * Settings card for player ID, played/recent/status filters, and beatmap year range.
  */
 function BasicOptions({ settings, updateSetting }: Readonly<BasicOptionsProps>) {
+  const [dismissedCount, setDismissedCount] = useState<number | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [clearingDismissed, setClearingDismissed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getDismissedCount()
+      .then((res) => {
+        if (active && typeof res?.count === "number") {
+          setDismissedCount(res.count);
+        }
+      })
+      .catch(() => {
+        // Ignore when running in tests or unauthenticated harness.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleResetDismissed = async () => {
+    setClearingDismissed(true);
+    try {
+      await clearDismissedMaps();
+      setDismissedCount(0);
+      setConfirmReset(false);
+    } catch {
+      // Leave count intact on error.
+    } finally {
+      setClearingDismissed(false);
+    }
+  };
+
   return (
-    <Card className="mb-4">
-      <Card.Header>
-        <strong>Basic Options</strong>
+    <Card className="mb-3">
+      <Card.Header className="py-2">
+        <strong className="small">Basic Options</strong>
       </Card.Header>
 
-      <Card.Body>
-        <Row className="g-3">
-          <Col xl={2}>
-            <Form.Group controlId="player-id">
-              <Form.Label>Player ID</Form.Label>
+      <Card.Body className="basic-options-body py-3">
+        <div className="basic-options-grid">
+          <Form.Group controlId="player-id" className="basic-options-span-mobile">
+            <Form.Label className="small mb-1 text-nowrap">Player ID</Form.Label>
 
-              <Form.Control
-                type="number"
-                min={1}
-                step={1}
-                maxLength={20}
-                value={settings.player_id ?? ""}
-                onChange={(event) => {
-                  const val = event.target.value;
-                  if (val === "") {
-                    updateSetting("player_id", null);
-                  } else if (val.length <= 20) {
-                    const parsed = Number.parseInt(val, 10);
-                    updateSetting(
-                      "player_id",
-                      Math.max(1, Number.isNaN(parsed) ? 1 : parsed)
-                    );
-                  }
-                }}
-              />
+            <Form.Control
+              size="sm"
+              type="number"
+              min={1}
+              step={1}
+              maxLength={20}
+              placeholder="Your ID"
+              value={settings.player_id ?? ""}
+              onChange={(event) => {
+                const val = event.target.value;
+                if (val === "") {
+                  updateSetting("player_id", null);
+                } else if (val.length <= 20) {
+                  const parsed = Number.parseInt(val, 10);
+                  updateSetting(
+                    "player_id",
+                    Math.max(1, Number.isNaN(parsed) ? 1 : parsed)
+                  );
+                }
+              }}
+            />
+          </Form.Group>
 
-              <Form.Text className="text-muted">Defaults to your ID.</Form.Text>
+          <Form.Group controlId="beatmap-status">
+            <Form.Label className="small mb-1 text-nowrap">
+              Map Status
+            </Form.Label>
+            <Form.Select
+              size="sm"
+              value={String(settings.beatmap_status ?? "all")}
+              onChange={(e) =>
+                updateSetting("beatmap_status", e.target.value as BeatmapStatus)
+              }
+            >
+              {STATUS_OPTIONS.map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </Form.Select>
+          </Form.Group>
+
+          {EXCLUSION_FIELDS.map((field) => (
+            <Form.Group controlId={field.id} key={field.key}>
+              <Form.Label className="small mb-1 text-nowrap">
+                {field.label}
+              </Form.Label>
+              <Form.Select
+                size="sm"
+                value={String(settings[field.key] ?? field.fallback)}
+                onChange={(e) =>
+                  updateSetting(field.key, e.target.value === "true")
+                }
+              >
+                {field.options.map(([value, text]) => (
+                  <option key={value} value={value}>
+                    {text}
+                  </option>
+                ))}
+              </Form.Select>
             </Form.Group>
-          </Col>
-
-          {SELECT_FIELDS.map((field) => (
-            <Col xl={2} key={field.key}>
-              <Form.Group controlId={field.id}>
-                <Form.Label>{field.label}</Form.Label>
-                <Form.Select
-                  value={String(settings[field.key] ?? field.fallback)}
-                  onChange={(e) => {
-                    if (field.boolean) {
-                      updateSetting(field.key, e.target.value === "true");
-                    } else {
-                      updateSetting(field.key, e.target.value as BeatmapStatus);
-                    }
-                  }}
-                >
-                  {field.options.map(([value, text]) => (
-                    <option key={value} value={value}>
-                      {text}
-                    </option>
-                  ))}
-                </Form.Select>
-              </Form.Group>
-            </Col>
           ))}
 
-          <Col xl={4}>
-            <Form.Group>
-              <Form.Label as="div">Year range</Form.Label>
+          <Form.Group className="basic-options-span-mobile">
+            <Form.Label as="div" className="small mb-1 text-nowrap">
+              Year range{" "}
+              <span className="text-body-secondary">
+                ({MIN_YEAR}–{MAX_YEAR})
+              </span>
+            </Form.Label>
 
-              <div className="d-flex gap-2">
-                <YearInput
-                  key={`min-${settings.min_year ?? ""}`}
-                  id="min-year"
-                  label="From year"
-                  placeholder="From"
-                  value={settings.min_year}
-                  min={MIN_YEAR}
-                  max={settings.max_year ?? MAX_YEAR}
-                  onCommit={(year) => updateSetting("min_year", year)}
-                />
-                <YearInput
-                  key={`max-${settings.max_year ?? ""}`}
-                  id="max-year"
-                  label="To year"
-                  placeholder="To"
-                  value={settings.max_year}
-                  min={settings.min_year ?? MIN_YEAR}
-                  max={MAX_YEAR}
-                  onCommit={(year) => updateSetting("max_year", year)}
-                />
-              </div>
+            <div className="d-flex gap-2">
+              <YearInput
+                key={`min-${settings.min_year ?? ""}`}
+                id="min-year"
+                label="From year"
+                placeholder="From"
+                value={settings.min_year}
+                min={MIN_YEAR}
+                max={settings.max_year ?? MAX_YEAR}
+                onCommit={(year) => updateSetting("min_year", year)}
+              />
+              <YearInput
+                key={`max-${settings.max_year ?? ""}`}
+                id="max-year"
+                label="To year"
+                placeholder="To"
+                value={settings.max_year}
+                min={settings.min_year ?? MIN_YEAR}
+                max={MAX_YEAR}
+                onCommit={(year) => updateSetting("max_year", year)}
+              />
+            </div>
+          </Form.Group>
+        </div>
 
-              <Form.Text className="text-muted">
-                Lower/upper bounds default to {MIN_YEAR}/{MAX_YEAR}
-              </Form.Text>
-            </Form.Group>
-          </Col>
-        </Row>
+        {dismissedCount != null && dismissedCount > 0 && (
+          <div className="d-flex align-items-center gap-2 mt-3 pt-2 border-top border-secondary-subtle small text-muted">
+            <span>
+              Dismissed maps: <strong className="text-body">{dismissedCount}</strong>
+            </span>
+            {confirmReset ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline-danger"
+                  disabled={clearingDismissed}
+                  onClick={() => void handleResetDismissed()}
+                >
+                  {clearingDismissed ? "Resetting..." : "Confirm reset"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline-secondary"
+                  disabled={clearingDismissed}
+                  onClick={() => setConfirmReset(false)}
+                >
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline-secondary"
+                onClick={() => setConfirmReset(true)}
+              >
+                Reset dismissed
+              </Button>
+            )}
+          </div>
+        )}
       </Card.Body>
     </Card>
   );

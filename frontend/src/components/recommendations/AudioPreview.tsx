@@ -310,8 +310,15 @@ export function AudioPreviewProvider({
 
   // During a load, "Previous" and "Next" start from the row that loads. Thus
   // each quick click on "Next" moves one more row down the list.
-  const previous = neighbour(playlist, preview.key, -1);
-  const next = neighbour(playlist, preview.key, 1);
+  // Memoized so timeupdate ticks (~4x/sec) do not re-scan the full sparse playlist.
+  const previous = useMemo(
+    () => neighbour(playlist, preview.key, -1),
+    [playlist, preview.key]
+  );
+  const next = useMemo(
+    () => neighbour(playlist, preview.key, 1),
+    [playlist, preview.key]
+  );
   const playRow = (row: Recommendation | null) => {
     if (row) {
       void togglePreview(row);
