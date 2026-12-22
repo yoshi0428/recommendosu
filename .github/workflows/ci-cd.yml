@@ -20,9 +20,46 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect Changed Modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      java: ${{ steps.filter.outputs.java }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      python: ${{ steps.filter.outputs.python }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            java:
+              - 'pom.xml'
+              - 'shared/**'
+              - 'backend/**'
+              - 'bot/**'
+              - '.github/workflows/ci-cd.yml'
+            frontend:
+              - 'frontend/**'
+              - 'nginx/nginx.frontend.conf'
+              - '.github/workflows/ci-cd.yml'
+            python:
+              - 'classifier/**'
+              - 'catalog/db_setup/**'
+              - 'catalog/data/**'
+              - 'catalog/tests/**'
+              - 'requirements*.txt'
+              - 'pytest.ini'
+              - '.github/workflows/ci-cd.yml'
+
   backend-and-bot:
     name: Java Backend & Bot Tests
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.java == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -37,8 +74,11 @@ jobs:
         run: mvn -B test
 
   frontend:
-    name: Frontend Lint, Test & Build
+    name: Frontend Lint, Typecheck, Test & Build
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -58,6 +98,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Typecheck
+        run: npx tsc --noEmit
+
       - name: Run unit tests
         run: npm test
 
@@ -66,7 +109,10 @@ jobs:
 
   python:
     name: Python Classifier & Catalog Tests
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -90,11 +136,15 @@ jobs:
 
   deploy:
     name: Deploy to Production VPS
-    needs: [backend-and-bot, frontend, python]
+    needs: [changes, backend-and-bot, frontend, python]
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      always() &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: production
     steps:
       - name: Validate deployment secrets
@@ -146,19 +196,33 @@ jobs:
           PORT="${VPS_SSH_PORT:-22}"
           APP_DIR="${VPS_APP_DIR:-~/recommendosu}"
 
-          ssh -i ~/.ssh/deploy_key -p "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+          ssh -i ~/.ssh/deploy_key -p "$PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
             "${VPS_SSH_USER}@${VPS_IP_ADDRESS}" \
             "APP_DIR=${APP_DIR} FORCE_REBUILD=${FORCE_REBUILD} bash -se" << 'EOF'
           set -euo pipefail
 
           cd "${APP_DIR/#\~/$HOME}"
 
-          OLD_SHA=$(git rev-parse HEAD)
+          DEPLOY_STATE_FILE=".last_deployed_sha"
+          PREV_HEAD=$(git rev-parse HEAD)
+          OLD_SHA="$PREV_HEAD"
+          if [ -f "$DEPLOY_STATE_FILE" ]; then
+            RECORDED_SHA=$(tr -d '[:space:]' < "$DEPLOY_STATE_FILE")
+            if [ -n "$RECORDED_SHA" ] && git cat-file -e "${RECORDED_SHA}^{commit}" 2>/dev/null; then
+              OLD_SHA="$RECORDED_SHA"
+            fi
+          fi
+
           git fetch origin main
           git pull --ff-only origin main
           NEW_SHA=$(git rev-parse HEAD)
 
-          echo "Updated $OLD_SHA -> $NEW_SHA"
+          echo "Deploying $OLD_SHA -> $NEW_SHA (previous HEAD: $PREV_HEAD)"
 
           export HOST_UID=$(id -u)
           export HOST_GID=$(id -g)
@@ -201,6 +265,7 @@ jobs:
 
           if [ "${#WEB_SERVICES[@]}" -eq 0 ] && ! $NEED_BOT && ! $NEED_NGINX_RECREATE && ! $NEED_NGINX_RELOAD; then
             echo "No production service files changed; skipping container rebuild."
+            printf '%s\n' "$NEW_SHA" > "$DEPLOY_STATE_FILE"
             exit 0
           fi
 
@@ -249,6 +314,19 @@ jobs:
               $DC exec -T nginx nginx -s reload
             fi
           fi
+
+          # End-to-end smoke check through nginx -> backend.
+          if command -v curl >/dev/null 2>&1; then
+            curl -fsS --max-time 5 -k --resolve recommendosu.com:443:127.0.0.1 https://recommendosu.com/health >/dev/null
+            echo "End-to-end health smoke check passed."
+          fi
+
+          # Record deployed SHA only after all health and smoke checks succeed.
+          printf '%s\n' "$NEW_SHA" > "$DEPLOY_STATE_FILE"
+
+          # Reclaim dangling image layers and excess build cache on the VPS.
+          docker image prune -f >/dev/null 2>&1 || true
+          docker builder prune -f --keep-storage=4GB >/dev/null 2>&1 || true
 
           $DC --profile bot ps
           EOF
