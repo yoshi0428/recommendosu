@@ -1,11 +1,11 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.BeatmapSearchIndex;
-import com.recommendosu.backend.core.RecommenderService;
-import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.repository.PlayedBeatmapRepository;
-import com.recommendosu.backend.repository.ScoreRepository;
-import com.recommendosu.backend.repository.SqliteStore;
+import com.recommendosu.backend.catalog.BeatmapSearchIndex;
+import com.recommendosu.backend.recommend.RecommenderService;
+import com.recommendosu.backend.catalog.VariantTable;
+import com.recommendosu.backend.player.PlayedBeatmapRepository;
+import com.recommendosu.backend.player.ScoreRepository;
+import com.recommendosu.backend.persistence.SqliteStore;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationSettings;
 import org.slf4j.Logger;

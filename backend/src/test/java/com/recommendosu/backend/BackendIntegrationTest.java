@@ -1,8 +1,8 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.repository.ScoreRepository;
-import com.recommendosu.backend.repository.SessionTokenRepository;
+import com.recommendosu.backend.catalog.VariantTable;
+import com.recommendosu.backend.player.ScoreRepository;
+import com.recommendosu.backend.auth.SessionTokenRepository;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.AuthMeResponse;
 import com.recommendosu.shared.dto.BotClassifyResponse;

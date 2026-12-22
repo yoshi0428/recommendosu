@@ -1,14 +1,14 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.FeedbackService;
-import com.recommendosu.backend.core.PlayedMapsSyncWorker;
-import com.recommendosu.backend.core.ScoreCollector;
-import com.recommendosu.backend.core.VariantTable;
+import com.recommendosu.backend.feedback.FeedbackService;
+import com.recommendosu.backend.player.PlayedMapsSyncWorker;
+import com.recommendosu.backend.player.ScoreCollector;
+import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.RateLimiter;
-import com.recommendosu.backend.repository.PlayedBeatmapRepository;
-import com.recommendosu.backend.repository.ScoreRepository;
-import com.recommendosu.backend.repository.SqliteStore;
+import com.recommendosu.backend.player.PlayedBeatmapRepository;
+import com.recommendosu.backend.player.ScoreRepository;
+import com.recommendosu.backend.persistence.SqliteStore;
 import com.recommendosu.shared.dto.FeedbackEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

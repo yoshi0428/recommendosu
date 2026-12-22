@@ -1,11 +1,11 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.ClassifierInfluence;
-import com.recommendosu.backend.core.ContentSimilarity;
-import com.recommendosu.backend.core.ModPreferences;
-import com.recommendosu.backend.core.VariantRanking;
-import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.repository.ScoreRepository;
+import com.recommendosu.backend.recommend.ClassifierInfluence;
+import com.recommendosu.backend.recommend.ContentSimilarity;
+import com.recommendosu.backend.recommend.ModPreferences;
+import com.recommendosu.backend.recommend.VariantRanking;
+import com.recommendosu.backend.catalog.VariantTable;
+import com.recommendosu.backend.player.ScoreRepository;
 import com.recommendosu.shared.ScoringDefaults;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationConfig;
