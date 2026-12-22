@@ -1,14 +1,14 @@
 package com.recommendosu.backend;
 
 import com.recommendosu.backend.auth.OsuOAuthService;
-import com.recommendosu.backend.cache.ResultCache;
+import com.recommendosu.backend.recommend.ResultCache;
 import com.recommendosu.backend.config.RecommendOsuProperties;
-import com.recommendosu.backend.core.BeatmapSearchIndex;
-import com.recommendosu.backend.core.RecommenderService;
-import com.recommendosu.backend.core.VariantTable;
+import com.recommendosu.backend.catalog.BeatmapSearchIndex;
+import com.recommendosu.backend.recommend.RecommenderService;
+import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
-import com.recommendosu.backend.repository.SessionTokenRepository;
-import com.recommendosu.backend.repository.SqliteStore;
+import com.recommendosu.backend.auth.SessionTokenRepository;
+import com.recommendosu.backend.persistence.SqliteStore;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

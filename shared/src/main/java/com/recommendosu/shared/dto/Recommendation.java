@@ -41,6 +41,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  */
 @Schema(description = "Single ranked beatmap variant with mod-adjusted attributes and score breakdown")
 @JsonIgnoreProperties(ignoreUnknown = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record Recommendation(
         @Schema(description = "Numeric osu! beatmap ID", example = "129891")
         @JsonProperty("beatmap_id") String beatmapId,
@@ -103,28 +104,20 @@ public record Recommendation(
         @Schema(description = "Weighted composite score used for primary ranking")
         @JsonProperty("final_score") double finalScore,
         @Schema(description = "Numeric osu! beatmap ID of the highest-similarity matched seed play", nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @JsonProperty("matched_beatmap_id") Integer matchedBeatmapId,
         @Schema(description = "Unique osu! score ID of the highest-similarity matched seed play", nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @JsonProperty("matched_score_id") String matchedScoreId,
         @Schema(description = "Song title of the matched seed play", nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @JsonProperty("matched_beatmap_title") String matchedBeatmapTitle,
         @Schema(description = "Song artist of the matched seed play", nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @JsonProperty("matched_beatmap_artist") String matchedBeatmapArtist,
         @Schema(description = "Difficulty name of the matched seed play", nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @JsonProperty("matched_difficulty_name") String matchedDifficultyName,
         @Schema(description = "Canonical mod combination of the matched seed play", nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @JsonProperty("matched_mods") String matchedMods,
         @Schema(description = "Content similarity score to the matched seed play in [0, 1]", nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @JsonProperty("similarity_score") Double similarityScore,
-        @Schema(description = "Source of the matched seed play", allowableValues = {"TOP_PLAY", "RECENT_PLAY"}, nullable = true)
-        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @Schema(description = "Source of the matched seed play", allowableValues = {"TOP_PLAY", "RECENT_PLAY", "SEED_MAP"}, nullable = true)
         @JsonProperty("matched_source") String matchedSource
 ) {
     /** Backwards-compatible constructor omitting matched-play attribution fields. */

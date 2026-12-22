@@ -1,0 +1,7 @@
+/* Keep modal height consistent when switching between Settings tabs on tablet/desktop. */
+@media (min-width: 576px) {
+  .settings-modal .modal-body {
+    height: min(68vh, 620px);
+    overflow-y: auto;
+  }
+}

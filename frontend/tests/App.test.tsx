@@ -24,6 +24,11 @@ vi.mock("@/api/client", () => ({
   cancelRecommendation: vi.fn(async () => ({})),
   sendFeedback: vi.fn(async () => {}),
   submitFeedback: vi.fn(async () => {}),
+  getDismissedCount: vi.fn(async () => ({ count: 0 })),
+  clearDismissedMaps: vi.fn(async () => {}),
+  listRemotePresets: vi.fn(async () => []),
+  saveRemotePreset: vi.fn(async () => ({})),
+  deleteRemotePreset: vi.fn(async () => ({ deleted: true })),
 }));
 
 const getCurrentUserMock = vi.mocked(getCurrentUser);

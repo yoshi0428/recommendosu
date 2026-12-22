@@ -29,21 +29,20 @@ function ModOptions({ settings, updateSetting }: Readonly<ModOptionsProps>) {
   };
 
   return (
-    <Card className="mb-4">
-      <Card.Header>
-        <strong>Mods</strong>
-      </Card.Header>
-
-      <Card.Body>
+    <Card className="mb-3">
+      <Card.Header className="py-2 d-flex align-items-center justify-content-between gap-2">
+        <strong className="small">Mods</strong>
         <Form.Check
           type="switch"
           id="exact-mods"
           label="Exact combination"
           checked={exactMods}
           onChange={(event) => handleExactModsChange(event.target.checked)}
-          className="mb-3"
+          className="mb-0 small"
         />
+      </Card.Header>
 
+      <Card.Body className="py-3">
         <div className="mod-options-checks">
           <ModCheckboxes
             settings={settings}

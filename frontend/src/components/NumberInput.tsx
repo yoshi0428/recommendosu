@@ -29,8 +29,9 @@ function NumberInput<TEmpty extends number | null = number>({
 
   return (
     <Form.Group controlId={id} className={className} style={style}>
-      <Form.Label className={labelClassName}>{label}</Form.Label>
+      <Form.Label className={labelClassName ?? "small mb-1"}>{label}</Form.Label>
       <Form.Control
+        size="sm"
         type="number"
         value={value ?? ""}
         step={step}

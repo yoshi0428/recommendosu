@@ -1,7 +1,7 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.ModPreferences;
-import com.recommendosu.backend.repository.ScoreRepository;
+import com.recommendosu.backend.recommend.ModPreferences;
+import com.recommendosu.backend.player.ScoreRepository;
 import com.recommendosu.shared.Mods;
 import org.junit.jupiter.api.Test;
 

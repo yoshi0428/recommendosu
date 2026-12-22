@@ -52,6 +52,7 @@ export interface CoreRecommendationFilters {
 
 export interface OptionalRecommendationFilters {
   exclude_already_played: boolean;
+  exclude_dismissed: boolean;
   exclude_recent_plays: boolean;
   exact_mods: boolean;
   min_cs: number | null;
@@ -70,6 +71,8 @@ export type RecommendationFilters = CoreRecommendationFilters &
 export type RecommendationSettings = CoreRecommendationFilters &
   Partial<OptionalRecommendationFilters> & {
     player_id: number | null;
+    seed_beatmap_id?: string | null;
+    seed_mods?: string | null;
   };
 
 export interface FilterPreset {
@@ -127,7 +130,24 @@ export interface Recommendation {
   matched_beatmap_artist?: string | null;
   matched_difficulty_name?: string | null;
   matched_mods?: string | null;
-  matched_source?: "TOP_PLAY" | "RECENT_PLAY" | null;
+  matched_source?: "TOP_PLAY" | "RECENT_PLAY" | "SEED_MAP" | null;
+}
+
+export interface PlayerProfile {
+  player_id: number;
+  score_count: number;
+  star_rating_mean?: number | null;
+  star_rating_std?: number | null;
+  ar_mean?: number | null;
+  ar_std?: number | null;
+  od_mean?: number | null;
+  od_std?: number | null;
+  bpm_mean?: number | null;
+  bpm_std?: number | null;
+  pp_mean?: number | null;
+  pp_std?: number | null;
+  mod_preferences?: Record<string, number>;
+  skill_preferences?: Record<string, number>;
 }
 
 export interface RecommendationPageResponse {
@@ -136,6 +156,7 @@ export interface RecommendationPageResponse {
   recommendations: Recommendation[];
   total_count: number;
   positions?: number[];
+  player_profile?: PlayerProfile | null;
 }
 
 export type FeedbackEventType =

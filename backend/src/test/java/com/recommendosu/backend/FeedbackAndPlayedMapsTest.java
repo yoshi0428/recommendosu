@@ -1,14 +1,14 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.FeedbackService;
-import com.recommendosu.backend.core.PlayedMapsSyncWorker;
-import com.recommendosu.backend.core.ScoreCollector;
-import com.recommendosu.backend.core.VariantTable;
+import com.recommendosu.backend.feedback.FeedbackService;
+import com.recommendosu.backend.player.PlayedMapsSyncWorker;
+import com.recommendosu.backend.player.ScoreCollector;
+import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.RateLimiter;
-import com.recommendosu.backend.repository.PlayedBeatmapRepository;
-import com.recommendosu.backend.repository.ScoreRepository;
-import com.recommendosu.backend.repository.SqliteStore;
+import com.recommendosu.backend.player.PlayedBeatmapRepository;
+import com.recommendosu.backend.player.ScoreRepository;
+import com.recommendosu.backend.persistence.SqliteStore;
 import com.recommendosu.shared.dto.FeedbackEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -98,12 +98,35 @@ class FeedbackAndPlayedMapsTest {
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> null);
             long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
 
-            for (String type : List.of("dismiss", "undo_dismiss")) {
-                fb.logEvent(100L, new FeedbackEvent(type, "rec1", variant10Nm, 0, 100L, 0.85));
-            }
+            fb.logEvent(100L, new FeedbackEvent("dismiss", "rec1", variant10Nm, 0, 100L, 0.85));
+            assertEquals(1, fb.countDismissed(100L));
+            assertTrue(db.feedback.loadDismissedBeatmapIds(100L).contains("10"));
+
+            // Persistent dismissal hides all mod variants of beatmap 10 on subsequent runs.
+            var service = com.recommendosu.backend.recommend.RecommenderService.offline(table, db.scores, db.playedBeatmaps, db.feedback);
+            var settings = new com.recommendosu.shared.dto.RecommendationSettings();
+            settings.playerId = 100L;
+            settings.excludeAlreadyPlayed = false;
+            var rows = service.recommendPlayerFromStoredScores(settings, null);
+            assertTrue(rows.slice(0, 100).stream().noneMatch(r -> "10".equals(r.beatmapId())));
+
+            // Setting exclude_dismissed=false includes beatmap 10 again.
+            settings.excludeDismissed = false;
+            var allRows = service.recommendPlayerFromStoredScores(settings, null);
+            assertTrue(allRows.slice(0, 100).stream().anyMatch(r -> "10".equals(r.beatmapId())));
+
+            // Undo removes dismissal.
+            fb.logEvent(100L, new FeedbackEvent("undo_dismiss", "rec1", variant10Nm, 0, 100L, 0.85));
+            assertEquals(0, fb.countDismissed(100L));
+
+            // Clear removes all dismissals.
+            fb.logEvent(100L, new FeedbackEvent("dismiss", "rec1", variant10Nm, 0, 100L, 0.85));
+            assertEquals(1, fb.countDismissed(100L));
+            fb.clearDismissed(100L);
+            assertEquals(0, fb.countDismissed(100L));
 
             int count = db.store.queryOneReadOnly("SELECT COUNT(*) FROM feedback_events", rs -> rs.getInt(1)).orElseThrow();
-            assertEquals(2, count);
+            assertEquals(3, count);
         }
     }
 

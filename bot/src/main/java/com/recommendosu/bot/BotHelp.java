@@ -112,6 +112,8 @@ public final class BotHelp {
                 new Field("Browsing and other commands", """
                         **« 10 / Previous / Next / 10 »** move through the list. Only the person who ran `/rec` can use them, and they stop working after 10 minutes without a click.
                         `/classify index: 12`: what #12 of your last `/rec` mostly tests (aim, streams, alt, tech, or speed & stamina). Also takes a beatmap link.
+                        `/profile`: your inferred comfort zone, top mods, and NM1–NM5 skill breakdown.
+                        `/similar beatmap: <link>` (or `index: 3`): find maps similar to a specific beatmap.
                         `/link username: peppy`: use this account for `/rec` by default. `/unlink` removes it.
                         `/changelog`: what's new on the website and in the bot.""".strip())
         );

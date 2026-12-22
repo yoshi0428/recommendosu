@@ -1,27 +1,27 @@
 package com.recommendosu.backend;
 
 import com.recommendosu.backend.auth.OsuOAuthService;
-import com.recommendosu.backend.cache.ResultCache;
+import com.recommendosu.backend.recommend.ResultCache;
 import com.recommendosu.backend.config.RecommendOsuProperties;
-import com.recommendosu.backend.controller.ApiHttpException;
-import com.recommendosu.backend.controller.AuthController;
-import com.recommendosu.backend.controller.AuthenticatedPlayer;
-import com.recommendosu.backend.controller.BotController;
-import com.recommendosu.backend.controller.GlobalExceptionHandler;
-import com.recommendosu.backend.controller.RecommendController;
-import com.recommendosu.backend.core.ContentSimilarity;
-import com.recommendosu.backend.core.FeedbackService;
-import com.recommendosu.backend.core.RecommenderService;
-import com.recommendosu.backend.core.ScoreCollector;
-import com.recommendosu.backend.core.VariantTable;
+import com.recommendosu.backend.web.ApiHttpException;
+import com.recommendosu.backend.auth.AuthController;
+import com.recommendosu.backend.auth.AuthenticatedPlayer;
+import com.recommendosu.backend.bot.BotController;
+import com.recommendosu.backend.web.GlobalExceptionHandler;
+import com.recommendosu.backend.recommend.RecommendController;
+import com.recommendosu.backend.recommend.ContentSimilarity;
+import com.recommendosu.backend.feedback.FeedbackService;
+import com.recommendosu.backend.recommend.RecommenderService;
+import com.recommendosu.backend.player.ScoreCollector;
+import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
 import com.recommendosu.backend.osu.RateLimiter;
-import com.recommendosu.backend.repository.DiscordLinkRepository;
-import com.recommendosu.backend.repository.DiscordPresetRepository;
-import com.recommendosu.backend.repository.FeedbackRepository;
-import com.recommendosu.backend.repository.SessionTokenRepository;
-import com.recommendosu.backend.repository.SqliteStore;
+import com.recommendosu.backend.bot.DiscordLinkRepository;
+import com.recommendosu.backend.bot.DiscordPresetRepository;
+import com.recommendosu.backend.feedback.FeedbackRepository;
+import com.recommendosu.backend.auth.SessionTokenRepository;
+import com.recommendosu.backend.persistence.SqliteStore;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.BotPlayerResponse;
 import com.recommendosu.shared.dto.BotPresetResponse;
@@ -102,7 +102,7 @@ class ControllerAuthAndApiEdgeCasesTest {
         when(apiFactory.forApplication()).thenReturn(appClient);
         RecommendOsuProperties props = testProps("id", "secret", "http://cb", false);
 
-        RecommendController ctrl = new RecommendController(recService, feedbackService, resultCache, apiFactory, props);
+        RecommendController ctrl = new RecommendController(recService, resultCache, apiFactory, props);
         AuthenticatedPlayer player = new AuthenticatedPlayer(42L, "sess-1");
 
         // Missing/blank X-Recommendation-Id
@@ -111,7 +111,7 @@ class ControllerAuthAndApiEdgeCasesTest {
 
         // Cancelled mid-flight -> 204 with X-Recommendation-Cancelled: true
         when(recService.registerCancellation("rec-cancel")).thenReturn(new AtomicBoolean(false));
-        when(recService.recommendPlayer(any(), eq("sess-1"), eq(42L), eq(false), any(), eq(true)))
+        when(recService.recommendPlayerWithProfile(any(), eq("sess-1"), eq(42L), eq(false), any(), eq(true)))
                 .thenThrow(new ContentSimilarity.CancellationException());
         ResponseEntity<RecommendationResponse> cancelled = ctrl.recommend(player, null, "rec-cancel");
         assertEquals(HttpStatus.NO_CONTENT, cancelled.getStatusCode());

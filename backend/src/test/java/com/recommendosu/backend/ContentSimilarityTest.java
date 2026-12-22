@@ -1,8 +1,8 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.ContentSimilarity;
-import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.repository.ScoreRepository;
+import com.recommendosu.backend.recommend.ContentSimilarity;
+import com.recommendosu.backend.catalog.VariantTable;
+import com.recommendosu.backend.player.ScoreRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

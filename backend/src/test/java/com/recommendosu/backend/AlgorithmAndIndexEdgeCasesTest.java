@@ -1,12 +1,12 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.core.AbilityMath;
-import com.recommendosu.backend.core.BeatmapSearchIndex;
-import com.recommendosu.backend.core.ClassifierInfluence;
-import com.recommendosu.backend.core.ContentSimilarity;
-import com.recommendosu.backend.core.VariantRanking;
-import com.recommendosu.backend.core.VariantTable;
-import com.recommendosu.backend.repository.ScoreRepository;
+import com.recommendosu.backend.recommend.AbilityMath;
+import com.recommendosu.backend.catalog.BeatmapSearchIndex;
+import com.recommendosu.backend.recommend.ClassifierInfluence;
+import com.recommendosu.backend.recommend.ContentSimilarity;
+import com.recommendosu.backend.recommend.VariantRanking;
+import com.recommendosu.backend.catalog.VariantTable;
+import com.recommendosu.backend.player.ScoreRepository;
 import com.recommendosu.shared.dto.RecommendationSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

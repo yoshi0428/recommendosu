@@ -1,7 +1,14 @@
-/* On desktop (>= 992px), unwrap the filter wrapper so range inputs, mod
-   checkboxes, and action buttons stay siblings inside the header form. */
+/* On desktop (>= 992px), unwrap the filter wrapper so range inputs and mod
+   checkboxes stay on the first row while the action buttons sit centered below them. */
 .site-header-filters {
   display: contents;
+}
+
+@media (min-width: 992px) {
+  .site-header-actions {
+    flex: 0 0 100%;
+    justify-content: center;
+  }
 }
 
 /* Below desktop (< 992px, covering both tablet and mobile): unwrap the middle

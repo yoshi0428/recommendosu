@@ -1,5 +1,6 @@
 // Tests for pages/RecommendationsPage.tsx: running and cancelling a request.
 
+import { StrictMode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +29,11 @@ vi.mock("@/api/client", () => ({
   cancelRecommendation: vi.fn(async () => ({})),
   sendFeedback: vi.fn(async () => {}),
   submitFeedback: vi.fn(async () => {}),
+  getDismissedCount: vi.fn(async () => ({ count: 0 })),
+  clearDismissedMaps: vi.fn(async () => {}),
+  listRemotePresets: vi.fn(async () => []),
+  saveRemotePreset: vi.fn(async () => ({})),
+  deleteRemotePreset: vi.fn(async () => ({ deleted: true })),
 }));
 
 vi.mock("@/components/recommendations/RecommendationBody", () => ({
@@ -39,6 +45,7 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
     onFeedback,
     onDirectOpen,
     onDismiss,
+    onFindSimilar,
     dismissingIds,
     emptyMessage,
   }: RecommendationBodyProps) => {
@@ -69,7 +76,14 @@ vi.mock("@/components/recommendations/RecommendationBody", () => ({
         >
           select item
         </button>
-        <button onClick={() => onVisibleRangeChange(1000, 1050)}>
+        <button
+          onClick={() => {
+            if (loaded[0]) onFindSimilar?.(loaded[0]);
+          }}
+        >
+          find similar item
+        </button>
+        <button onClick={() => onVisibleRangeChange(250, 300)}>
           load page 2
         </button>
         {loaded.map((rec) => {
@@ -237,7 +251,7 @@ describe("RecommendationsPage", () => {
     expect(getRecommendationPageMock).toHaveBeenCalledWith(
       "rec-search",
       0,
-      1000,
+      250,
       expect.objectContaining({ query: "ralse swrd" })
     );
 
@@ -619,13 +633,13 @@ describe("RecommendationsPage", () => {
     );
     expect(screen.queryByText(/Breakdown for/)).not.toBeInTheDocument();
 
-    // Auto-hides after 2 seconds.
+    // Auto-hides after 6 seconds.
     vi.useFakeTimers();
     try {
       fireEvent.click(screen.getByText("select item"));
       expect(screen.getByText(/Breakdown for/)).toBeInTheDocument();
       act(() => {
-        vi.advanceTimersByTime(2000);
+        vi.advanceTimersByTime(6000);
       });
       expect(screen.queryByText(/Breakdown for/)).not.toBeInTheDocument();
     } finally {
@@ -798,5 +812,151 @@ describe("RecommendationsPage", () => {
       }),
       expect.any(Object)
     );
+  });
+
+  it("supports single-map similarity mode, clears back to profile, and copies shareable filter links", async () => {
+    getRecommendationsMock
+      .mockResolvedValueOnce({
+        recommendation_id: "rec-init",
+        player_id: 42,
+        total_count: 1,
+        recommendations: [
+          {
+            beatmap_id: 777,
+            variant_id: 7770,
+            artist: "xi",
+            title: "Freedom Dive",
+            version: "Four Dimensions",
+            mods: "HR",
+            final_score: 0.9,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        recommendation_id: "rec-sim",
+        player_id: 42,
+        total_count: 1,
+        recommendations: [
+          {
+            beatmap_id: 888,
+            variant_id: 8880,
+            artist: "Camellia",
+            title: "Exit This Earth's Atomosphere",
+            version: "Expert",
+            mods: "HR",
+            matched_source: "SEED_MAP",
+            matched_beatmap_title: "Freedom Dive",
+            final_score: 0.88,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        recommendation_id: "rec-back",
+        player_id: 42,
+        total_count: 1,
+        recommendations: [
+          {
+            beatmap_id: 777,
+            variant_id: 7770,
+            artist: "xi",
+            title: "Freedom Dive",
+            version: "Four Dimensions",
+            mods: "HR",
+            final_score: 0.9,
+          },
+        ],
+      });
+
+    const user = renderPage();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await user.click(screen.getByText("Apply & Run"));
+    await screen.findByText("1 results: Freedom Dive");
+
+    // Trigger Find Similar on the first row
+    await user.click(screen.getByText("find similar item"));
+    await screen.findByText("1 results: Exit This Earth's Atomosphere");
+    expect(getRecommendationsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seed_beatmap_id: "777", seed_mods: "HR" }),
+      expect.any(Object)
+    );
+
+    // Copy shareable filter link from Advanced modal
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /Share Filters/i,
+      })
+    );
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining("seed_beatmap_id=777")
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getAllByRole("button", {
+        name: "Close",
+      })[0]
+    );
+
+    // Clear back to player profile
+    await user.click(
+      screen.getByRole("button", { name: "Back to my profile" })
+    );
+    await screen.findByText("1 results: Freedom Dive");
+  });
+
+  it("auto-runs recommendations when loading a URL with filter params even under React StrictMode", async () => {
+    window.history.replaceState(null, "", "/?status=ranked&mods=DT");
+    getRecommendationsMock.mockImplementation(async (_settings, options) => {
+      await Promise.resolve();
+      if (options?.signal?.aborted) {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      return {
+        recommendation_id: "rec-url",
+        player_id: 42,
+        total_count: 1,
+        recommendations: [
+          {
+            beatmap_id: 501,
+            variant_id: 5010,
+            artist: "xi",
+            title: "Shared URL Map",
+            version: "Insane",
+            mods: "DT",
+            final_score: 0.91,
+          },
+        ],
+      };
+    });
+
+    try {
+      const queryClient = createQueryClient();
+      render(
+        <StrictMode>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter>
+              <RecommendationsPage
+                user={{ player_id: 42, username: "testplayer" }}
+                logout={vi.fn().mockResolvedValue(undefined)}
+              />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </StrictMode>
+      );
+
+      expect(
+        await screen.findByText("1 results: Shared URL Map")
+      ).toBeInTheDocument();
+      expect(getRecommendationsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          beatmap_status: "ranked",
+          mods: ["DT"],
+        }),
+        expect.any(Object)
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 });

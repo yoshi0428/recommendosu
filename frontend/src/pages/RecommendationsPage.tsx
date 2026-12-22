@@ -17,7 +17,13 @@ import type {
   UpdateSettingFn,
   User,
 } from "../types/recommendation";
-import { applyPresetFilters, createDefaultFilters } from "../utils/filterPresets";
+import {
+  applyPresetFilters,
+  createDefaultFilters,
+  parseFiltersFromSearchParams,
+  parseSeedFromSearchParams,
+  serializeFiltersToSearchParams,
+} from "../utils/filterPresets";
 import { createDefaultSettings } from "../utils/recommendation";
 
 import "./RecommendationsPage.css";
@@ -38,6 +44,14 @@ const SCORE_BREAKDOWN: ReadonlyArray<readonly [string, ScoreBreakdownKey]> = [
   ["Classifier", "classifier_score"],
 ];
 
+const SIMILAR_SCORE_BREAKDOWN: ReadonlyArray<readonly [string, ScoreBreakdownKey]> = [
+  ["Final", "final_score"],
+  ["Content", "content_similarity"],
+  ["Difficulty", "difficulty_score"],
+  ["Mod Match", "mod_preference"],
+  ["Skill Match", "classifier_score"],
+];
+
 const DIRECT_HINT_DISMISSED_KEY = "recommendosu:directLinkHintDismissed";
 
 const loadDirectHintDismissed = (): boolean => {
@@ -56,6 +70,13 @@ const saveDirectHintDismissed = (): void => {
   }
 };
 
+const withoutSeed = (settings: RecommendationSettings): RecommendationSettings => {
+  const next = { ...settings };
+  delete next.seed_beatmap_id;
+  delete next.seed_mods;
+  return next;
+};
+
 export interface RecommendationsPageProps {
   user: User;
   logout: () => Promise<void>;
@@ -66,10 +87,32 @@ export interface RecommendationsPageProps {
  * virtualized results, audio previews, and click-to-inspect score breakdowns.
  */
 function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps>) {
-  const [settings, setSettings] = useState<RecommendationSettings>(() => ({
-    ...createDefaultSettings(),
-    player_id: user?.player_id ?? null,
-  }));
+  const initialUrlFilters =
+    typeof window !== "undefined"
+      ? parseFiltersFromSearchParams(window.location.search)
+      : null;
+  const initialUrlSeed =
+    typeof window !== "undefined"
+      ? parseSeedFromSearchParams(window.location.search)
+      : null;
+  const hasInitialSharedUrl = Boolean(initialUrlFilters ?? initialUrlSeed);
+
+  const [settings, setSettings] = useState<RecommendationSettings>(() => {
+    const base = initialUrlFilters
+      ? applyPresetFilters(initialUrlFilters, user?.player_id ?? null)
+      : {
+          ...createDefaultSettings(),
+          player_id: user?.player_id ?? null,
+        };
+    if (initialUrlSeed) {
+      return {
+        ...base,
+        seed_beatmap_id: initialUrlSeed.beatmapId,
+        seed_mods: initialUrlSeed.mods,
+      };
+    }
+    return base;
+  });
   const [selectedRecommendation, setSelectedRecommendation] =
     useState<Recommendation | null>(null);
   const [directHintDismissed, setDirectHintDismissed] = useState(
@@ -77,6 +120,18 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
   );
   const [directHintRecommendation, setDirectHintRecommendation] =
     useState<Recommendation | null>(null);
+  const [similarSeed, setSimilarSeed] = useState<{
+    beatmapId: string;
+    label: string;
+  } | null>(() => {
+    if (!initialUrlSeed) return null;
+    const modSuffix =
+      initialUrlSeed.mods !== "NM" ? ` +${initialUrlSeed.mods}` : "";
+    return {
+      beatmapId: initialUrlSeed.beatmapId,
+      label: `Beatmap ${initialUrlSeed.beatmapId}${modSuffix}`,
+    };
+  });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
@@ -136,7 +191,40 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, [hasResults]);
 
-  // Hide the score breakdown automatically after 2 seconds.
+  // Auto-run when landing on any shared filter or single-map similarity URL.
+  // Intentionally omits a one-shot ref guard so React StrictMode's remount
+  // re-triggers the run after its simulated unmount aborts the first fetch.
+  useEffect(() => {
+    if (!hasInitialSharedUrl) {
+      return;
+    }
+    void runRecommendations(settings);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Derive upgraded seed label once matched seed metadata arrives from the first row.
+  const firstRow = result.rows[0];
+  let similarSeedLabel = similarSeed?.label ?? null;
+  if (
+    similarSeed &&
+    firstRow?.matched_source === "SEED_MAP" &&
+    firstRow.matched_beatmap_title &&
+    similarSeed.label.startsWith("Beatmap ")
+  ) {
+    const mods =
+      firstRow.matched_mods && firstRow.matched_mods !== "NM"
+        ? ` +${firstRow.matched_mods}`
+        : "";
+    const diff = firstRow.matched_difficulty_name
+      ? ` [${firstRow.matched_difficulty_name}]`
+      : "";
+    const artist = firstRow.matched_beatmap_artist
+      ? `${firstRow.matched_beatmap_artist} - `
+      : "";
+    similarSeedLabel = `${artist}${firstRow.matched_beatmap_title}${diff}${mods}`;
+  }
+
+  // Hide the score breakdown automatically after 6 seconds.
   useEffect(() => {
     if (!selectedRecommendation) {
       return;
@@ -144,7 +232,7 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
 
     const timer = setTimeout(() => {
       setSelectedRecommendation(null);
-    }, 2000);
+    }, 6000);
 
     return () => clearTimeout(timer);
   }, [selectedRecommendation]);
@@ -160,23 +248,84 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
     }));
   };
 
-  const handleSubmit = () => {
-    void runRecommendations(settings);
-  };
+  const syncUrlToSettings = useCallback((next: RecommendationSettings) => {
+    try {
+      const query = serializeFiltersToSearchParams(next);
+      window.history.replaceState(null, "", `${window.location.pathname}${query}`);
+    } catch {
+      // Ignore history restrictions in sandboxed/test environments.
+    }
+  }, []);
+
+  const runProfileRecommendations = useCallback(() => {
+    setSimilarSeed(null);
+    const profileSettings = withoutSeed(settings);
+    setSettings(profileSettings);
+    syncUrlToSettings(profileSettings);
+    void runRecommendations(profileSettings);
+  }, [settings, syncUrlToSettings, runRecommendations]);
+
+  const handleSubmit = runProfileRecommendations;
 
   const applyAndRunFilters = (filters: RecommendationFilters) => {
+    setSimilarSeed(null);
     const nextSettings = applyPresetFilters(
       filters,
       settings.player_id ?? user?.player_id ?? null
     );
     setSettings(nextSettings);
+    syncUrlToSettings(nextSettings);
     void runRecommendations(nextSettings);
   };
+
+  const handleFindSimilar = useCallback(
+    (recommendation: Recommendation) => {
+      const beatmapId = String(recommendation.beatmap_id);
+      const seedMods = recommendation.mods ?? "NM";
+      const modSuffix = seedMods !== "NM" ? ` +${seedMods}` : "";
+      const label = recommendation.title
+        ? `${recommendation.artist} - ${recommendation.title} [${recommendation.version}]${modSuffix}`
+        : `Beatmap ${beatmapId}${modSuffix}`;
+      setSelectedRecommendation(null);
+      setSimilarSeed({ beatmapId, label });
+      const cleanBase: RecommendationSettings = {
+        ...createDefaultSettings(),
+        player_id: settings.player_id ?? user?.player_id ?? null,
+        beatmap_status: settings.beatmap_status,
+        exclude_already_played: settings.exclude_already_played ?? true,
+        exclude_dismissed: settings.exclude_dismissed ?? true,
+        seed_beatmap_id: beatmapId,
+        seed_mods: seedMods,
+      };
+      setSettings(cleanBase);
+      syncUrlToSettings(cleanBase);
+      void runRecommendations(cleanBase);
+    },
+    [settings, user?.player_id, syncUrlToSettings, runRecommendations]
+  );
+
+  const handleClearSimilar = useCallback(() => {
+    setSelectedRecommendation(null);
+    runProfileRecommendations();
+  }, [runProfileRecommendations]);
 
   const handleSelectDefault = () => applyAndRunFilters(createDefaultFilters());
 
   const handleSelectPreset = (preset: FilterPreset) =>
     applyAndRunFilters(preset.filters);
+
+  const handleCopyFilterLink = useCallback(() => {
+    const query = serializeFiltersToSearchParams(settings);
+    const url = `${window.location.origin}${window.location.pathname}${query}`;
+    try {
+      window.history.replaceState(null, "", `${window.location.pathname}${query}`);
+    } catch {
+      // Ignore history restrictions in sandboxed/test environments.
+    }
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(url).catch(() => {});
+    }
+  }, [settings]);
 
   const handleLogout = async () => {
     try {
@@ -217,6 +366,8 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
           onRunRecommendations={handleSubmit}
           onCancelRecommendations={cancelRecommendations}
           onSavePreset={savePreset}
+          onCopyFilterLink={handleCopyFilterLink}
+          playerProfile={result.playerProfile}
           loading={loading}
           logout={handleLogout}
         />
@@ -245,6 +396,16 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
               <FilterPresetBar
                 presets={presets}
                 activePresetId={activePresetId}
+                activeMode={
+                  similarSeedLabel
+                    ? {
+                        label: `Similar: ${similarSeedLabel}`,
+                        title: `Showing maps similar to ${similarSeedLabel}`,
+                        clearLabel: "Back to my profile",
+                        onClear: handleClearSimilar,
+                      }
+                    : null
+                }
                 onSelectDefault={handleSelectDefault}
                 onSelectPreset={handleSelectPreset}
                 onSavePreset={savePreset}
@@ -261,45 +422,8 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
             searching={searchResult.loading}
           />
 
-          {directHintRecommendation && (
-            <Alert
-              variant="secondary"
-              dismissible
-              onClose={dismissDirectHint}
-              className="direct-hint-alert flex-shrink-0 mb-2 py-2 small"
-            >
-              Downloading <code>.osz</code> via osu.direct mirror. Didn&apos;t
-              start?{" "}
-              {Boolean(directHintRecommendation.beatmapset_id) && (
-                <>
-                  <a
-                    href={`https://beatconnect.io/b/${directHintRecommendation.beatmapset_id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="alert-link"
-                  >
-                    Try Beatconnect
-                  </a>
-                  {directHintRecommendation.beatmap_id ? " or " : "."}
-                </>
-              )}
-              {Boolean(directHintRecommendation.beatmap_id) && (
-                <>
-                  <a
-                    href={`https://osu.ppy.sh/b/${directHintRecommendation.beatmap_id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="alert-link"
-                  >
-                    open on osu.ppy.sh
-                  </a>
-                  .
-                </>
-              )}
-            </Alert>
-          )}
-
           <RecommendationBody
+            key={`${result.id ?? ""}:${similarSeed?.beatmapId ?? ""}`}
             recommendations={activeRows}
             totalCount={activeTotalCount}
             onVisibleRangeChange={loadRange}
@@ -308,13 +432,17 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
             onFeedback={handleFeedback}
             onDirectOpen={handleDirectOpen}
             onDismiss={handleDismiss}
+            onFindSimilar={handleFindSimilar}
+            onRunRecommendations={
+              !isSearchActive && !result.id ? handleSubmit : undefined
+            }
             dismissingIds={dismissingIds}
             emptyMessage={
               isSearchActive
                 ? `No recommendations match "${searchResult.query}".`
                 : undefined
             }
-            listKey={`${result.id ?? ""}:${isSearchActive ? searchResult.query : ""}`}
+            listKey={`${result.id ?? ""}:${similarSeed?.beatmapId ?? ""}:${isSearchActive ? searchResult.query : ""}`}
           />
         </Container>
 
@@ -329,11 +457,16 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
               className="mb-0 border shadow-sm text-center"
             >
               <div className="fw-bold mb-2">
-                {`Breakdown for ${selectedRecommendation.artist} - ${selectedRecommendation.title} [${selectedRecommendation.version}]:`}
+                {selectedRecommendation.matched_source === "SEED_MAP" && similarSeedLabel
+                  ? `Similarity of ${selectedRecommendation.artist} - ${selectedRecommendation.title} [${selectedRecommendation.version}] to ${similarSeedLabel}:`
+                  : `Breakdown for ${selectedRecommendation.artist} - ${selectedRecommendation.title} [${selectedRecommendation.version}]:`}
               </div>
 
               <div className="d-flex flex-wrap justify-content-center gap-3 small">
-                {SCORE_BREAKDOWN.map(([label, key]) => (
+                {(selectedRecommendation.matched_source === "SEED_MAP"
+                  ? SIMILAR_SCORE_BREAKDOWN
+                  : SCORE_BREAKDOWN
+                ).map(([label, key]) => (
                   <div key={key}>
                     <strong>{label}:</strong>{" "}
                     {Number(selectedRecommendation[key]).toFixed(4)}
@@ -343,11 +476,58 @@ function RecommendationsPage({ user, logout }: Readonly<RecommendationsPageProps
             </Alert>
           </div>
         )}
-        {/* Non-intrusive Undo / error toasts for optimistic feedback mutations. */}
+        {/* Non-intrusive Undo / hint / error toasts (0px table height cost). */}
         <ToastContainer
           position="bottom-end"
           className="p-3 feedback-toast-container"
         >
+          {directHintRecommendation && (
+            <Toast
+              show
+              onClose={dismissDirectHint}
+              bg="dark"
+              className="border shadow"
+            >
+              <Toast.Body className="d-flex align-items-start justify-content-between gap-2 text-white py-2 px-3 small">
+                <span>
+                  Downloading <code>.osz</code> via osu.direct mirror. Didn&apos;t
+                  start?{" "}
+                  {Boolean(directHintRecommendation.beatmapset_id) && (
+                    <>
+                      <a
+                        href={`https://beatconnect.io/b/${directHintRecommendation.beatmapset_id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="link-info"
+                      >
+                        Try Beatconnect
+                      </a>
+                      {directHintRecommendation.beatmap_id ? " or " : "."}
+                    </>
+                  )}
+                  {Boolean(directHintRecommendation.beatmap_id) && (
+                    <>
+                      <a
+                        href={`https://osu.ppy.sh/b/${directHintRecommendation.beatmap_id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="link-info"
+                      >
+                        open on osu.ppy.sh
+                      </a>
+                      .
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white btn-sm flex-shrink-0"
+                  aria-label="Close alert"
+                  onClick={dismissDirectHint}
+                />
+              </Toast.Body>
+            </Toast>
+          )}
           {toasts.map((toastItem) => (
             <Toast
               key={toastItem.id}

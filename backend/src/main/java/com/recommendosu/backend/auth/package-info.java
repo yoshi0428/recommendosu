@@ -1,7 +1,2 @@
-/**
- * <b>Supporting service: osu! OAuth lifecycle.</b>
- *
- * <p>Handles OAuth authorization-code exchange, token refresh, and session management,
- * bridging {@code osu} and {@code repository}.
- */
+/** osu! OAuth2 login, browser session cookies, and authenticated player injection. */
 package com.recommendosu.backend.auth;

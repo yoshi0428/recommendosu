@@ -216,3 +216,64 @@ export async function submitFeedback(event: FeedbackEvent): Promise<void> {
     throw await responseError(response, "Feedback request");
   }
 }
+
+/**
+ * Fetches the number of beatmaps currently dismissed by the signed-in player.
+ */
+export function getDismissedCount(): Promise<{ count: number }> {
+  return apiJson<{ count: number }>("/dismissed", "Dismissed count request", {
+    credentials: "include",
+  });
+}
+
+/**
+ * Clears all persisted beatmap dismissals for the signed-in player.
+ */
+export async function clearDismissedMaps(): Promise<void> {
+  const response = await fetch(`${API_BASE}/dismissed`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!response.ok) {
+    throw await responseError(response, "Clear dismissed request");
+  }
+}
+
+export interface RemotePresetResponse {
+  name: string;
+  settings: Partial<RecommendationSettings>;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Lists server-saved filter presets for the authenticated player (synced with Discord). */
+export function listRemotePresets(): Promise<RemotePresetResponse[]> {
+  return apiJson<RemotePresetResponse[]>("/presets", "List presets request", {
+    credentials: "include",
+  });
+}
+
+/** Creates or overwrites a named filter preset on the server. */
+export function saveRemotePreset(
+  name: string,
+  settings: Partial<RecommendationSettings>
+): Promise<RemotePresetResponse> {
+  return apiJson<RemotePresetResponse>("/presets", "Save preset request", {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, settings }),
+  });
+}
+
+/** Deletes a named filter preset on the server (case-insensitive). */
+export function deleteRemotePreset(name: string): Promise<{ deleted: boolean }> {
+  return apiJson<{ deleted: boolean }>(
+    `/presets/${encodeURIComponent(name)}`,
+    "Delete preset request",
+    {
+      method: "DELETE",
+      credentials: "include",
+    }
+  );
+}

@@ -1,9 +1,9 @@
 package com.recommendosu.backend;
 
-import com.recommendosu.backend.changelog.ChangelogService;
-import com.recommendosu.backend.core.ContentSimilarity;
-import com.recommendosu.backend.core.RecommenderService;
-import com.recommendosu.backend.core.VariantTable;
+import com.recommendosu.backend.system.ChangelogService;
+import com.recommendosu.backend.recommend.ContentSimilarity;
+import com.recommendosu.backend.recommend.RecommenderService;
+import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import com.recommendosu.shared.dto.RecommendationSettings;
 import org.junit.jupiter.api.Assumptions;
