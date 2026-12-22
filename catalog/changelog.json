@@ -1,5 +1,17 @@
 [
   {
+    "date": "2026-12-22",
+    "title": "similar-map mode, player profile, cross-device presets, and faster row loading",
+    "changes": [
+      "Website & Discord bot: added single-beatmap similarity mode. Click the search icon on any recommendation row (or run /similar on Discord) to find maps similar to that specific beatmap + mod variant using variant-to-variant content similarity, deduplicated per beatmap.",
+      "Website & Discord bot: added a computed Player Profile view (accessible from the website header modal or /profile on Discord) showing your inferred difficulty comfort zone, preferred mods, and NM1-NM5 skill breakdown.",
+      "Website & Discord bot: saved filter presets now sync across devices via the server and stay shared with linked Discord accounts. Filter settings and similarity seeds also sync live into shareable URLs that auto-run when opened.",
+      "Website & Backend: dismissed ('Not interested') beatmaps now persist across runs by default, with a count and one-click clear button in Advanced Settings.",
+      "Website: reorganized the Advanced Settings modal into responsive tabs, tightened the header and table layout (locked column widths, tabular stats, active playing-row highlight, coloured mod text, and a floating Back to top button), and moved the .osz mirror fallback hint into a toast.",
+      "Website & Backend: sped up beatmap row loading with smaller 250-row pages, lookahead prefetching, gzip HTTP compression, non-null JSON payloads, uncontended page slicing, memoized virtualized rows, deferred cover loading while scrolling, and preconnect hints for osu! cover assets."
+    ]
+  },
+  {
     "date": "2026-12-19",
     "title": "matched-play attribution and simplified mobile layout",
     "changes": [

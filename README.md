@@ -13,7 +13,7 @@ The catalog database (`recommender.db`) stores each map as NM plus 19 mod combin
 
 The live backend (`backend/`) is a **Java 25 + Spring Boot 4.2** service with Virtual Threads, and the Discord bot (`bot/`) is a stateless **Java 25 + JDA 6** client sharing DTOs and mod constants through `shared/`. Because the recommender applies your difficulty range and filters first, a typical request only scores around 96,000–210,000 variants.
 
-At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~258 MB) using Java 25 `FileChannel.map` and `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.08–0.25s (and rebuilding automatically whenever `recommender.db`'s size, mtime, or inode changes). On my PC, a typical request takes around **60 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes around **195 ms**. Those times exclude osu! API calls (see [osu! API usage](#osu-api-usage)). The frontend loads the first 1,000 recommendations right away and fetches the rest as you scroll.
+At startup, the backend memory-maps the variant columns and CSR search index from a native-endian binary sidecar cache (`<db>.jcache`, ~258 MB) using Java 25 `FileChannel.map` and `MemorySegment` parallel bulk copies, loading all 3.10 million variants in ~0.08–0.25s (and rebuilding automatically whenever `recommender.db`'s size, mtime, or inode changes). On my PC, a typical request takes around **60 ms**, and the worst-case request (`min_stars = 0`, all mod combinations, ~3.01 million variants) takes around **195 ms**. Those times exclude osu! API calls (see [osu! API usage](#osu-api-usage)). The frontend loads the first 250 recommendations right away and prefetches subsequent pages as you scroll.
 
 ### Documentation
 
@@ -63,18 +63,12 @@ The repository is split into six modules (see [docs/READING_ORDER.md](docs/READI
 |---|---|---|
 | `shared/` | Java 25 | Shared REST DTOs, Jackson 3 `JsonSupport`, `Mods`, and `ScoringDefaults` |
 | `backend/` | Java 25 + Spring Boot 4.2 | REST API, mmap `.jcache` catalog, CSR search, similarity/ranking engine, OAuth, feedback |
-| `bot/` | Java 25 + JDA 6 | Stateless Discord bot (`/rec`, `/preset`, `/link`, `/unlink`, `/classify`, `/changelog`, `/help`) |
+| `bot/` | Java 25 + JDA 6 | Stateless Discord bot (`/rec`, `/similar`, `/profile`, `/preset`, `/link`, `/unlink`, `/classify`, `/changelog`, `/help`) |
 | `frontend/` | React 19 + TypeScript | Web app with virtualized results, presets, audio previews, and search |
 | `classifier/` | Python (XGBoost + PyTorch/NumPy) | Offline NM1–NM5 beatmap skill classifier training & inference |
 | `catalog/` | Python + SQLite | Offline `.osu` ingestion, ID resolution, mod-variant calculation, and NM1–NM5 precomputation |
 
-Backend request flow (`frontend/` and `bot/` act as the views, exchanging `shared/dto` JSON):
-
-```text
-frontend / bot  ──▶  controller  ──▶  core (+ auth, cache, changelog, osu)  ──▶  repository
-                                                        ▲
-                                                     config (wires everything together)
-```
+Backend packages are organized by feature (`auth/`, `bot/`, `catalog/`, `feedback/`, `osu/`, `player/`, `preset/`, `recommend/`, `system/`), backed by shared `persistence/`, `web/`, and `config/` infrastructure (`frontend/` and `bot/` act as the views, exchanging `shared/dto` JSON).
 
 ```bash
 # Build shared, backend, and bot (and run all JUnit 6 tests)
@@ -86,7 +80,7 @@ java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx1536m \
 
 # Pre-build the binary sidecar catalog cache (<db>.jcache) offline
 java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx2g \
-  -Dloader.main=com.recommendosu.backend.core.VariantTable \
+  -Dloader.main=com.recommendosu.backend.catalog.VariantTable \
   -cp backend/target/backend.jar \
   org.springframework.boot.loader.launch.PropertiesLauncher \
   --db catalog/recommender.db
@@ -162,7 +156,8 @@ The website records implicit feedback when a logged-in user interacts with a rec
 
 - `details`: The player clicked the row.
 - `preview`: The player started the audio preview.
-- `open`: The player opened the beatmap's osu! page.
+- `open`: The player opened the beatmap's osu! page or `.osz` mirror link.
+- `dismiss` / `undo_dismiss`: The player hid or restored a beatmap (persisted across runs when `exclude_dismissed` is enabled).
 
 A background daemon thread (`FeedbackService`) checks whether the player actually played that map within the next 7 days (including failed plays), and does a one-time recent-scores check about 20 hours after the event. Set `FEEDBACK_CHECK=0` (or `false`) to disable the background thread.
 

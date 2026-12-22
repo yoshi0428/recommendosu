@@ -27,54 +27,56 @@ Base path: `shared/src/main/java/com/recommendosu/shared/`
    - [RecommendationSettings.java](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationSettings.java) - request filter & scoring settings.
    - [RecommendationConfig.java](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationConfig.java) - composite score weights and sorting config.
    - [Recommendation.java](../shared/src/main/java/com/recommendosu/shared/dto/Recommendation.java) - single beatmap recommendation payload (including matched-play attribution).
-   - [RecommendationResponse.java](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationResponse.java) & [RecommendationPageResponse.java](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationPageResponse.java) - initial and paged result envelopes.
-   - [FeedbackEvent.java](../shared/src/main/java/com/recommendosu/shared/dto/FeedbackEvent.java) - click, preview, and dismiss telemetry payload.
+   - [RecommendationResponse.java](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationResponse.java), [RecommendationPageResponse.java](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationPageResponse.java), & [PlayerProfile.java](../shared/src/main/java/com/recommendosu/shared/dto/PlayerProfile.java) - initial/paged result envelopes and inferred player profile payload.
+   - [FeedbackEvent.java](../shared/src/main/java/com/recommendosu/shared/dto/FeedbackEvent.java) & [DismissedCountResponse.java](../shared/src/main/java/com/recommendosu/shared/dto/DismissedCountResponse.java) - click, preview, and persistent dismiss telemetry payloads.
 3. **Supporting DTOs** (`dto/`)
    - Skim `AuthMeResponse`, `LogoutResponse`, `CancelResponse`, `HealthResponse`, `ErrorResponse`, `ChangelogEntry`, and the `Bot*` request/response records.
 
 ---
 
-## 2. `backend/` - Boot, Data, Core Engine, and HTTP API
+## 2. `backend/` - Feature-Based Spring Boot API & Engine
 
 Base path: `backend/src/main/java/com/recommendosu/backend/`
 
-### A. Entry & configuration
+### A. Entry, configuration, persistence & shared web layer
 1. [RecommendOsuApplication.java](../backend/src/main/java/com/recommendosu/backend/RecommendOsuApplication.java) - Spring Boot entrypoint.
-2. `config/`
+2. `config/` & `persistence/`
    - [RecommendOsuProperties.java](../backend/src/main/java/com/recommendosu/backend/config/RecommendOsuProperties.java) - typed application properties.
-   - [BackendBeansConfig.java](../backend/src/main/java/com/recommendosu/backend/config/BackendBeansConfig.java) - catalog, store, and worker bean wiring.
-   - [WebMvcConfig.java](../backend/src/main/java/com/recommendosu/backend/config/WebMvcConfig.java) & [OpenApiConfig.java](../backend/src/main/java/com/recommendosu/backend/config/OpenApiConfig.java) - CORS, argument resolvers, and OpenAPI metadata.
+   - [BackendBeansConfig.java](../backend/src/main/java/com/recommendosu/backend/config/BackendBeansConfig.java) - catalog, store, and cache bean wiring.
+   - [SqliteStore.java](../backend/src/main/java/com/recommendosu/backend/persistence/SqliteStore.java) - SQLite connection and transaction helper for `app.db`.
+3. `web/`
+   - [ApiHttpException.java](../backend/src/main/java/com/recommendosu/backend/web/ApiHttpException.java) & [GlobalExceptionHandler.java](../backend/src/main/java/com/recommendosu/backend/web/GlobalExceptionHandler.java) - HTTP error mapping.
+   - [WebMvcConfig.java](../backend/src/main/java/com/recommendosu/backend/web/WebMvcConfig.java) & [OpenApiConfig.java](../backend/src/main/java/com/recommendosu/backend/web/OpenApiConfig.java) - bot key interceptor, `@CurrentPlayer` resolver, and OpenAPI metadata.
 
-### B. Immutable catalog & SQLite persistence
-3. `core/` (catalog)
-   - [VariantTable.java](../backend/src/main/java/com/recommendosu/backend/core/VariantTable.java) - Structure-of-Arrays in-memory catalog store and compact `VariantRows`.
-   - [VariantTableLoader.java](../backend/src/main/java/com/recommendosu/backend/core/VariantTableLoader.java) - cold SQLite catalog loader.
-   - [VariantTableCache.java](../backend/src/main/java/com/recommendosu/backend/core/VariantTableCache.java) - `.jcache` sidecar serialization and parallel `MemorySegment` loader.
-   - [BeatmapSearchIndex.java](../backend/src/main/java/com/recommendosu/backend/core/BeatmapSearchIndex.java) - CSR fuzzy metadata search index.
-4. `repository/`
-   - [SqliteStore.java](../backend/src/main/java/com/recommendosu/backend/repository/SqliteStore.java) - SQLite connection and transaction helper for `app.db`.
-   - Repositories: [ScoreRepository.java](../backend/src/main/java/com/recommendosu/backend/repository/ScoreRepository.java), [PlayedBeatmapRepository.java](../backend/src/main/java/com/recommendosu/backend/repository/PlayedBeatmapRepository.java), [SessionTokenRepository.java](../backend/src/main/java/com/recommendosu/backend/repository/SessionTokenRepository.java), [FeedbackRepository.java](../backend/src/main/java/com/recommendosu/backend/repository/FeedbackRepository.java), [DiscordLinkRepository.java](../backend/src/main/java/com/recommendosu/backend/repository/DiscordLinkRepository.java), [DiscordPresetRepository.java](../backend/src/main/java/com/recommendosu/backend/repository/DiscordPresetRepository.java).
-
-### C. Recommendation engine & scoring pipeline (`core/`)
-5. [AbilityMath.java](../backend/src/main/java/com/recommendosu/backend/core/AbilityMath.java) - recency decay and weighted mean/std math.
-6. [ContentSimilarity.java](../backend/src/main/java/com/recommendosu/backend/core/ContentSimilarity.java) - 10-feature winsorized z-score similarity and matched-play attribution.
-7. [ModPreferences.java](../backend/src/main/java/com/recommendosu/backend/core/ModPreferences.java) - player mod affinity scores.
-8. [ClassifierInfluence.java](../backend/src/main/java/com/recommendosu/backend/core/ClassifierInfluence.java) - NM1–NM5 skill profile alignment.
-9. [VariantRanking.java](../backend/src/main/java/com/recommendosu/backend/core/VariantRanking.java) - candidate filtering, difficulty profiling, composite scoring, and parallel sorting.
-10. [ScoreCollector.java](../backend/src/main/java/com/recommendosu/backend/core/ScoreCollector.java) & [PlayedMapsSyncWorker.java](../backend/src/main/java/com/recommendosu/backend/core/PlayedMapsSyncWorker.java) - fetching/normalizing osu! scores and syncing full play history.
-11. [RecommenderService.java](../backend/src/main/java/com/recommendosu/backend/core/RecommenderService.java) & [FeedbackService.java](../backend/src/main/java/com/recommendosu/backend/core/FeedbackService.java) - end-to-end orchestration and feedback persistence.
-
-### D. Supporting services & HTTP layer
-12. `osu/`, `auth/`, `cache/`, `changelog/`
-    - [RateLimiter.java](../backend/src/main/java/com/recommendosu/backend/osu/RateLimiter.java) → [OsuApiClient.java](../backend/src/main/java/com/recommendosu/backend/osu/OsuApiClient.java) → [OsuApiClientFactory.java](../backend/src/main/java/com/recommendosu/backend/osu/OsuApiClientFactory.java)
-    - [OsuOAuthService.java](../backend/src/main/java/com/recommendosu/backend/auth/OsuOAuthService.java)
-    - [ResultCache.java](../backend/src/main/java/com/recommendosu/backend/cache/ResultCache.java)
-    - [ChangelogService.java](../backend/src/main/java/com/recommendosu/backend/changelog/ChangelogService.java)
-13. `controller/`
-    - [CurrentPlayer.java](../backend/src/main/java/com/recommendosu/backend/controller/CurrentPlayer.java) & [AuthenticatedPlayer.java](../backend/src/main/java/com/recommendosu/backend/controller/AuthenticatedPlayer.java) - session-backed player injection.
-    - [ApiHttpException.java](../backend/src/main/java/com/recommendosu/backend/controller/ApiHttpException.java) & [GlobalExceptionHandler.java](../backend/src/main/java/com/recommendosu/backend/controller/GlobalExceptionHandler.java) - HTTP error mapping.
-    - [AuthController.java](../backend/src/main/java/com/recommendosu/backend/controller/AuthController.java) → [RecommendController.java](../backend/src/main/java/com/recommendosu/backend/controller/RecommendController.java) → [BotController.java](../backend/src/main/java/com/recommendosu/backend/controller/BotController.java) → [SystemController.java](../backend/src/main/java/com/recommendosu/backend/controller/SystemController.java).
-14. *(Optional CLI)* [BenchmarkRunner.java](../backend/src/main/java/com/recommendosu/backend/BenchmarkRunner.java) - offline load/query/search benchmark.
+### B. Feature modules
+4. `catalog/` - immutable beatmap catalog & search index
+   - [VariantTable.java](../backend/src/main/java/com/recommendosu/backend/catalog/VariantTable.java) - Structure-of-Arrays in-memory catalog store and compact `VariantRows`.
+   - [VariantTableLoader.java](../backend/src/main/java/com/recommendosu/backend/catalog/VariantTableLoader.java) - cold SQLite catalog loader.
+   - [VariantTableCache.java](../backend/src/main/java/com/recommendosu/backend/catalog/VariantTableCache.java) - `.jcache` sidecar serialization and parallel `MemorySegment` loader.
+   - [BeatmapSearchIndex.java](../backend/src/main/java/com/recommendosu/backend/catalog/BeatmapSearchIndex.java) - CSR fuzzy metadata search index.
+5. `osu/` - external osu! API v2 client
+   - [RateLimiter.java](../backend/src/main/java/com/recommendosu/backend/osu/RateLimiter.java) → [OsuApiClient.java](../backend/src/main/java/com/recommendosu/backend/osu/OsuApiClient.java) → [OsuApiClientFactory.java](../backend/src/main/java/com/recommendosu/backend/osu/OsuApiClientFactory.java)
+6. `auth/` - OAuth2 login & session auth
+   - [SessionTokenRepository.java](../backend/src/main/java/com/recommendosu/backend/auth/SessionTokenRepository.java) → [OsuOAuthService.java](../backend/src/main/java/com/recommendosu/backend/auth/OsuOAuthService.java) → [CurrentPlayer.java](../backend/src/main/java/com/recommendosu/backend/auth/CurrentPlayer.java), [AuthenticatedPlayer.java](../backend/src/main/java/com/recommendosu/backend/auth/AuthenticatedPlayer.java), [AuthController.java](../backend/src/main/java/com/recommendosu/backend/auth/AuthController.java)
+7. `player/` - score collection & play history
+   - [ScoreRepository.java](../backend/src/main/java/com/recommendosu/backend/player/ScoreRepository.java), [PlayedBeatmapRepository.java](../backend/src/main/java/com/recommendosu/backend/player/PlayedBeatmapRepository.java) → [ScoreCollector.java](../backend/src/main/java/com/recommendosu/backend/player/ScoreCollector.java), [PlayedMapsSyncWorker.java](../backend/src/main/java/com/recommendosu/backend/player/PlayedMapsSyncWorker.java)
+8. `recommend/` - scoring pipeline, caching & web endpoints
+   - [AbilityMath.java](../backend/src/main/java/com/recommendosu/backend/recommend/AbilityMath.java) - recency decay and weighted mean/std math.
+   - [ContentSimilarity.java](../backend/src/main/java/com/recommendosu/backend/recommend/ContentSimilarity.java) - 10-feature winsorized z-score similarity, single-variant scorer, and matched-play attribution.
+   - [ModPreferences.java](../backend/src/main/java/com/recommendosu/backend/recommend/ModPreferences.java) - player mod affinity scores.
+   - [ClassifierInfluence.java](../backend/src/main/java/com/recommendosu/backend/recommend/ClassifierInfluence.java) - NM1–NM5 skill profile alignment.
+   - [VariantRanking.java](../backend/src/main/java/com/recommendosu/backend/recommend/VariantRanking.java) - candidate filtering, difficulty profiling, composite scoring, and parallel sorting.
+   - [ResultCache.java](../backend/src/main/java/com/recommendosu/backend/recommend/ResultCache.java) - in-memory paged result cache.
+   - [RecommenderService.java](../backend/src/main/java/com/recommendosu/backend/recommend/RecommenderService.java) → [RecommendController.java](../backend/src/main/java/com/recommendosu/backend/recommend/RecommendController.java)
+9. `feedback/` - interaction telemetry & persistent dismissals
+   - [FeedbackRepository.java](../backend/src/main/java/com/recommendosu/backend/feedback/FeedbackRepository.java) → [FeedbackService.java](../backend/src/main/java/com/recommendosu/backend/feedback/FeedbackService.java) → [FeedbackController.java](../backend/src/main/java/com/recommendosu/backend/feedback/FeedbackController.java)
+10. `preset/` - synced filter presets
+    - [PlayerPresetRepository.java](../backend/src/main/java/com/recommendosu/backend/preset/PlayerPresetRepository.java) → [PresetController.java](../backend/src/main/java/com/recommendosu/backend/preset/PresetController.java)
+11. `bot/` - internal Discord bot API & Discord-only link/preset tables
+    - [DiscordLinkRepository.java](../backend/src/main/java/com/recommendosu/backend/bot/DiscordLinkRepository.java), [DiscordPresetRepository.java](../backend/src/main/java/com/recommendosu/backend/bot/DiscordPresetRepository.java) → [BotController.java](../backend/src/main/java/com/recommendosu/backend/bot/BotController.java)
+12. `system/` - health & changelog
+    - [ChangelogService.java](../backend/src/main/java/com/recommendosu/backend/system/ChangelogService.java) → [SystemController.java](../backend/src/main/java/com/recommendosu/backend/system/SystemController.java)
+13. *(Optional CLI)* [BenchmarkRunner.java](../backend/src/main/java/com/recommendosu/backend/BenchmarkRunner.java) - offline load/query/search benchmark.
 
 ### E. Test suite (`backend/src/test/java/com/recommendosu/backend/`)
 15. Shared fixture: [TestCatalogBuilder.java](../backend/src/test/java/com/recommendosu/backend/TestCatalogBuilder.java) - builds temporary SQLite catalogs and `app.db` instances for tests.
@@ -121,7 +123,7 @@ Base path: `frontend/src/`
 
 ### C. UI components
 8. Header & settings (`components/` and `components/recommendations/`)
-   - [SiteHeader.tsx](../frontend/src/components/SiteHeader.tsx) → [RecommendationSettingsModal.tsx](../frontend/src/components/recommendations/RecommendationSettingsModal.tsx)
+   - [SiteHeader.tsx](../frontend/src/components/SiteHeader.tsx) → [RecommendationSettingsModal.tsx](../frontend/src/components/recommendations/RecommendationSettingsModal.tsx), [PlayerProfilePanel.tsx](../frontend/src/components/recommendations/PlayerProfilePanel.tsx)
    - [NumberInput.tsx](../frontend/src/components/NumberInput.tsx), [BasicOptions.tsx](../frontend/src/components/BasicOptions.tsx), [ModCheckboxes.tsx](../frontend/src/components/ModCheckboxes.tsx), [ModOptions.tsx](../frontend/src/components/ModOptions.tsx), [CandidateFilters.tsx](../frontend/src/components/CandidateFilters.tsx), [DifficultyProfile.tsx](../frontend/src/components/DifficultyProfile.tsx), [ScoringOptions.tsx](../frontend/src/components/ScoringOptions.tsx)
 9. Search, presets, results & audio (`components/recommendations/`)
    - [PresetSaveControl.tsx](../frontend/src/components/recommendations/PresetSaveControl.tsx) → [FilterPresetBar.tsx](../frontend/src/components/recommendations/FilterPresetBar.tsx) → [RecommendationSearchBar.tsx](../frontend/src/components/recommendations/RecommendationSearchBar.tsx)
