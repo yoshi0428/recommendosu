@@ -136,7 +136,6 @@ function buildMatchedPlayInfo(
 
 interface CoverPreviewButtonProps {
   coverUrl: string | null;
-  deferCover?: boolean;
   isPlaying: boolean;
   isLoading: boolean;
   label: string;
@@ -145,21 +144,12 @@ interface CoverPreviewButtonProps {
 
 function CoverPreviewButton({
   coverUrl,
-  deferCover = false,
   isPlaying,
   isLoading,
   label,
   onToggle,
 }: Readonly<CoverPreviewButtonProps>) {
-  // Once a row has been allowed to load its cover (idle or scrolled into view),
-  // keep it rendered even if scrolling resumes so already-fetched covers don't flash.
-  const [coverAllowed, setCoverAllowed] = useState(!deferCover);
-  if (!deferCover && !coverAllowed) {
-    setCoverAllowed(true);
-  }
-
-  const effectiveCoverUrl = coverAllowed ? coverUrl : null;
-  const overlayVisible = !effectiveCoverUrl || isPlaying || isLoading;
+  const overlayVisible = !coverUrl || isPlaying || isLoading;
   const PreviewIcon = isPlaying ? PauseFill : PlayFill;
 
   return (
@@ -170,9 +160,9 @@ function CoverPreviewButton({
       title={label}
       onClick={onToggle}
     >
-      {effectiveCoverUrl && (
+      {coverUrl && (
         <img
-          src={effectiveCoverUrl}
+          src={coverUrl}
           alt=""
           width="104"
           height="58"
@@ -288,7 +278,6 @@ export interface RecommendationRowProps {
   onDismiss?: (recommendation: Recommendation) => void;
   onFindSimilar?: (recommendation: Recommendation) => void;
   isDismissing?: boolean;
-  deferCover?: boolean;
   virtualRow: { index: number };
   rowVirtualizer?: { measureElement: (node: HTMLElement | null) => void };
   measureRef?: (node: HTMLTableRowElement | null) => void;
@@ -314,7 +303,6 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
   onDismiss,
   onFindSimilar,
   isDismissing = false,
-  deferCover = false,
   isPlaying,
   isLoading,
   onTogglePreview,
@@ -346,7 +334,7 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
     },
     [rowVirtualizer]
   );
-  const rowRef = measureRef ?? fallbackMeasureRef;
+  const rowRef = measureRef ?? (rowVirtualizer ? fallbackMeasureRef : undefined);
 
   const beatmapUrl = beatmap_id ? `https://osu.ppy.sh/b/${beatmap_id}` : "#";
   const downloadUrl = beatmapset_id
@@ -393,7 +381,6 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
           <div className="d-flex align-items-stretch gap-1 flex-shrink-0">
             <CoverPreviewButton
               coverUrl={coverUrl}
-              deferCover={deferCover}
               isPlaying={isPlaying}
               isLoading={isLoading}
               label={previewButtonLabel}
@@ -430,7 +417,7 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
               }}
             >
               <strong
-                className={`text-break d-block${
+                className={`recommendation-title text-break d-block${
                   status ? ` beatmap-status-${status}` : ""
                 }`}
               >
@@ -441,7 +428,7 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
             </a>
 
             {matchedPlay && (
-              <div className="recommendation-attribution-wrap mt-1">
+              <div className="recommendation-attribution-wrap">
                 <a
                   href={matchedPlay.url}
                   target="_blank"

@@ -111,6 +111,7 @@ Base path: `frontend/src/`
 3. `utils/`
    - [recommendation.ts](../frontend/src/utils/recommendation.ts) - default settings builder and excluded mods.
    - [filterPresets.ts](../frontend/src/utils/filterPresets.ts) - preset sanitization, equality, summaries, and `localStorage` persistence.
+   - [virtualScroll.ts](../frontend/src/utils/virtualScroll.ts) - capped-height virtual scroll compression helpers keeping DOM coordinates below browser `float32` and max-height limits on 100k–3M+ row lists.
 4. `hooks/`
    - [useAuth.ts](../frontend/src/hooks/useAuth.ts) - session query and logout mutation.
    - [useFilterPresets.ts](../frontend/src/hooks/useFilterPresets.ts) - saved preset state and active match detection.
@@ -132,7 +133,7 @@ Base path: `frontend/src/`
     - [ContentPage.tsx](../frontend/src/components/ContentPage.tsx) → [About.tsx](../frontend/src/pages/About.tsx), [Changelog.tsx](../frontend/src/pages/Changelog.tsx), [Terms.tsx](../frontend/src/pages/Terms.tsx), [Privacy.tsx](../frontend/src/pages/Privacy.tsx).
 
 ### D. Test suite (`frontend/tests/`)
-11. Harness & utilities: [setup.ts](../frontend/tests/setup.ts), [SettingsHarness.tsx](../frontend/tests/SettingsHarness.tsx), [recommendation.test.ts](../frontend/tests/recommendation.test.ts), [filterPresets.test.ts](../frontend/tests/filterPresets.test.ts), [client.test.ts](../frontend/tests/client.test.ts).
+11. Harness & utilities: [setup.ts](../frontend/tests/setup.ts), [SettingsHarness.tsx](../frontend/tests/SettingsHarness.tsx), [recommendation.test.ts](../frontend/tests/recommendation.test.ts), [filterPresets.test.ts](../frontend/tests/filterPresets.test.ts), [virtualScroll.test.ts](../frontend/tests/virtualScroll.test.ts), [client.test.ts](../frontend/tests/client.test.ts).
 12. Settings, search & recommendation components: [ModOptions.test.tsx](../frontend/tests/ModOptions.test.tsx), [CandidateFilters.test.tsx](../frontend/tests/CandidateFilters.test.tsx), [SettingsComponents.test.tsx](../frontend/tests/SettingsComponents.test.tsx), [SearchAndPresets.test.tsx](../frontend/tests/SearchAndPresets.test.tsx), [AudioPreview.test.tsx](../frontend/tests/AudioPreview.test.tsx), [RecommendationRow.test.tsx](../frontend/tests/RecommendationRow.test.tsx), [RecommendationBody.test.tsx](../frontend/tests/RecommendationBody.test.tsx).
 13. Shell, pages & routing: [PageErrorBoundary.test.tsx](../frontend/tests/PageErrorBoundary.test.tsx), [Changelog.test.tsx](../frontend/tests/Changelog.test.tsx), [LegalPages.test.tsx](../frontend/tests/LegalPages.test.tsx), [RecommendationsPage.test.tsx](../frontend/tests/RecommendationsPage.test.tsx), [App.test.tsx](../frontend/tests/App.test.tsx).
 

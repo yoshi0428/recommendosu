@@ -15,6 +15,7 @@
 
 .recommendation-scroll {
   overflow: auto;
+  overflow-anchor: none;
 }
 
 /* Wide enough for all the stat columns. Fixed table layout prevents columns
@@ -25,8 +26,20 @@
   table-layout: fixed;
 }
 
+.recommendation-virtual-track {
+  min-width: 850px;
+}
+
+.recommendation-body-table {
+  position: absolute;
+  top: 0;
+  left: 0;
+  contain: layout style;
+  will-change: transform;
+}
+
 .recommendation-main-cell {
-  width: 40%;
+  width: 52%;
 }
 
 .recommendation-row-content {
@@ -61,7 +74,16 @@
 
 .recommendation-row {
   cursor: pointer;
+  height: 67px;
   transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.recommendation-title {
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .recommendation-row.is-playing > td {
@@ -141,7 +163,8 @@
 .recommendation-attribution-wrap {
   min-width: 0;
   max-width: 100%;
-  line-height: 1.25;
+  margin-top: 2px;
+  line-height: 1.2;
 }
 
 .recommendation-attribution-subtitle {
@@ -173,15 +196,30 @@
     width: 100%;
   }
 
-  .recommendation-table {
+  .recommendation-table,
+  .recommendation-virtual-track {
     min-width: 0;
+  }
+
+  .recommendation-table {
     table-layout: auto;
   }
 
+  .recommendation-header-table,
   .recommendation-table colgroup,
   .recommendation-table thead,
   .recommendation-table td.recommendation-stat {
     display: none;
+  }
+
+  .recommendation-row {
+    height: auto;
+  }
+
+  .recommendation-title {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
   }
 
   .recommendation-cover {

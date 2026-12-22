@@ -20,8 +20,8 @@ import type {
 
 // Matches DEFAULT_PAGE_SIZE in backend/.../controller/RecommendController.java.
 export const RECOMMENDATION_PAGE_SIZE = 250;
-// Prefetch the next page once the viewport approaches within this many rows of a page boundary.
-const PAGE_PREFETCH_MARGIN = 75;
+// Prefetch adjacent pages once the viewport approaches within this many rows of a page boundary.
+const PAGE_PREFETCH_MARGIN = 150;
 const SEARCH_DEBOUNCE_MS = 200;
 // Matches ResultCache.RESULT_TTL_NANOS on the backend (30 minutes).
 const RESULT_STALE_TIME_MS = 30 * 60_000;
@@ -433,7 +433,11 @@ export function useRecommendationResults() {
         return;
       }
 
-      const firstPage = Math.floor(startIndex / RECOMMENDATION_PAGE_SIZE);
+      // Prefetch in both directions so scrolling up from the bottom of a long list
+      // loads previous pages before the viewport hits unloaded placeholder rows.
+      const firstPage = Math.floor(
+        Math.max(0, startIndex - PAGE_PREFETCH_MARGIN) / RECOMMENDATION_PAGE_SIZE
+      );
       // Offset endIndex by dismissedIds.size (so dismissing rows from an earlier page still
       // triggers the next page) plus PAGE_PREFETCH_MARGIN for seamless lookahead loading.
       const lastPage = Math.floor(
@@ -565,14 +569,14 @@ export function useRecommendationResults() {
 
   const resolveOriginalPosition = useCallback(
     (recommendation: Recommendation): number => {
-      const target = isSearchActive ? searchResult : result;
-      const index = target.rows.indexOf(recommendation);
+      const rows = isSearchActive ? searchResult.rows : result.rows;
+      const index = rows.indexOf(recommendation);
       if (index === -1) {
         return -1;
       }
       return isSearchActive ? (searchResult.positions[index] ?? index) : index;
     },
-    [result, isSearchActive, searchResult]
+    [result.rows, isSearchActive, searchResult.rows, searchResult.positions]
   );
 
   const buildFeedbackPayload = useCallback(
@@ -609,7 +613,7 @@ export function useRecommendationResults() {
     [buildFeedbackPayload]
   );
 
-  const dismissMutation = useMutation<
+  const { mutate: dismissMutate } = useMutation<
     void,
     Error,
     DismissMutationVars,
@@ -655,7 +659,7 @@ export function useRecommendationResults() {
     },
   });
 
-  const undoDismissMutation = useMutation<
+  const { mutate: undoDismissMutate } = useMutation<
     void,
     Error,
     UndoDismissMutationVars,
@@ -699,14 +703,14 @@ export function useRecommendationResults() {
       if (!payload) {
         return;
       }
-      dismissMutation.mutate({ recommendation, position, payload });
+      dismissMutate({ recommendation, position, payload });
     },
     [
       dismissedIds,
       dismissingIds,
       resolveOriginalPosition,
       buildFeedbackPayload,
-      dismissMutation,
+      dismissMutate,
     ]
   );
 
@@ -726,14 +730,14 @@ export function useRecommendationResults() {
         dismissToast(toastItem.id);
         return;
       }
-      undoDismissMutation.mutate({
+      undoDismissMutate({
         recommendation,
         position,
         payload,
         toastId: toastItem.id,
       });
     },
-    [buildFeedbackPayload, dismissToast, undoDismissMutation]
+    [buildFeedbackPayload, dismissToast, undoDismissMutate]
   );
 
   const rawTarget = isSearchActive ? searchResult : result;

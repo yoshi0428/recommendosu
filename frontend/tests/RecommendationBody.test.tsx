@@ -1,6 +1,6 @@
 // Component tests for RecommendationBody (virtualized table, loading, empty, scroll reset).
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -24,6 +24,7 @@ const mockVirtualizerState = {
   totalSize: 0,
   measure: vi.fn(),
   measureElement: vi.fn(),
+  scrollToOffset: vi.fn(),
 };
 
 vi.mock("@tanstack/react-virtual", () => ({
@@ -39,6 +40,7 @@ vi.mock("@tanstack/react-virtual", () => ({
       getTotalSize: () => mockVirtualizerState.totalSize,
       measure: mockVirtualizerState.measure,
       measureElement: mockVirtualizerState.measureElement,
+      scrollToOffset: mockVirtualizerState.scrollToOffset,
     };
   },
 }));
@@ -70,6 +72,7 @@ beforeEach(() => {
   mockVirtualizerState.totalSize = 0;
   mockVirtualizerState.measure.mockClear();
   mockVirtualizerState.measureElement.mockClear();
+  mockVirtualizerState.scrollToOffset.mockClear();
 });
 
 function renderBody(props: Partial<RecommendationBodyProps> = {}) {
@@ -152,14 +155,15 @@ describe("RecommendationBody", () => {
     const rowB = container.querySelector('tr[data-index="1"]');
     expect(rowB).toHaveClass("is-dismissing");
 
-    // Top spacer (70px) and bottom spacer (420 - 280 = 140px) are rendered.
-    const spacerCells = Array.from(container.querySelectorAll("tbody td[colspan='10']"));
-    expect(
-      spacerCells.some((cell) => (cell as HTMLElement).style.height === "70px")
-    ).toBe(true);
-    expect(
-      spacerCells.some((cell) => (cell as HTMLElement).style.height === "140px")
-    ).toBe(true);
+    // Virtual track has full list height and body table is translated to the first row's offset.
+    const virtualTrack = container.querySelector(
+      ".recommendation-virtual-track"
+    ) as HTMLDivElement;
+    expect(virtualTrack.style.height).toBe("420px");
+    const bodyTable = container.querySelector(
+      ".recommendation-body-table"
+    ) as HTMLTableElement;
+    expect(bodyTable.style.transform).toBe("translate3d(0, 70px, 0)");
   });
 
   it("resets scrollTop to 0 when listKey changes", () => {
@@ -238,5 +242,37 @@ describe("RecommendationBody", () => {
 
     await screen.findByRole("button", { name: "Close audio preview" });
     expect(scrollContainer.style.paddingBottom).toBe("5rem");
+  });
+
+  it("shows the Back to top button after scrolling down and jumps directly to offset 0 when clicked", () => {
+    mockVirtualizerState.items = [{ index: 0, start: 0, end: 70, size: 70 }];
+    mockVirtualizerState.totalSize = 3000;
+
+    const { container } = renderBody({
+      recommendations: [ROW_A],
+      totalCount: 50,
+    });
+
+    const scrollContainer = container.querySelector(
+      ".recommendation-scroll"
+    ) as HTMLDivElement;
+
+    expect(
+      screen.queryByRole("button", { name: "Back to top" })
+    ).not.toBeInTheDocument();
+
+    scrollContainer.scrollTop = 1200;
+    fireEvent.scroll(scrollContainer);
+
+    const topButton = screen.getByRole("button", { name: "Back to top" });
+    mockVirtualizerState.scrollToOffset.mockClear();
+
+    fireEvent.click(topButton);
+
+    expect(mockVirtualizerState.scrollToOffset).toHaveBeenCalledWith(0);
+    expect(scrollContainer.scrollTop).toBe(0);
+    expect(
+      screen.queryByRole("button", { name: "Back to top" })
+    ).not.toBeInTheDocument();
   });
 });
