@@ -4,6 +4,7 @@ import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.Mods;
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotPresetRequest;
+import com.recommendosu.shared.dto.PlayerProfile;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationSettings;
 import tools.jackson.core.JacksonException;
@@ -741,6 +742,40 @@ public final class BotOptions {
             lines.add(label.equals(bestLabel) ? "**" + line + "**" : line);
         }
         return new FormattedPredictions(Mods.NM_SKILLS.get(bestLabel), String.join("\n", lines));
+    }
+
+    /** Formats a player's computed comfort zone stats into a concise single-line summary for Discord embeds. */
+    public static String formatProfileComfortZone(PlayerProfile p) {
+        List<String> stats = new ArrayList<>();
+        if (p.starRatingMean() != null && p.starRatingStd() != null) {
+            stats.add(String.format(Locale.US, "★%.2f ± %.2f", p.starRatingMean(), p.starRatingStd()));
+        }
+        if (p.arMean() != null && p.arStd() != null) {
+            stats.add(String.format(Locale.US, "AR %.1f ± %.1f", p.arMean(), p.arStd()));
+        }
+        if (p.odMean() != null && p.odStd() != null) {
+            stats.add(String.format(Locale.US, "OD %.1f ± %.1f", p.odMean(), p.odStd()));
+        }
+        if (p.bpmMean() != null && p.bpmStd() != null) {
+            stats.add(String.format(Locale.US, "%.0f ± %.0f BPM", p.bpmMean(), p.bpmStd()));
+        }
+        if (p.ppMean() != null && p.ppStd() != null) {
+            stats.add(String.format(Locale.US, "%.0f ± %.0f pp", p.ppMean(), p.ppStd()));
+        }
+        return stats.isEmpty() ? "Not enough plays yet." : String.join(" · ", stats);
+    }
+
+    /** Formats a player's top mod preferences into a concise middot-separated summary. */
+    public static String formatProfileMods(Map<String, Double> modPreferences) {
+        if (modPreferences == null || modPreferences.isEmpty()) {
+            return "None";
+        }
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, Double> e : modPreferences.entrySet()) {
+            String modLabel = "NM".equals(e.getKey()) ? "NM" : "+" + e.getKey();
+            parts.add(String.format(Locale.US, "**%s** (%.0f%%)", modLabel, e.getValue() * 100.0));
+        }
+        return String.join(" · ", parts);
     }
 
     private static boolean isAllDigits(String text) {

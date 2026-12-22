@@ -5,6 +5,7 @@ import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotPlayerResponse;
 import com.recommendosu.shared.dto.BotPresetResponse;
 import com.recommendosu.shared.dto.ChangelogEntry;
+import com.recommendosu.shared.dto.PlayerProfile;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
@@ -81,11 +82,24 @@ class RecommendOsuBotTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 
         server.createContext("/api/v1/bot/players/", ex -> {
-            String username = ex.getRequestURI().getPath().substring("/api/v1/bot/players/".length());
-            if ("missing".equals(username)) {
+            String rest = ex.getRequestURI().getPath().substring("/api/v1/bot/players/".length());
+            if (rest.endsWith("/profile")) {
+                long pid = Long.parseLong(rest.substring(0, rest.length() - "/profile".length()));
+                if (pid == 404L) {
+                    respondJson(ex, 200, new PlayerProfile(pid, 0, null, null, null, null, null, null, null, null, null, null, Map.of(), Map.of()));
+                } else {
+                    respondJson(ex, 200, new PlayerProfile(
+                            pid, 50, 6.2, 0.4, 9.4, 0.3, 8.7, 0.3, 195.0, 15.0, 320.0, 25.0,
+                            Map.of("NM", 0.6, "HD", 0.4),
+                            Map.of("NM1", 0.5, "NM2", 0.2, "NM3", 0.1, "NM4", 0.1, "NM5", 0.1)
+                    ));
+                }
+                return;
+            }
+            if ("missing".equals(rest)) {
                 respondJson(ex, 404, Map.of("detail", "Player missing not found."));
             } else {
-                respondJson(ex, 200, new BotPlayerResponse(100L, username));
+                respondJson(ex, 200, new BotPlayerResponse(100L, rest));
             }
         });
 
@@ -487,6 +501,42 @@ class RecommendOsuBotTest {
         RecordedReply unknown = dispatchSlash(30L, "doesnotexist", null, Map.of());
         assertTrue(unknown.ephemeral);
         assertEquals("Unknown command.", unknown.text);
+    }
+
+    @Test
+    void profileAndSimilarCommands() throws Exception {
+        // /profile without link or user
+        assertTrue(dispatchSlash(40L, "profile", null, Map.of()).text.contains("/link"));
+
+        // /profile happy path
+        links.put(40L, new BotPlayerResponse(100L, "peppy"));
+        RecordedReply profileReply = dispatchSlash(40L, "profile", null, Map.of());
+        assertEquals(1, profileReply.embeds.size());
+        assertTrue(profileReply.embeds.getFirst().getAuthor().getName().contains("peppy"));
+
+        // /profile with 0 plays
+        links.put(41L, new BotPlayerResponse(404L, "newplayer"));
+        RecordedReply emptyProfile = dispatchSlash(41L, "profile", null, Map.of());
+        assertTrue(emptyProfile.text.contains("Not enough osu!standard plays"));
+
+        // /similar validation errors
+        assertTrue(dispatchSlash(40L, "similar", null, Map.of()).text.contains("Give either"));
+        assertTrue(dispatchSlash(40L, "similar", null, Map.of("beatmap", "129891", "index", 1)).text.contains("Give either"));
+        assertTrue(dispatchSlash(40L, "similar", null, Map.of("index", 1)).text.contains("Run `/rec` first"));
+
+        // /similar by beatmap ID
+        recRows.set(sampleRecommendations(3));
+        RecordedReply simById = dispatchSlash(40L, "similar", null, Map.of("beatmap", "129891", "stars", "5-7"));
+        assertEquals(1, simById.embeds.size());
+
+        // /similar by index using previous recommendation
+        RecordedReply simByIdx = dispatchSlash(40L, "similar", null, Map.of("index", 1));
+        assertEquals(1, simByIdx.embeds.size());
+
+        // /similar empty result
+        recRows.set(List.of());
+        RecordedReply simEmpty = dispatchSlash(40L, "similar", null, Map.of("beatmap", "129891"));
+        assertTrue(simEmpty.text.contains("No similar maps matched"));
     }
 
     @Test

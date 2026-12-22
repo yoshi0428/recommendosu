@@ -12,6 +12,7 @@ import com.recommendosu.shared.dto.BotPresetDeleteResponse;
 import com.recommendosu.shared.dto.BotPresetRequest;
 import com.recommendosu.shared.dto.BotPresetResponse;
 import com.recommendosu.shared.dto.ChangelogEntry;
+import com.recommendosu.shared.dto.PlayerProfile;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
 import com.recommendosu.shared.dto.RecommendationSettings;
@@ -68,6 +69,13 @@ public final class BackendClient {
         // Path segments require %20 rather than application/x-www-form-urlencoded '+' for spaces in osu! usernames.
         String encoded = URLEncoder.encode(username, StandardCharsets.UTF_8).replace("+", "%20");
         return parseJson(send("GET", "/api/v1/bot/players/" + encoded, null, Map.of(), false), BotPlayerResponse.class);
+    }
+
+    /**
+     * Fetches the inferred difficulty, mod, and NM1-NM5 skill profile for {@code playerId}.
+     */
+    public PlayerProfile getPlayerProfile(long playerId) {
+        return parseJson(send("GET", "/api/v1/bot/players/" + playerId + "/profile", null, Map.of(), false), PlayerProfile.class);
     }
 
     /**

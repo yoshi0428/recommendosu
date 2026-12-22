@@ -153,7 +153,7 @@ class BotClientAndHelpTest {
     @Test
     void helpExamplesAndSlashCommandsMatchAndFitDiscordLimits() {
         List<CommandData> commands = RecommendOsuBot.buildCommands();
-        assertEquals(7, commands.size());
+        assertEquals(9, commands.size());
         SlashCommandData presetCmd = (SlashCommandData) commands.stream()
                 .filter(c -> c.getName().equals("preset")).findFirst().orElseThrow();
         assertEquals(List.of("save", "list", "delete"),

@@ -4,6 +4,7 @@ import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotPlayerResponse;
 import com.recommendosu.shared.dto.BotPresetRequest;
 import com.recommendosu.shared.dto.BotPresetResponse;
+import com.recommendosu.shared.dto.PlayerProfile;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
@@ -67,6 +68,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
     private static final String SUBCMD_DELETE = "delete";
     private static final String OPT_EXACT_MODS = "exact_mods";
     private static final String OPT_STATUS = "status";
+    private static final String OPT_BEATMAP = "beatmap";
+    private static final String OPT_INDEX = "index";
+    private static final String OPT_STARS = "stars";
     private static final int MAX_AUTOCOMPLETE_CHOICES = 25;
 
     private final BackendClient backend;
@@ -114,8 +118,15 @@ public final class RecommendOsuBot extends ListenerAdapter {
                         .addOption(OptionType.STRING, "username", "Your osu! username", true),
                 Commands.slash("unlink", "Remove your linked osu! account and forget your last /rec"),
                 Commands.slash("classify", "What a beatmap mostly tests: aim, streams, alt, tech, or speed & stamina")
-                        .addOption(OptionType.STRING, "beatmap", "Beatmap link or ID, e.g. https://osu.ppy.sh/b/129891")
-                        .addOptions(new OptionData(OptionType.INTEGER, "index", "A map from your last /rec, by its number in the list").setMinValue(1)),
+                        .addOption(OptionType.STRING, OPT_BEATMAP, "Beatmap link or ID, e.g. https://osu.ppy.sh/b/129891")
+                        .addOptions(new OptionData(OptionType.INTEGER, OPT_INDEX, "A map from your last /rec, by its number in the list").setMinValue(1)),
+                Commands.slash("profile", "Show your inferred difficulty comfort zone, mod preferences, and NM1-NM5 skill breakdown")
+                        .addOption(OptionType.STRING, "user", "osu! username (defaults to your linked account)"),
+                Commands.slash("similar", "Find beatmaps similar to a specific beatmap")
+                        .addOption(OptionType.STRING, OPT_BEATMAP, "Beatmap link or ID, e.g. https://osu.ppy.sh/b/129891")
+                        .addOptions(new OptionData(OptionType.INTEGER, OPT_INDEX, "A map from your last /rec, by its number in the list").setMinValue(1))
+                        .addOption(OptionType.STRING, "mods", "Optional mod filter, e.g. HD HR or =HDDT")
+                        .addOption(OptionType.STRING, OPT_STARS, "Optional star rating range, e.g. 5.5-6.5"),
                 Commands.slash("changelog", "What's new on recommendosu.com and in the bot"),
                 Commands.slash("help", "What /rec can do, with examples"));
     }
@@ -131,7 +142,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
                 hideOpt,
                 statusOpt,
                 new OptionData(OptionType.STRING, "year", "Year ranked, e.g. 2015, 2015-2020 or 2020+"),
-                new OptionData(OptionType.STRING, "stars", "Star rating range, e.g. 5.5-6.5, 6+ or <7"),
+                new OptionData(OptionType.STRING, OPT_STARS, "Star rating range, e.g. 5.5-6.5, 6+ or <7"),
                 new OptionData(OptionType.STRING, "bpm", "BPM range, e.g. 180-220, 200+ or <240"),
                 new OptionData(OptionType.STRING, "pp", "SS pp range, e.g. 300-400, 300+ or <450"),
                 new OptionData(OptionType.STRING, "cs", "Circle size range, e.g. 4-5 or <4.5"),
@@ -158,6 +169,8 @@ public final class RecommendOsuBot extends ListenerAdapter {
                     case "link" -> handleLink(event);
                     case "unlink" -> handleUnlink(event);
                     case "classify" -> handleClassify(event);
+                    case "profile" -> handleProfile(event);
+                    case "similar" -> handleSimilar(event);
                     case "changelog" -> handleChangelog(event);
                     case "help" -> handleHelp(event);
                     default -> event.reply("Unknown command.").setEphemeral(true).queue();
@@ -436,6 +449,34 @@ public final class RecommendOsuBot extends ListenerAdapter {
         return ranges;
     }
 
+    private void handleProfile(SlashCommandInteractionEvent event) {
+        long userId = event.getUser().getIdLong();
+        String userArg = opt(event, "user", OptionMapping::getAsString);
+        Optional<BotPlayerResponse> linked = backend.getLink(userId);
+        if (userArg == null && linked.isEmpty()) {
+            throw new BotOptions.OptionException("Link your osu! account with `/link`, or pass `user`.");
+        }
+        event.deferReply().complete();
+        BotPlayerResponse target = userArg == null ? linked.orElseThrow() : backend.getPlayer(userArg);
+        PlayerProfile profile = backend.getPlayerProfile(target.playerId());
+        if (profile.scoreCount() == 0) {
+            event.getHook().sendMessage("Not enough osu!standard plays found for **"
+                    + BotOptions.escapeMarkdown(target.username()) + "**.").queue();
+            return;
+        }
+        EmbedBuilder embed = new EmbedBuilder()
+                .setAuthor(target.username() + "'s Recommender Profile", OSU_USER_URL + target.playerId(), OSU_AVATAR_URL + target.playerId())
+                .setColor(EMBED_COLOR)
+                .addField("Comfort Zone", BotOptions.formatProfileComfortZone(profile), false)
+                .addField("Top Mods", BotOptions.formatProfileMods(profile.modPreferences()), false)
+                .setFooter("Based on " + profile.scoreCount() + " stored plays · " + SITE_HOST);
+        if (profile.skillPreferences() != null && !profile.skillPreferences().isEmpty()) {
+            BotOptions.FormattedPredictions skills = BotOptions.formatPredictions(profile.skillPreferences());
+            embed.addField("Skill Focus (" + skills.bestSkill() + ")", skills.lines(), false);
+        }
+        event.getHook().sendMessageEmbeds(embed.build()).queue();
+    }
+
     private void handleLink(SlashCommandInteractionEvent event) {
         String username = opt(event, "username", OptionMapping::getAsString);
         event.deferReply(true).complete();
@@ -455,29 +496,42 @@ public final class RecommendOsuBot extends ListenerAdapter {
         event.reply(msg).setEphemeral(true).queue();
     }
 
-    private void handleClassify(SlashCommandInteractionEvent event) {
-        String beatmapArg = opt(event, "beatmap", OptionMapping::getAsString);
-        Integer indexArg = opt(event, "index", OptionMapping::getAsInt);
+    private record BeatmapOption(String beatmapId, Integer indexArg, String lastRecId) {}
+    private record ResolvedSeed(String beatmapId, String seedMods) {}
+
+    private BeatmapOption parseBeatmapOption(SlashCommandInteractionEvent event, long userId) {
+        String beatmapArg = opt(event, OPT_BEATMAP, OptionMapping::getAsString);
+        Integer indexArg = opt(event, OPT_INDEX, OptionMapping::getAsInt);
         if ((beatmapArg != null) == (indexArg != null)) {
             throw new BotOptions.OptionException("Give either `beatmap` or `index`.");
         }
-        String beatmapId = null;
-        String lastRecId = null;
-        if (beatmapArg != null) {
-            beatmapId = BotOptions.parseBeatmapId(beatmapArg);
-        } else if ((lastRecId = lastRecommendationIds.get(event.getUser().getIdLong())) == null) {
+        String beatmapId = beatmapArg != null ? BotOptions.parseBeatmapId(beatmapArg) : null;
+        String lastRecId = indexArg != null ? lastRecommendationIds.get(userId) : null;
+        if (indexArg != null && lastRecId == null) {
             throw new BotOptions.OptionException("Run `/rec` first, then pick a map from it with `index`.");
         }
+        return new BeatmapOption(beatmapId, indexArg, lastRecId);
+    }
+
+    private ResolvedSeed resolveBeatmapOption(BeatmapOption option, long userId) {
+        if (option.indexArg() == null) {
+            return new ResolvedSeed(option.beatmapId(), null);
+        }
+        RecommendationPageResponse page = backend.recommendationPage(option.lastRecId(), userId, option.indexArg() - 1, 1);
+        if (page.recommendations() == null || page.recommendations().isEmpty()) {
+            throw new BotOptions.OptionException(String.format(Locale.US, "Your last `/rec` has maps 1 to %,d.", page.totalCount()));
+        }
+        Recommendation picked = page.recommendations().getFirst();
+        return new ResolvedSeed(picked.beatmapId(), picked.mods());
+    }
+
+    private void handleClassify(SlashCommandInteractionEvent event) {
+        long userId = event.getUser().getIdLong();
+        BeatmapOption option = parseBeatmapOption(event, userId);
         event.deferReply(true).complete();
 
-        if (indexArg != null) {
-            RecommendationPageResponse page = backend.recommendationPage(lastRecId, event.getUser().getIdLong(), indexArg - 1, 1);
-            if (page.recommendations() == null || page.recommendations().isEmpty()) {
-                throw new BotOptions.OptionException(String.format(Locale.US, "Your last `/rec` has maps 1 to %,d.", page.totalCount()));
-            }
-            beatmapId = page.recommendations().getFirst().beatmapId();
-        }
-        BotClassifyResponse res = backend.classify(beatmapId);
+        ResolvedSeed seed = resolveBeatmapOption(option, userId);
+        BotClassifyResponse res = backend.classify(seed.beatmapId());
         BotOptions.FormattedPredictions formatted = BotOptions.formatPredictions(res.predictions());
         MessageEmbed embed = new EmbedBuilder()
                 .setTitle(BotOptions.formatBeatmapTitle(res), BotOptions.beatmapUrl(res.beatmapId()))
@@ -488,6 +542,54 @@ public final class RecommendOsuBot extends ListenerAdapter {
                         res.starRating(), res.creator()))
                 .build();
         event.getHook().sendMessageEmbeds(embed).setEphemeral(true).queue();
+    }
+
+    private static String resolveSimilarLabel(RecommendationResponse result, String beatmapId) {
+        Recommendation first = result.recommendations().getFirst();
+        if (first.matchedBeatmapTitle() != null && !first.matchedBeatmapTitle().isBlank()) {
+            return first.matchedBeatmapArtist() + " - " + first.matchedBeatmapTitle();
+        }
+        return "beatmap #" + beatmapId;
+    }
+
+    private void handleSimilar(SlashCommandInteractionEvent event) {
+        long userId = event.getUser().getIdLong();
+        BeatmapOption option = parseBeatmapOption(event, userId);
+
+        Map<String, String> ranges = new LinkedHashMap<>();
+        String starsArg = opt(event, OPT_STARS, OptionMapping::getAsString);
+        if (starsArg != null) {
+            ranges.put(OPT_STARS, starsArg);
+        }
+        RecommendationSettings settings = BotOptions.buildSettings(
+                null, opt(event, "mods", OptionMapping::getAsString), null, "none", null, ranges);
+
+        event.deferReply().complete();
+
+        ResolvedSeed seed = resolveBeatmapOption(option, userId);
+        Optional<BotPlayerResponse> linked = backend.getLink(userId);
+        linked.ifPresent(p -> {
+            settings.playerId = p.playerId();
+            settings.excludeAlreadyPlayed = true;
+        });
+        settings.seedBeatmapId = seed.beatmapId();
+        if (seed.seedMods() != null && !seed.seedMods().isBlank()) {
+            settings.seedMods = seed.seedMods();
+        }
+
+        RecommendationResponse result = backend.recommend(settings, userId, linked.isPresent());
+        lastRecommendationIds.put(userId, result.recommendationId());
+        if (result.recommendations() == null || result.recommendations().isEmpty()) {
+            event.getHook().sendMessage("No similar maps matched those filters for beatmap `" + seed.beatmapId() + "`.").queue();
+            return;
+        }
+
+        String label = resolveSimilarLabel(result, seed.beatmapId());
+        long sessionPlayerId = settings.playerId != null ? settings.playerId : 0L;
+        PaginationSession session = new PaginationSession(userId, sessionPlayerId, "similar to " + label, result);
+        activeViews.put(result.recommendationId(), session);
+        RenderedPage firstPage = session.initialPage(backend);
+        event.getHook().sendMessageEmbeds(firstPage.embed()).setComponents(firstPage.buttons()).queue();
     }
 
     private void handleChangelog(SlashCommandInteractionEvent event) {
