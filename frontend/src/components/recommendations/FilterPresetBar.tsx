@@ -12,9 +12,17 @@ import PresetSaveControl from "./PresetSaveControl";
 
 import "./FilterPresetBar.css";
 
+export interface ActiveModePill {
+  label: string;
+  title?: string;
+  clearLabel?: string;
+  onClear: () => void;
+}
+
 export interface FilterPresetBarProps {
   presets: FilterPreset[];
   activePresetId: string | null;
+  activeMode?: ActiveModePill | null;
   onSelectDefault: () => void;
   onSelectPreset: (preset: FilterPreset) => void;
   onSavePreset: (name: string) => SavePresetResult;
@@ -29,6 +37,7 @@ export interface FilterPresetBarProps {
 function FilterPresetBar({
   presets,
   activePresetId,
+  activeMode = null,
   onSelectDefault,
   onSelectPreset,
   onSavePreset,
@@ -89,12 +98,32 @@ function FilterPresetBar({
         aria-label="Filter presets"
       >
         <div ref={scrollRef} className="filter-preset-scroll">
+          {activeMode && (
+            <div
+              className="filter-preset-mode-pill"
+              title={activeMode.title ?? activeMode.label}
+            >
+              <span className="filter-preset-mode-label text-truncate">
+                {activeMode.label}
+              </span>
+              <button
+                type="button"
+                className="filter-preset-pill-delete"
+                aria-label={activeMode.clearLabel ?? "Clear active mode"}
+                title={activeMode.clearLabel ?? "Clear active mode"}
+                onClick={activeMode.onClear}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             className={`filter-preset-chip filter-preset-default${
-              isDefaultActive ? " is-active" : ""
+              isDefaultActive && !activeMode ? " is-active" : ""
             }`}
-            aria-pressed={isDefaultActive}
+            aria-pressed={isDefaultActive && !activeMode}
             onClick={onSelectDefault}
           >
             Default

@@ -55,6 +55,24 @@
   color: #cfe2ff;
 }
 
+.filter-preset-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  max-width: min(320px, 65vw);
+  border-radius: 999px;
+  border: 1px solid #3dd5f3;
+  background-color: #10323c;
+  color: #cff4fc;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+.filter-preset-mode-label {
+  padding: 0.3rem 0.35rem 0.3rem 0.7rem;
+  min-width: 0;
+}
+
 .filter-preset-pill-select {
   padding: 0.3rem 0.35rem 0.3rem 0.7rem;
   border: 0;

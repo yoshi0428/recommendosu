@@ -22,6 +22,7 @@ export const DEFAULT_PRESET_ID = "__default__";
 // UI-editable keys that are omitted from createDefaultSettings() until touched.
 const OPTIONAL_FILTER_DEFAULTS = {
   exclude_already_played: true,
+  exclude_dismissed: true,
   exclude_recent_plays: false,
   exact_mods: false,
   min_year: null as number | null,
@@ -536,4 +537,182 @@ export function summarizePresetFilters(
   appendDifficultyAndScoringSummaries(entries, filters, defaults);
 
   return entries;
+}
+
+const URL_NUMERIC_FILTER_KEYS: ReadonlyArray<keyof RecommendationFilters> =
+  RANGE_SUMMARY_FIELDS.flatMap(([key]) => [
+    `min_${key}` as keyof RecommendationFilters,
+    `max_${key}` as keyof RecommendationFilters,
+  ]);
+
+const URL_BOOLEAN_FILTER_KEYS: ReadonlyArray<keyof RecommendationFilters> = [
+  "exclude_already_played",
+  "exclude_dismissed",
+  "exclude_recent_plays",
+  "exact_mods",
+];
+
+function appendScalarSearchParams(
+  params: URLSearchParams,
+  filters: RecommendationFilters,
+  defaults: RecommendationFilters
+): void {
+  for (const key of URL_BOOLEAN_FILTER_KEYS) {
+    if (filters[key] !== defaults[key]) {
+      params.set(key, filters[key] ? "1" : "0");
+    }
+  }
+  for (const key of URL_NUMERIC_FILTER_KEYS) {
+    const val = filters[key];
+    if (typeof val === "number" && Number.isFinite(val)) {
+      params.set(key, String(val));
+    }
+  }
+}
+
+function appendSeedSearchParams(
+  params: URLSearchParams,
+  rawFilters: Partial<RecommendationFilters> | RecommendationSettings
+): void {
+  const maybeSeed = rawFilters as Partial<RecommendationSettings>;
+  const rawId =
+    typeof maybeSeed.seed_beatmap_id === "string"
+      ? maybeSeed.seed_beatmap_id.trim()
+      : "";
+  if (!/^\d{1,20}$/.test(rawId)) {
+    return;
+  }
+  params.set("seed_beatmap_id", rawId);
+  const mods = maybeSeed.seed_mods?.trim().toUpperCase();
+  if (mods && mods !== "NM") {
+    params.set("seed_mods", mods);
+  }
+}
+
+/**
+ * Serializes all non-default filter fields into a compact URL query string
+ * (leading `?`, or `""` when all settings match defaults).
+ */
+export function serializeFiltersToSearchParams(
+  rawFilters: Partial<RecommendationFilters> | RecommendationSettings
+): string {
+  const filters = extractPresetFilters(rawFilters);
+  const defaults = createDefaultFilters();
+  const params = new URLSearchParams();
+
+  if (filters.beatmap_status !== defaults.beatmap_status) {
+    params.set("status", filters.beatmap_status);
+  }
+  if (filters.mods.length > 0) {
+    params.set("mods", filters.mods.join(","));
+  }
+  if (!sameModSet(filters.excluded_mods, defaults.excluded_mods)) {
+    params.set("excluded_mods", filters.excluded_mods.join(","));
+  }
+  appendScalarSearchParams(params, filters, defaults);
+  appendSeedSearchParams(params, rawFilters);
+
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+/**
+ * Parses an optional single-map similarity seed (`seed_beatmap_id` and `seed_mods`)
+ * from `window.location.search`.
+ */
+export function parseSeedFromSearchParams(
+  search: string
+): { beatmapId: string; mods: string } | null {
+  if (!search || search === "?") {
+    return null;
+  }
+  const params = new URLSearchParams(search);
+  const rawId = params.get("seed_beatmap_id")?.trim();
+  if (!rawId || !/^\d{1,20}$/.test(rawId)) {
+    return null;
+  }
+  const rawMods = params.get("seed_mods")?.trim().toUpperCase();
+  return {
+    beatmapId: rawId,
+    mods: rawMods && rawMods.length > 0 ? rawMods : "NM",
+  };
+}
+
+function parseModListParam(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((m) => m.trim().toUpperCase())
+    .filter(Boolean);
+}
+
+function parseBooleanParams(
+  params: URLSearchParams,
+  raw: Record<string, unknown>
+): boolean {
+  let found = false;
+  for (const key of URL_BOOLEAN_FILTER_KEYS) {
+    const val = params.get(key);
+    if (val !== null) {
+      raw[key] = val === "1" || val === "true";
+      found = true;
+    }
+  }
+  return found;
+}
+
+function parseNumericParams(
+  params: URLSearchParams,
+  raw: Record<string, unknown>
+): boolean {
+  let found = false;
+  for (const key of URL_NUMERIC_FILTER_KEYS) {
+    const val = params.get(key);
+    if (val !== null && val.trim() !== "") {
+      const num = Number(val);
+      if (Number.isFinite(num)) {
+        raw[key] = num;
+        found = true;
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Parses shareable filter query parameters from `window.location.search`.
+ * Returns `null` if no recognized filter params are present.
+ */
+export function parseFiltersFromSearchParams(
+  search: string
+): RecommendationFilters | null {
+  if (!search || search === "?") {
+    return null;
+  }
+  const params = new URLSearchParams(search);
+  const raw: Record<string, unknown> = {};
+  let foundAny = false;
+
+  const status = params.get("status");
+  if (status !== null) {
+    raw.beatmap_status = status;
+    foundAny = true;
+  }
+  const mods = params.get("mods");
+  if (mods !== null) {
+    raw.mods = parseModListParam(mods);
+    foundAny = true;
+  }
+  const excluded = params.get("excluded_mods");
+  if (excluded !== null) {
+    raw.excluded_mods = parseModListParam(excluded);
+    foundAny = true;
+  }
+  if (parseBooleanParams(params, raw)) {
+    foundAny = true;
+  }
+  if (parseNumericParams(params, raw)) {
+    foundAny = true;
+  }
+
+  return foundAny ? extractPresetFilters(raw) : null;
 }

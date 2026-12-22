@@ -11,6 +11,7 @@ import {
 import type {
   FeedbackEvent,
   FeedbackEventType,
+  PlayerProfile,
   Recommendation,
   RecommendationPageResponse,
   RecommendationSettings,
@@ -18,7 +19,9 @@ import type {
 } from "../types/recommendation";
 
 // Matches DEFAULT_PAGE_SIZE in backend/.../controller/RecommendController.java.
-const RECOMMENDATION_PAGE_SIZE = 1000;
+export const RECOMMENDATION_PAGE_SIZE = 250;
+// Prefetch the next page once the viewport approaches within this many rows of a page boundary.
+const PAGE_PREFETCH_MARGIN = 75;
 const SEARCH_DEBOUNCE_MS = 200;
 // Matches ResultCache.RESULT_TTL_NANOS on the backend (30 minutes).
 const RESULT_STALE_TIME_MS = 30 * 60_000;
@@ -29,8 +32,10 @@ export const TOAST_DURATION_MS = 5000;
 export interface RecommendationResultState {
   id: string | null;
   playerId: number | null;
+  playerProfile: PlayerProfile | null;
   totalCount: number;
   rows: Array<Recommendation | undefined>;
+  loadedPages: Set<number>;
   version: number;
 }
 
@@ -39,6 +44,7 @@ export interface SearchResultState {
   totalCount: number;
   rows: Array<Recommendation | undefined>;
   positions: Array<number | undefined>;
+  loadedPages: Set<number>;
   version: number;
   loading: boolean;
 }
@@ -87,8 +93,10 @@ interface UndoDismissMutationContext {
 const EMPTY_RESULT: RecommendationResultState = {
   id: null,
   playerId: null,
+  playerProfile: null,
   totalCount: 0,
   rows: [],
+  loadedPages: new Set(),
   version: 0,
 };
 
@@ -97,6 +105,7 @@ const EMPTY_SEARCH: SearchResultState = {
   totalCount: 0,
   rows: [],
   positions: [],
+  loadedPages: new Set(),
   version: 0,
   loading: false,
 };
@@ -152,6 +161,7 @@ function buildSparseList(
   totalCount: number;
   rows: Array<Recommendation | undefined>;
   positions: Array<number | undefined>;
+  loadedPages: Set<number>;
 };
 function buildSparseList(
   data: RecommendationPageResponse | null | undefined,
@@ -159,6 +169,7 @@ function buildSparseList(
 ): {
   totalCount: number;
   rows: Array<Recommendation | undefined>;
+  loadedPages: Set<number>;
 };
 function buildSparseList(
   data: RecommendationPageResponse | null | undefined,
@@ -172,15 +183,20 @@ function buildSparseList(
   const positions: Array<number | undefined> | null = includePositions
     ? new Array(totalCount)
     : null;
+  const loadedPages = new Set<number>();
   firstPage.forEach((item, index) => {
     rows[index] = item;
     if (positions) {
       positions[index] = data?.positions?.[index] ?? index;
     }
   });
+  const initialPageCount = Math.ceil(firstPage.length / RECOMMENDATION_PAGE_SIZE);
+  for (let p = 0; p < initialPageCount; p++) {
+    loadedPages.add(p);
+  }
   return includePositions
-    ? { totalCount, rows, positions }
-    : { totalCount, rows };
+    ? { totalCount, rows, positions, loadedPages }
+    : { totalCount, rows, loadedPages };
 }
 
 /**
@@ -357,6 +373,7 @@ export function useRecommendationResults() {
         setResult({
           id: resolvedId,
           playerId: data?.player_id ?? settings.player_id,
+          playerProfile: data?.player_profile ?? null,
           ...buildSparseList(data),
           version: 0,
         });
@@ -401,58 +418,63 @@ export function useRecommendationResults() {
   const isSearchActive =
     hasResults && searchQuery.trim() !== "" && searchResult.query !== "";
 
-  // Fetch any unloaded pages overlapping [startIndex, endIndex] via TanStack Query
+  // Fetch any unloaded pages overlapping [startIndex, endIndex + prefetchMargin] via TanStack Query
   // (deduplicates concurrent fetches and caches pages per recommendationId + query).
+  const resultId = result.id;
+  const targetTotalCount = isSearchActive ? searchResult.totalCount : result.totalCount;
+  const targetRows = isSearchActive ? searchResult.rows : result.rows;
+  const targetLoadedPages = isSearchActive ? searchResult.loadedPages : result.loadedPages;
+  const targetPositions = searchResult.positions;
+  const activeQuery = isSearchActive ? searchResult.query : "";
+
   const loadRange = useCallback(
     (startIndex: number, endIndex: number) => {
-      const { id } = result;
-      const target = isSearchActive ? searchResult : result;
-      const { totalCount, rows } = target;
-      const query = isSearchActive ? searchResult.query : "";
-
-      if (!id || totalCount === 0) {
+      if (!resultId || targetTotalCount === 0) {
         return;
       }
 
       const firstPage = Math.floor(startIndex / RECOMMENDATION_PAGE_SIZE);
-      // Offset endIndex by dismissedIds.size so dismissing rows from an earlier page
-      // still triggers fetching the next page as soon as its shifted slots enter view.
+      // Offset endIndex by dismissedIds.size (so dismissing rows from an earlier page still
+      // triggers the next page) plus PAGE_PREFETCH_MARGIN for seamless lookahead loading.
       const lastPage = Math.floor(
-        Math.min(endIndex + dismissedIds.size, totalCount - 1) /
-          RECOMMENDATION_PAGE_SIZE
+        Math.min(
+          endIndex + dismissedIds.size + PAGE_PREFETCH_MARGIN,
+          targetTotalCount - 1
+        ) / RECOMMENDATION_PAGE_SIZE
       );
 
       for (let page = firstPage; page <= lastPage; page++) {
         const offset = page * RECOMMENDATION_PAGE_SIZE;
-        if (rows[offset] !== undefined) {
+        if (targetRows[offset] !== undefined) {
           continue;
         }
 
-        fetchPage(id, page, query)
+        fetchPage(resultId, page, activeQuery)
           .then((data) => {
-            if (rows[offset] !== undefined) {
+            if (targetRows[offset] !== undefined) {
               return;
             }
 
             // Mutate the sparse array in place to avoid copying tens of thousands
             // of slots on every page fetch, then bump `version` to trigger a re-render.
             data.recommendations.forEach((recommendation, index) => {
-              rows[offset + index] = recommendation;
+              targetRows[offset + index] = recommendation;
               if (isSearchActive) {
-                searchResult.positions[offset + index] =
+                targetPositions[offset + index] =
                   data.positions?.[index] ?? offset + index;
               }
             });
+            targetLoadedPages.add(page);
 
             if (isSearchActive) {
               setSearchResult((current) =>
-                current.query === query
+                current.query === activeQuery
                   ? { ...current, version: current.version + 1 }
                   : current
               );
             } else {
               setResult((current) =>
-                current.id === id
+                current.id === resultId
                   ? { ...current, version: current.version + 1 }
                   : current
               );
@@ -473,7 +495,17 @@ export function useRecommendationResults() {
           });
       }
     },
-    [fetchPage, result, searchResult, isSearchActive, dismissedIds.size]
+    [
+      fetchPage,
+      resultId,
+      targetTotalCount,
+      targetRows,
+      targetLoadedPages,
+      targetPositions,
+      activeQuery,
+      isSearchActive,
+      dismissedIds.size,
+    ]
   );
 
   const runSearch = useCallback(
@@ -707,37 +739,40 @@ export function useRecommendationResults() {
   const rawTarget = isSearchActive ? searchResult : result;
 
   // Memoized view selector: filters out dismissed variants without re-fetching.
-  // Depends on `rawTarget` (whose reference changes whenever `version` bumps on
-  // in-place sparse-array page loads) so newly fetched pages re-enter the view.
+  // Scans only loaded pages in O(loadedRows) instead of O(totalCount) so sparse
+  // 100k+ result arrays stay fast after dismissing beatmaps.
   const { activeRows, activeTotalCount } = useMemo(() => {
-    const { rows: rawRows, totalCount: rawTotalCount } = rawTarget;
+    const { rows: rawRows, totalCount: rawTotalCount, loadedPages } = rawTarget;
     if (dismissedIds.size === 0) {
       return { activeRows: rawRows, activeTotalCount: rawTotalCount };
     }
 
-    const filtered: Array<Recommendation | undefined> = [];
+    const filtered: Array<Recommendation | undefined> = new Array(rawTotalCount);
     let hiddenCount = 0;
+    const sortedPages = Array.from(loadedPages).sort((a, b) => a - b);
 
-    for (let i = 0; i < rawTotalCount; i++) {
-      const row = rawRows[i];
-      if (row === undefined) {
-        filtered.push(undefined);
-        continue;
+    for (const page of sortedPages) {
+      const start = page * RECOMMENDATION_PAGE_SIZE;
+      const end = Math.min(rawTotalCount, start + RECOMMENDATION_PAGE_SIZE);
+      for (let i = start; i < end; i++) {
+        const row = rawRows[i];
+        if (row === undefined) {
+          continue;
+        }
+
+        const key = variantKeyOf(row);
+        if (key !== undefined && dismissedIds.has(key)) {
+          hiddenCount += 1;
+          continue;
+        }
+
+        filtered[i - hiddenCount] = row;
       }
-
-      const key = variantKeyOf(row);
-      if (key !== undefined && dismissedIds.has(key)) {
-        hiddenCount += 1;
-        continue;
-      }
-
-      filtered.push(row);
     }
 
-    return {
-      activeRows: filtered,
-      activeTotalCount: Math.max(0, rawTotalCount - hiddenCount),
-    };
+    const activeTotalCount = Math.max(0, rawTotalCount - hiddenCount);
+    filtered.length = activeTotalCount;
+    return { activeRows: filtered, activeTotalCount };
   }, [rawTarget, dismissedIds]);
 
   return {

@@ -4,11 +4,13 @@ import { Link } from "react-router-dom";
 import { CupHot } from "react-bootstrap-icons";
 import type { SavePresetResult } from "../hooks/useFilterPresets";
 import type {
+  PlayerProfile,
   RecommendationSettings,
   UpdateNestedSettingFn,
   UpdateSettingFn,
 } from "../types/recommendation";
 import ModCheckboxes from "./ModCheckboxes";
+import PlayerProfileModal from "./recommendations/PlayerProfilePanel";
 import RecommendationSettingsModal from "./recommendations/RecommendationSettingsModal";
 import "./SiteHeader.css";
 
@@ -92,6 +94,8 @@ export interface SiteHeaderProps {
   onRunRecommendations: () => void | Promise<void>;
   onCancelRecommendations?: () => void | Promise<void>;
   onSavePreset?: (rawName: string) => SavePresetResult;
+  onCopyFilterLink?: () => void;
+  playerProfile?: PlayerProfile | null;
   loading: boolean;
   logout?: () => Promise<void>;
 }
@@ -107,6 +111,8 @@ function SiteHeader({
   onRunRecommendations,
   onCancelRecommendations,
   onSavePreset,
+  onCopyFilterLink,
+  playerProfile = null,
   loading,
   logout,
 }: Readonly<SiteHeaderProps>) {
@@ -121,9 +127,9 @@ function SiteHeader({
   };
 
   return (
-    <header className="site-header border-bottom py-2">
-      <div className="container-fluid px-3 px-md-4">
-        <div className="site-header-grid row align-items-center g-2">
+    <header className="site-header px-2 px-md-4">
+      <div className="border-bottom py-2">
+        <div className="site-header-grid row align-items-center g-2 mx-0">
           <div className="site-header-coffee col-12 col-lg-2 order-last order-lg-first d-flex justify-content-center justify-content-lg-start">
             <a
               href="https://buymeacoffee.com/recommendosu"
@@ -195,8 +201,11 @@ function SiteHeader({
                     onRunRecommendations={onRunRecommendations}
                     onCancelRecommendations={onCancelRecommendations}
                     onSavePreset={onSavePreset}
+                    onCopyFilterLink={onCopyFilterLink}
                     loading={loading}
                   />
+
+                  <PlayerProfileModal profile={playerProfile} />
                 </div>
               </Form>
             </div>
