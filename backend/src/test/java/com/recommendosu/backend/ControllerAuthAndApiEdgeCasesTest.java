@@ -102,7 +102,7 @@ class ControllerAuthAndApiEdgeCasesTest {
         when(apiFactory.forApplication()).thenReturn(appClient);
         RecommendOsuProperties props = testProps("id", "secret", "http://cb", false);
 
-        RecommendController ctrl = new RecommendController(recService, feedbackService, resultCache, apiFactory, props);
+        RecommendController ctrl = new RecommendController(recService, resultCache, apiFactory, props);
         AuthenticatedPlayer player = new AuthenticatedPlayer(42L, "sess-1");
 
         // Missing/blank X-Recommendation-Id
@@ -111,7 +111,7 @@ class ControllerAuthAndApiEdgeCasesTest {
 
         // Cancelled mid-flight -> 204 with X-Recommendation-Cancelled: true
         when(recService.registerCancellation("rec-cancel")).thenReturn(new AtomicBoolean(false));
-        when(recService.recommendPlayer(any(), eq("sess-1"), eq(42L), eq(false), any(), eq(true)))
+        when(recService.recommendPlayerWithProfile(any(), eq("sess-1"), eq(42L), eq(false), any(), eq(true)))
                 .thenThrow(new ContentSimilarity.CancellationException());
         ResponseEntity<RecommendationResponse> cancelled = ctrl.recommend(player, null, "rec-cancel");
         assertEquals(HttpStatus.NO_CONTENT, cancelled.getStatusCode());

@@ -1,10 +1,9 @@
 package com.recommendosu.backend.web;
 
-import com.recommendosu.backend.config.RecommendOsuProperties;
-
-import com.recommendosu.backend.auth.SessionTokenRepository;
 import com.recommendosu.backend.auth.AuthenticatedPlayer;
 import com.recommendosu.backend.auth.CurrentPlayer;
+import com.recommendosu.backend.auth.SessionTokenRepository;
+import com.recommendosu.backend.config.RecommendOsuProperties;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

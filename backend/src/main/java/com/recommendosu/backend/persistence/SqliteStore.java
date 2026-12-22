@@ -40,7 +40,9 @@ public final class SqliteStore {
             "CREATE TABLE IF NOT EXISTS played_beatmaps (player_id INTEGER NOT NULL, beatmap_id TEXT NOT NULL, play_count INTEGER NOT NULL, PRIMARY KEY (player_id, beatmap_id)) WITHOUT ROWID",
             "CREATE TABLE IF NOT EXISTS played_beatmaps_sync (player_id INTEGER PRIMARY KEY, synced_at TEXT NOT NULL, beatmap_count INTEGER NOT NULL)",
             "CREATE TABLE IF NOT EXISTS discord_links (discord_user_id INTEGER PRIMARY KEY, player_id INTEGER NOT NULL, username TEXT NOT NULL, linked_at TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS discord_presets (discord_user_id INTEGER NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, settings_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (discord_user_id, name_key)) WITHOUT ROWID"
+            "CREATE TABLE IF NOT EXISTS discord_presets (discord_user_id INTEGER NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, settings_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (discord_user_id, name_key)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS player_presets (player_id INTEGER NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, settings_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (player_id, name_key)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS dismissed_beatmaps (player_id INTEGER NOT NULL, beatmap_id TEXT NOT NULL, dismissed_at TEXT NOT NULL, PRIMARY KEY (player_id, beatmap_id)) WITHOUT ROWID"
     );
 
     private final Path dbPath;

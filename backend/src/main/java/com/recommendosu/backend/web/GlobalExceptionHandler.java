@@ -21,7 +21,7 @@ import java.util.NoSuchElementException;
  * Translates domain, validation, and upstream osu! API exceptions thrown by REST controllers
  * into uniform JSON {@link ErrorResponse} payloads.
  */
-// Scoped to our controller package so Springdoc's own OpenAPI/Swagger endpoints are never intercepted.
+// Scoped to our backend package so Springdoc's own OpenAPI/Swagger endpoints are never intercepted.
 @RestControllerAdvice(basePackages = "com.recommendosu.backend")
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);

@@ -50,6 +50,8 @@ public final class VariantRanking {
 
     private record StarWindow(Double minStars, Double maxStars) {}
 
+    private record SimilaritySource(double[] byBm, ContentSimilarity.SingleVariantScorer perVariant) {}
+
     private static final class FloatFilter {
         final float[] col;
         final boolean hasMin;
@@ -114,6 +116,7 @@ public final class VariantRanking {
 
     private static final class ScoringInputs {
         final double[] similarityByBm;
+        final ContentSimilarity.SingleVariantScorer variantScorer;
         final double[] modScoreByCode;
         final double[] classScoreByBm;
         final DifficultyParams diff;
@@ -123,10 +126,12 @@ public final class VariantRanking {
         final double wClass;
 
         ScoringInputs(
-                double[] similarityByBm, double[] modScoreByCode, double[] classScoreByBm,
+                double[] similarityByBm, ContentSimilarity.SingleVariantScorer variantScorer,
+                double[] modScoreByCode, double[] classScoreByBm,
                 DifficultyParams diff, RecommendationConfig cfg
         ) {
             this.similarityByBm = similarityByBm;
+            this.variantScorer = variantScorer;
             this.modScoreByCode = modScoreByCode;
             this.classScoreByBm = classScoreByBm;
             this.diff = diff;
@@ -370,8 +375,28 @@ public final class VariantRanking {
             RecommendationSettings settings, AtomicBoolean cancelled
     ) {
         ContentSimilarity.checkCancelled(cancelled);
-        long startNs = System.nanoTime();
+        return rankVariantsInternal(
+                table, new SimilaritySource(similarityByBm, null), modPreferences, difficultyProfile, categoryPreferences, settings, cancelled);
+    }
 
+    /**
+     * Ranks candidate variants using per-variant content similarity against a single seed variant row.
+     */
+    public static VariantTable.VariantRows rankVariantsForSeed(
+            VariantTable table, ContentSimilarity.SingleVariantScorer variantScorer,
+            Map<String, Double> modPreferences, Map<String, Double> difficultyProfile,
+            Map<String, Double> categoryPreferences, RecommendationSettings settings, AtomicBoolean cancelled
+    ) {
+        return rankVariantsInternal(
+                table, new SimilaritySource(null, variantScorer), modPreferences, difficultyProfile, categoryPreferences, settings, cancelled);
+    }
+
+    private static VariantTable.VariantRows rankVariantsInternal(
+            VariantTable table, SimilaritySource similarity,
+            Map<String, Double> modPreferences, Map<String, Double> difficultyProfile,
+            Map<String, Double> categoryPreferences, RecommendationSettings settings, AtomicBoolean cancelled
+    ) {
+        long startNs = System.nanoTime();
         validateFilterRanges(settings);
         StarWindow starWindow = resolveStarWindow(settings, difficultyProfile);
         boolean[] allowedMod = buildModMask(table.modNames, settings.mods, settings.exactMods, settings.excludedMods);
@@ -393,7 +418,8 @@ public final class VariantRanking {
         DifficultyParams diff = extractDifficultyParams(table, difficultyProfile, settings);
         FloatFilter[] activeFilters = buildActiveFloatFilters(table, settings, starWindow);
         CandidateFilters filters = new CandidateFilters(allowedMod, allowedStatus, activeFilters, settings);
-        ScoringInputs scoring = new ScoringInputs(similarityByBm, modScoreByCode, classScoreByBm, diff, config);
+        ScoringInputs scoring = new ScoringInputs(
+                similarity.byBm(), similarity.perVariant(), modScoreByCode, classScoreByBm, diff, config);
 
         VariantTable.VariantRows matched = filterAndScoreCandidates(table, filters, scoring, cancelled);
         if (matched.size() == 0) {
@@ -501,6 +527,23 @@ public final class VariantRanking {
         return mergeChunkBuffers(table, chunkBuffers);
     }
 
+    private static double resolveRowSimilarity(
+            VariantTable table, int r, int bmCode, int modCode, CandidateFilters filters, ScoringInputs scoring
+    ) {
+        if (!filters.allowedMod[modCode]
+                || !filters.allowedStatus[Byte.toUnsignedInt(table.statusCodes[r])]) {
+            return Double.NaN;
+        }
+        if (scoring.variantScorer != null) {
+            if (scoring.variantScorer.isExcluded(bmCode) || !matchesFilters(table, r, filters)) {
+                return Double.NaN;
+            }
+            return scoring.variantScorer.scoreRow(table, r);
+        }
+        double contentSim = scoring.similarityByBm[bmCode];
+        return (Double.isNaN(contentSim) || !matchesFilters(table, r, filters)) ? Double.NaN : contentSim;
+    }
+
     private static RowBuffer scoreChunk(
             VariantTable table, CandidateFilters filters, ScoringInputs scoring,
             int start, int end, AtomicBoolean cancelled
@@ -511,12 +554,9 @@ public final class VariantRanking {
                 return buf;
             }
             int bmCode = table.beatmapCodes[r];
-            double contentSim = scoring.similarityByBm[bmCode];
             int modCode = Byte.toUnsignedInt(table.modCodes[r]);
-            if (Double.isNaN(contentSim)
-                    || !filters.allowedMod[modCode]
-                    || !filters.allowedStatus[Byte.toUnsignedInt(table.statusCodes[r])]
-                    || !matchesFilters(table, r, filters)) {
+            double contentSim = resolveRowSimilarity(table, r, bmCode, modCode, filters, scoring);
+            if (Double.isNaN(contentSim)) {
                 continue;
             }
             double diffScore = computeDifficultyScore(scoring.diff, r);

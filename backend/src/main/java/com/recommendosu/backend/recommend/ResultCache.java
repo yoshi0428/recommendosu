@@ -119,12 +119,16 @@ public class ResultCache {
             }
             entry.lastAccessNanos = now;
             baseRows = entry.rows;
-            if (normalizedQuery.isEmpty()) {
-                return new PageResult(baseRows.size(), baseRows.slice(offset, limit), null);
-            }
-            if (entry.cachedSearch != null && normalizedQuery.equals(entry.cachedSearch.query)) {
+            if (!normalizedQuery.isEmpty()
+                    && entry.cachedSearch != null
+                    && normalizedQuery.equals(entry.cachedSearch.query)) {
                 searchHit = entry.cachedSearch;
             }
+        }
+
+        // Materialize unfiltered slices outside the cache monitor so concurrent reads/stores never block.
+        if (normalizedQuery.isEmpty()) {
+            return new PageResult(baseRows.size(), baseRows.slice(offset, limit), null);
         }
 
         // Run fuzzy filtering outside the cache monitor so other users' page reads are never blocked.

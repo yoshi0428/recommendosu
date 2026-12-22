@@ -2,17 +2,14 @@ package com.recommendosu.backend.recommend;
 
 import com.recommendosu.backend.auth.AuthenticatedPlayer;
 import com.recommendosu.backend.auth.CurrentPlayer;
-import com.recommendosu.backend.web.ApiHttpException;
-
-import com.recommendosu.backend.web.OpenApiConfig;
-import com.recommendosu.backend.config.RecommendOsuProperties;
-import com.recommendosu.backend.feedback.FeedbackService;
 import com.recommendosu.backend.catalog.VariantTable;
+import com.recommendosu.backend.config.RecommendOsuProperties;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
+import com.recommendosu.backend.web.ApiHttpException;
+import com.recommendosu.backend.web.OpenApiConfig;
 import com.recommendosu.shared.dto.CancelResponse;
 import com.recommendosu.shared.dto.ErrorResponse;
-import com.recommendosu.shared.dto.FeedbackEvent;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
 import com.recommendosu.shared.dto.RecommendationSettings;
@@ -41,13 +38,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
-/** Authenticated web endpoints for generating, paging, searching, cancelling, and logging feedback on recommendations. */
-@Tag(name = "Recommendations", description = "Authenticated web recommender, pagination/search, cancellation, and implicit feedback endpoints")
+/** Authenticated web endpoints for generating, paging, searching, cancelling, and resolving matched scores for recommendations. */
+@Tag(name = "Recommendations", description = "Authenticated web recommender, pagination/search, cancellation, and score redirect endpoints")
 @SecurityRequirement(name = OpenApiConfig.SECURITY_SESSION_COOKIE)
 @RestController
 @RequestMapping("/api/v1")
 public class RecommendController {
-    public static final int DEFAULT_PAGE_SIZE = 1000;
+    public static final int DEFAULT_PAGE_SIZE = 250;
     public static final int MAX_PAGE_SIZE = 5000;
     private static final int MAX_SEARCH_QUERY_LENGTH = 200;
     private static final int MAX_SCORE_CACHE_ENTRIES = 4096;
@@ -56,28 +53,16 @@ public class RecommendController {
     private static final String HEADER_RECOMMENDATION_CANCELLED = "X-Recommendation-Cancelled";
 
     private final RecommenderService recommenderService;
-    private final FeedbackService feedbackService;
     private final ResultCache resultCache;
     private final OsuApiClientFactory apiClientFactory;
     private final boolean updateScoresOnline;
     private final ConcurrentHashMap<String, Boolean> scoreAvailabilityCache = new ConcurrentHashMap<>();
 
-    /**
-     * Creates the recommendation controller.
-     *
-     * @param recommenderService core recommendation pipeline service
-     * @param feedbackService implicit feedback logging service
-     * @param resultCache per-owner in-memory cache backing pagination and fuzzy search
-     * @param apiClientFactory osu! API v2 client factory used to verify score availability
-     * @param properties application settings controlling online score refreshes
-     */
     public RecommendController(
-            RecommenderService recommenderService, FeedbackService feedbackService,
-            ResultCache resultCache, OsuApiClientFactory apiClientFactory,
-            RecommendOsuProperties properties
+            RecommenderService recommenderService, ResultCache resultCache,
+            OsuApiClientFactory apiClientFactory, RecommendOsuProperties properties
     ) {
         this.recommenderService = recommenderService;
-        this.feedbackService = feedbackService;
         this.resultCache = resultCache;
         this.apiClientFactory = apiClientFactory;
         this.updateScoresOnline = properties.updateScoresOnline();
@@ -95,7 +80,7 @@ public class RecommendController {
      */
     @Operation(
             summary = "Generate recommendations",
-            description = "Runs the recommendation pipeline for the target player (defaulting to the signed-in user), caches the full ranked list, and returns the first 1,000 results. Returns 204 if cancelled mid-flight."
+            description = "Runs the recommendation pipeline for the target player (defaulting to the signed-in user), caches the full ranked list, and returns the first 250 results. Returns 204 if cancelled mid-flight."
     )
     @ApiResponse(responseCode = "200", description = "Recommendations generated and cached")
     @ApiResponse(responseCode = "204", description = "Request was cancelled via /cancel before completion")
@@ -118,25 +103,27 @@ public class RecommendController {
             settings.playerId = player.playerId();
         }
         AtomicBoolean cancelFlag = recommenderService.registerCancellation(recommendationId);
-        VariantTable.VariantRows rows;
+        RecommenderService.RecommendationRun run;
         try {
-            rows = recommenderService.recommendPlayer(
+            run = recommenderService.recommendPlayerWithProfile(
                     settings, player.sessionId(), player.playerId(), updateScoresOnline, cancelFlag,
                     Objects.equals(settings.playerId, player.playerId())
             );
         } catch (ContentSimilarity.CancellationException _) {
-            rows = null;
+            run = null;
         } finally {
             recommenderService.removeCancellation(recommendationId);
         }
-        if (rows == null) {
+        if (run == null || run.rows() == null) {
             return ResponseEntity.noContent()
                     .header(HEADER_RECOMMENDATION_CANCELLED, "true")
                     .header(HEADER_RECOMMENDATION_ID, recommendationId)
                     .build();
         }
+        VariantTable.VariantRows rows = run.rows();
         resultCache.store(recommendationId, Long.toString(player.playerId()), rows);
-        return ResponseEntity.ok(new RecommendationResponse(recommendationId, settings.playerId, rows.size(), 0, rows.slice(0, DEFAULT_PAGE_SIZE)));
+        return ResponseEntity.ok(new RecommendationResponse(
+                recommendationId, settings.playerId, rows.size(), 0, rows.slice(0, DEFAULT_PAGE_SIZE), run.profile()));
     }
 
     /**
@@ -163,7 +150,7 @@ public class RecommendController {
             @Parameter(description = "Recommendation run ID") @PathVariable("recommendationId") String recommendationId,
             @CurrentPlayer long playerId,
             @Parameter(description = "0-based starting row index") @RequestParam(name = "offset", defaultValue = "0") int offset,
-            @Parameter(description = "Number of rows to return (1..5000)") @RequestParam(name = "limit", defaultValue = "1000") int limit,
+            @Parameter(description = "Number of rows to return (1..5000)") @RequestParam(name = "limit", defaultValue = "250") int limit,
             @Parameter(description = "Optional fuzzy search query (max 200 characters)") @RequestParam(name = "q", required = false) String query
     ) {
         validatePageRequest(offset, limit, MAX_PAGE_SIZE);
@@ -193,25 +180,6 @@ public class RecommendController {
             @CurrentPlayer @SuppressWarnings("unused") long playerId /* enforces session auth */
     ) {
         return new CancelResponse(recommendationId, recommenderService.cancel(recommendationId));
-    }
-
-    /**
-     * Records a user interaction ({@code details}, {@code preview}, {@code open}, {@code dismiss}, or {@code undo_dismiss})
-     * against a recommended beatmap variant.
-     *
-     * @param event validated feedback event payload
-     * @param playerId authenticated player ID
-     * @return {@code 204 No Content} once stored
-     */
-    @Operation(summary = "Log feedback", description = "Records a user interaction (details, preview, open, dismiss, or undo_dismiss) with a recommended beatmap variant.")
-    @ApiResponse(responseCode = "204", description = "Feedback event recorded")
-    @ApiResponse(responseCode = "400", description = "Invalid feedback payload", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "404", description = "Referenced variant_id does not exist in the catalog", content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @PostMapping("/feedback")
-    public ResponseEntity<Void> feedback(@CurrentPlayer long playerId, @RequestBody FeedbackEvent event) {
-        feedbackService.logEvent(playerId, event);
-        return ResponseEntity.noContent().build();
     }
 
     /**

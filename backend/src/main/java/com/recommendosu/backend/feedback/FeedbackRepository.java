@@ -10,7 +10,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Persistence for user recommendation feedback interactions and play-verification outcomes. */
 @Repository
@@ -77,6 +79,52 @@ public class FeedbackRepository {
                 "UPDATE feedback_events SET checked_at = ? WHERE player_id = ? AND checked_at IS NULL AND created_at > ? AND created_at <= ?",
                 SqliteStore.toEpochSeconds(now), playerId,
                 SqliteStore.toEpochSeconds(windowStart), SqliteStore.toEpochSeconds(windowEnd));
+    }
+
+    /**
+     * Persists a beatmap dismissal for {@code playerId} so all mod variants of {@code beatmapId}
+     * are excluded from future recommendation runs.
+     */
+    public void dismissBeatmap(long playerId, String beatmapId, Instant now) {
+        store.execute(
+                "INSERT OR REPLACE INTO dismissed_beatmaps (player_id, beatmap_id, dismissed_at) VALUES (?, ?, ?)",
+                playerId, beatmapId, SqliteStore.isoUtc(now));
+    }
+
+    /**
+     * Removes a previously persisted beatmap dismissal for {@code playerId}.
+     */
+    public void undoDismissBeatmap(long playerId, String beatmapId) {
+        store.execute(
+                "DELETE FROM dismissed_beatmaps WHERE player_id = ? AND beatmap_id = ?",
+                playerId, beatmapId);
+    }
+
+    /**
+     * Loads all currently dismissed beatmap IDs for {@code playerId}.
+     */
+    public Set<String> loadDismissedBeatmapIds(long playerId) {
+        return new HashSet<>(store.queryList(
+                "SELECT beatmap_id FROM dismissed_beatmaps WHERE player_id = ?",
+                rs -> rs.getString(1),
+                playerId));
+    }
+
+    /**
+     * Returns the number of beatmaps currently dismissed by {@code playerId}.
+     */
+    public int countDismissedBeatmaps(long playerId) {
+        return store.queryOne(
+                "SELECT COUNT(*) FROM dismissed_beatmaps WHERE player_id = ?",
+                rs -> rs.getInt(1),
+                playerId).orElse(0);
+    }
+
+    /**
+     * Clears all dismissed beatmaps for {@code playerId}.
+     */
+    public int clearDismissedBeatmaps(long playerId) {
+        return store.execute("DELETE FROM dismissed_beatmaps WHERE player_id = ?", playerId);
     }
 
     /**

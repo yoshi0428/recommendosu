@@ -98,7 +98,25 @@ public class FeedbackService {
         if (identity == null) {
             throw new NoSuchElementException("Variant " + event.variantId() + " was not found.");
         }
-        feedbackRepo.logFeedbackEvent(playerId, identity.beatmapId(), identity.mods(), event, Instant.now());
+        Instant now = Instant.now();
+        feedbackRepo.logFeedbackEvent(playerId, identity.beatmapId(), identity.mods(), event, now);
+        if (event.forPlayerId() == playerId) {
+            if ("dismiss".equals(event.eventType())) {
+                feedbackRepo.dismissBeatmap(playerId, identity.beatmapId(), now);
+            } else if ("undo_dismiss".equals(event.eventType())) {
+                feedbackRepo.undoDismissBeatmap(playerId, identity.beatmapId());
+            }
+        }
+    }
+
+    /** Returns how many beatmaps {@code playerId} currently has dismissed. */
+    public int countDismissed(long playerId) {
+        return feedbackRepo.countDismissedBeatmaps(playerId);
+    }
+
+    /** Clears all persisted beatmap dismissals for {@code playerId}. */
+    public void clearDismissed(long playerId) {
+        feedbackRepo.clearDismissedBeatmaps(playerId);
     }
 
     /**

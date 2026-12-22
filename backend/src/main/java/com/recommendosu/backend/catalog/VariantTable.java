@@ -685,6 +685,30 @@ public final class VariantTable {
     }
 
     /**
+     * Finds the catalog row index for {@code (beatmapCode, canonicalMods)}, falling back to the NM row if absent.
+     */
+    public int findVariantRow(int beatmapCode, String canonicalMods) {
+        if (canonicalMods == null || canonicalMods.isEmpty() || "NM".equals(canonicalMods)) {
+            return nmRowByBeatmapCode[beatmapCode];
+        }
+        int targetModCode = -1;
+        for (int i = 0; i < modNames.length; i++) {
+            if (canonicalMods.equals(modNames[i])) {
+                targetModCode = i;
+                break;
+            }
+        }
+        if (targetModCode >= 0) {
+            for (int r = 0; r < rowCount; r++) {
+                if (beatmapCodes[r] == beatmapCode && Byte.toUnsignedInt(modCodes[r]) == targetModCode) {
+                    return r;
+                }
+            }
+        }
+        return nmRowByBeatmapCode[beatmapCode];
+    }
+
+    /**
      * Compact primitive-array representation of ranked recommendations cached in {@code ResultCache}
      * so millions of cached results occupy ~24 bytes/row instead of allocating full {@link Recommendation} DTOs up front.
      *
@@ -781,6 +805,26 @@ public final class VariantTable {
                 selFinal[i] = finalScores[pos];
             }
             return new VariantRows(table, selRows, selContent, selMod, selDiff, selClass, selFinal, attribution);
+        }
+
+        /**
+         * Keeps only the first (highest-ranked) variant for each distinct beatmap code.
+         */
+        public VariantRows deduplicateByBeatmap() {
+            if (rows.length <= 1) {
+                return this;
+            }
+            boolean[] seen = new boolean[table.beatmapCount];
+            int[] kept = new int[rows.length];
+            int count = 0;
+            for (int i = 0; i < rows.length; i++) {
+                int bm = table.beatmapCodes[rows[i]];
+                if (!seen[bm]) {
+                    seen[bm] = true;
+                    kept[count++] = i;
+                }
+            }
+            return count == rows.length ? this : select(Arrays.copyOf(kept, count));
         }
 
         @Override

@@ -30,9 +30,17 @@ public final class RecommendationSettings {
     @JsonProperty("neighbors_k")
     public Integer neighborsK = null;
 
-    @Schema(description = "Target osu! numeric user ID (defaults to the signed-in player on web requests; required on bot requests)", nullable = true)
+    @Schema(description = "Target osu! numeric user ID (defaults to the signed-in player on web requests; required on bot requests unless seed_beatmap_id is set)", nullable = true)
     @JsonProperty("player_id")
     public Long playerId = null;
+
+    @Schema(description = "Optional single catalog beatmap ID to find similar maps to (bypasses player play history as seeds)", nullable = true)
+    @JsonProperty("seed_beatmap_id")
+    public String seedBeatmapId = null;
+
+    @Schema(description = "Optional canonical mod combination of the seed beatmap (e.g. \"HDDT\", defaults to \"NM\")", nullable = true)
+    @JsonProperty("seed_mods")
+    public String seedMods = null;
 
     @Schema(description = "Minimum ranked/loved beatmap year (inclusive, 2007 to current UTC year)", nullable = true, minimum = "2007")
     @JsonProperty("min_year")
@@ -53,6 +61,10 @@ public final class RecommendationSettings {
     @Schema(description = "Exclude beatmaps already present in the player's scores or synced play history", defaultValue = "true")
     @JsonProperty("exclude_already_played")
     public boolean excludeAlreadyPlayed = true;
+
+    @Schema(description = "Exclude beatmaps the player previously dismissed via 'Not interested'", defaultValue = "true")
+    @JsonProperty("exclude_dismissed")
+    public boolean excludeDismissed = true;
 
     @Schema(description = "Ignore recent-only plays when computing the player's difficulty profile", defaultValue = "false")
     @JsonProperty("exclude_recent_plays")
@@ -199,6 +211,16 @@ public final class RecommendationSettings {
         if (excludedMods != null) {
             excludedMods = normalizeModList(excludedMods);
         }
+        if (seedBeatmapId != null) {
+            seedBeatmapId = seedBeatmapId.trim();
+            if (seedBeatmapId.isEmpty()) {
+                seedBeatmapId = null;
+            }
+        }
+        if (seedMods != null) {
+            seedMods = seedMods.trim();
+            seedMods = seedMods.isEmpty() ? null : Mods.canonicalizeMods(seedMods);
+        }
         if (difficultyStdFloors == null) {
             difficultyStdFloors = new LinkedHashMap<>(ScoringDefaults.DIFFICULTY_STD_FLOORS);
         }
@@ -227,6 +249,9 @@ public final class RecommendationSettings {
         }
         if (difficultyStarStdMultiplier < 0.0 || !Double.isFinite(difficultyStarStdMultiplier)) {
             throw new IllegalArgumentException("difficulty_star_std_multiplier must be >= 0");
+        }
+        if (seedBeatmapId != null && !seedBeatmapId.matches("^\\d{1,20}$")) {
+            throw new IllegalArgumentException("seed_beatmap_id must be a numeric beatmap ID");
         }
     }
 

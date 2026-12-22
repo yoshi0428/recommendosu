@@ -38,6 +38,7 @@ public final class ContentSimilarity {
 
     public static final String SOURCE_TOP_PLAY = "TOP_PLAY";
     public static final String SOURCE_RECENT_PLAY = "RECENT_PLAY";
+    public static final String SOURCE_SEED_MAP = "SEED_MAP";
 
     private ContentSimilarity() {}
 
@@ -338,6 +339,112 @@ public final class ContentSimilarity {
                     String.format(Locale.US, "%.1f", (System.nanoTime() - startNs) / 1e6));
         }
         return new SeedSimilarityResult(bestByBm, new SeedAttribution(matchedSeedIdxByBm, collected.plays));
+    }
+
+    /**
+     * Variant-level 10-feature similarity scorer comparing any candidate variant row directly
+     * against a specific seed variant row (e.g. a DT variant's mod-adjusted stats rather than NM).
+     */
+    public static final class SingleVariantScorer {
+        private final float s0;
+        private final float s1;
+        private final float s2;
+        private final float s3;
+        private final float s4;
+        private final float s5;
+        private final float s6;
+        private final float s7;
+        private final float s8;
+        private final float s9;
+        private final float k0;
+        private final float k1;
+        private final float k2;
+        private final float k3;
+        private final float k4;
+        private final float k5;
+        private final float k6;
+        private final float k7;
+        private final float k8;
+        private final float k9;
+        private final boolean[] excludedBm;
+
+        public SingleVariantScorer(
+                VariantTable table, int seedRow, Set<String> excludedBeatmapIds,
+                Map<String, Double> featureWeights
+        ) {
+            ReferenceScaling scaling = table.referenceScaling();
+            double[] stds = scaling.stds();
+            float[] w = resolveWeights(featureWeights);
+            this.k0 = (float) (w[0] / stds[0]);
+            this.k1 = (float) (w[1] / stds[1]);
+            this.k2 = (float) (w[2] / stds[2]);
+            this.k3 = (float) (w[3] / stds[3]);
+            this.k4 = (float) (w[4] / stds[4]);
+            this.k5 = (float) (w[5] / stds[5]);
+            this.k6 = (float) (w[6] / stds[6]);
+            this.k7 = (float) (w[7] / stds[7]);
+            this.k8 = (float) (w[8] / stds[8]);
+            this.k9 = (float) (w[9] / stds[9]);
+            this.s0 = cleanFloat(table.starRating[seedRow]);
+            this.s1 = cleanFloat(table.bpm[seedRow]);
+            this.s2 = cleanFloat(table.lengthSeconds[seedRow]);
+            this.s3 = (float) table.objectCount[seedRow];
+            this.s4 = cleanFloat(table.ar[seedRow]);
+            this.s5 = cleanFloat(table.od[seedRow]);
+            this.s6 = cleanFloat(table.circleSize[seedRow]);
+            this.s7 = cleanFloat(table.ppAim[seedRow]);
+            this.s8 = cleanFloat(table.ppSpeed[seedRow]);
+            this.s9 = cleanFloat(table.ppAcc[seedRow]);
+
+            boolean[] mask = new boolean[table.beatmapCount];
+            if (excludedBeatmapIds != null) {
+                for (String id : excludedBeatmapIds) {
+                    Integer code = table.beatmapCodeById.get(id);
+                    if (code != null) {
+                        mask[code] = true;
+                    }
+                }
+            }
+            mask[table.beatmapCodes[seedRow]] = true;
+            this.excludedBm = mask;
+        }
+
+        public boolean isExcluded(int beatmapCode) {
+            return excludedBm[beatmapCode];
+        }
+
+        public double scoreRow(VariantTable table, int row) {
+            float d0 = (cleanFloat(table.starRating[row]) - s0) * k0;
+            float d1 = (cleanFloat(table.bpm[row]) - s1) * k1;
+            float d2 = (cleanFloat(table.lengthSeconds[row]) - s2) * k2;
+            float d3 = ((float) table.objectCount[row] - s3) * k3;
+            float d4 = (cleanFloat(table.ar[row]) - s4) * k4;
+            float d5 = (cleanFloat(table.od[row]) - s5) * k5;
+            float d6 = (cleanFloat(table.circleSize[row]) - s6) * k6;
+            float d7 = (cleanFloat(table.ppAim[row]) - s7) * k7;
+            float d8 = (cleanFloat(table.ppSpeed[row]) - s8) * k8;
+            float d9 = (cleanFloat(table.ppAcc[row]) - s9) * k9;
+            float sq = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4
+                    + d5 * d5 + d6 * d6 + d7 * d7 + d8 * d8 + d9 * d9;
+            return squaredDistanceToSimilarity(sq);
+        }
+
+        private static float cleanFloat(float v) {
+            return Float.isFinite(v) ? v : 0f;
+        }
+    }
+
+    /**
+     * Builds a constant {@link SeedAttribution} attributing every beatmap to the given single seed variant.
+     */
+    public static SeedAttribution buildSingleSeedAttribution(VariantTable table, int seedCode, String seedMods) {
+        String displayMods = (seedMods == null || seedMods.isBlank()) ? "NM" : seedMods;
+        MatchedPlay seedPlay = new MatchedPlay(
+                table.beatmapIds[seedCode], null, table.titles[seedCode], table.artists[seedCode],
+                table.versions[seedCode], displayMods, SOURCE_SEED_MAP);
+        int[] idx = new int[table.beatmapCount];
+        Arrays.fill(idx, 0);
+        return new SeedAttribution(idx, new MatchedPlay[]{seedPlay});
     }
 
     /**
