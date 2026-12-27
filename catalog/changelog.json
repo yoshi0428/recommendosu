@@ -7,7 +7,7 @@
       "The program is effectively a unified beatmap ingestion pipeline, and it's easier to update the beatmaps with it (compared to using the catalog folder's Python code at commit f86622a). There are 3 stages to it... Status Sync, Fetch, and Database Build + Classification.",
       "Future passes over all beatmaps should take less time, since most of the beatmaps would already be in the database. Thus, I would only need to check the changes within the previous month (keeping in line with the monthly updates I've been doing).",
       "If someone needs a faster osu! difficulty/pp calculator for their projects, go check this out: https://github.com/MaxOhn/rosu-pp-py",
-      "Merry Christmas (ik im off by 2 days lol), and hoping for another good grad school semester like Fall 2026!",
+      "Merry Christmas (ik im off by 2 days lol), and hoping for another good grad school semester like Fall 2026!"
     ]
   },
   {
