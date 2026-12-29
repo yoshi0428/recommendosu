@@ -308,16 +308,16 @@
   ],
   "mlp_weight": 0.5,
   "info": {
-    "db": "/home/yoshi0428/PycharmProjects/osu-predict/beatmap_classifier/expanded_collection.db",
-    "extra_db": "/home/yoshi0428/PycharmProjects/osu-predict/beatmap_classifier/curated_collection.db",
+    "osu_dir": "/home/yoshi0428/coding-projects/Masters-HEC/recommendosu/classifier/data/expanded",
+    "extra_osu_dir": "/home/yoshi0428/coding-projects/Masters-HEC/recommendosu/classifier/data/curated",
     "maps": 18072,
-    "oof_bce": 0.3519953191280365,
-    "oof_brier": 0.10911447554826736,
-    "oof_top1": 0.7558100929614874,
-    "oof_single_slot_accuracy": 0.7329136061559987,
-    "oof_macro_ap": 0.7653190514872896,
-    "oof_macro_auc": 0.8757114440217169,
-    "oof_xgb_bce": 0.3569825291633606,
-    "oof_mlp_bce": 0.35725751519203186
+    "oof_bce": 0.35217157006263733,
+    "oof_brier": 0.10909593105316162,
+    "oof_top1": 0.7581341301460823,
+    "oof_single_slot_accuracy": 0.7355718782791185,
+    "oof_macro_ap": 0.7654668650799017,
+    "oof_macro_auc": 0.8754412043678457,
+    "oof_xgb_bce": 0.3570632040500641,
+    "oof_mlp_bce": 0.3569658398628235
   }
 }
