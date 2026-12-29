@@ -18,9 +18,12 @@ from types import SimpleNamespace
 import pytest
 
 from catalog.db_setup.beatmap_mods import (
+    MOD_VARIANTS,
     apply_bpm_mod,
     apply_length_mod,
     apply_mod_to_stat,
+    build_variant_stats,
+    calculate_variants_rosu,
     get_modded_stats,
 )
 
@@ -117,3 +120,37 @@ def test_modded_stats_combine_formulas_and_calculator():
 
 def test_modded_stats_accept_lowercase_mods():
     assert get_modded_stats(BASE, RESULT, ["hr"]) == get_modded_stats(BASE, RESULT, ["HR"])
+
+
+def test_build_variant_stats_includes_bpm_length_and_objects():
+    full_base = {
+        **BASE,
+        "bpm": 200.0,
+        "min_bpm": 180.0,
+        "max_bpm": 220.0,
+        "length_seconds": 90.0,
+        "object_count": 400,
+    }
+    stats = build_variant_stats(full_base, RESULT, ["DT"])
+    assert stats["bpm"] == pytest.approx(300.0)
+    assert stats["min_bpm"] == pytest.approx(270.0)
+    assert stats["max_bpm"] == pytest.approx(330.0)
+    assert stats["length_seconds"] == pytest.approx(60.0)
+    assert stats["object_count"] == 400
+    assert stats["star_rating"] == 6.0
+
+
+def test_calculate_variants_rosu_custom_subset():
+    pytest.importorskip("rosu_pp_py")
+    raw = (
+        b"osu file format v14\n[General]\nMode: 0\n"
+        b"[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:8\nApproachRate:9\n"
+        b"SliderMultiplier:1.4\nSliderTickRate:1\n"
+        b"[TimingPoints]\n0,500,4,2,0,50,1,0\n"
+        b"[HitObjects]\n"
+        b"100,100,0,1,0\n200,100,500,1,0\n300,100,1000,1,0\n400,100,1500,1,0\n"
+    )
+    res = calculate_variants_rosu(raw, {"NM": [], "DT": ["DT"]}, lazer=True)
+    assert res["ok"] is True
+    assert set(res["variant_results"].keys()) == {"NM", "DT"}
+    assert len(MOD_VARIANTS) == 20

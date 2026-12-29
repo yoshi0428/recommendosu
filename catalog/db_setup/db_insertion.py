@@ -1,86 +1,95 @@
-"""SQLite upsert helpers for catalog beatmaps, mod variants, and player scores."""
+"""SQLite upsert helpers for catalog beatmaps and normalized mod variants."""
 
-from catalog.db_setup.beatmap_mods import (
-    apply_bpm_mod,
-    apply_length_mod,
-    canonicalize_mods,
-    get_modded_stats,
+from catalog.db_setup.beatmap_mods import canonicalize_mods
+
+_BEATMAP_COLS = (
+    "beatmap_id",
+    "beatmapset_id",
+    "md5",
+    "title",
+    "artist",
+    "creator",
+    "version",
+    "preview_time",
+    "year",
+    "last_updated_date",
+    "status",
+    "hp_drain",
+    "circle_size",
+    "od",
+    "ar",
+    "slider_multiplier",
+    "slider_tick",
+    "bpm",
+    "min_bpm",
+    "max_bpm",
+    "length_seconds",
+    "object_count",
+    "max_combo",
+)
+
+_BEATMAP_CUSTOM_UPDATES = {
+    "last_updated_date": (
+        "CASE WHEN excluded.last_updated_date > 0 THEN excluded.last_updated_date "
+        "ELSE beatmaps.last_updated_date END"
+    ),
+    "status": (
+        "CASE WHEN beatmaps.status = 'ranked' AND excluded.status = 'loved' "
+        "THEN beatmaps.status ELSE excluded.status END"
+    ),
+    "max_combo": "COALESCE(excluded.max_combo, beatmaps.max_combo)",
+}
+
+_VARIANT_COLS = (
+    "beatmap_id",
+    "mods",
+    "star_rating",
+    "pp",
+    "pp_aim",
+    "pp_speed",
+    "pp_acc",
+    "pp_flashlight",
 )
 
 
-def insert_base_beatmap(conn, beatmap_data, md5, year, status):
-    """Upsert a base (NM) beatmap row into `beatmaps`.
+def _build_upsert_sql(table, cols, conflict_cols, custom_updates=None, returning=None):
+    """Build an `INSERT ... ON CONFLICT DO UPDATE` statement from column tuples."""
+    custom = custom_updates or {}
+    conflict_set = set(conflict_cols)
+    placeholders = ", ".join("?" for _ in cols)
+    assignments = ", ".join(
+        f"{c} = {custom.get(c, f'excluded.{c}')}"
+        for c in cols
+        if c not in conflict_set
+    )
+    sql = (
+        f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({placeholders}) "
+        f"ON CONFLICT({', '.join(conflict_cols)}) DO UPDATE SET {assignments}"
+    )
+    return f"{sql} RETURNING {returning}" if returning else sql
 
-    Preserves `"ranked"` status when a beatmap appears in both ranked and loved
-    source folders.
 
-    Args:
-        conn (sqlite3.Connection): Open catalog SQLite connection.
-        beatmap_data (Mapping[str, object]): Parsed beatmap dict from `parse_osu_file()`
-            with resolved `beatmap_id` and `beatmapset_id`.
-        md5 (str): 32-character MD5 hex digest of the `.osu` file.
-        year (int): Release/ranking year derived from the input folder name.
-        status (str): Lowercase map status (e.g. `"ranked"`, `"loved"`).
+_UPSERT_BEATMAP_SQL = _build_upsert_sql(
+    "beatmaps", _BEATMAP_COLS, ("beatmap_id",), custom_updates=_BEATMAP_CUSTOM_UPDATES
+)
+_UPSERT_VARIANT_SQL = _build_upsert_sql(
+    "beatmap_variants", _VARIANT_COLS, ("beatmap_id", "mods"), returning="variant_id"
+)
 
-    Returns:
-        None
 
-    Raises:
-        KeyError: If any expected beatmap field is missing from `beatmap_data`.
-        sqlite3.Error: If the SQLite upsert fails.
-    """
+def insert_base_beatmap(
+    conn,
+    beatmap_data,
+    md5,
+    year,
+    status,
+    last_updated_date=0,
+    max_combo=None,
+):
+    """Upsert a base (NM) beatmap row into `beatmaps`, preserving `ranked` over `loved`."""
+    resolved_max_combo = beatmap_data.get("max_combo") if max_combo is None else max_combo
     conn.execute(
-        """
-        INSERT INTO beatmaps (
-            beatmap_id,
-            beatmapset_id,
-            md5,
-            title,
-            artist,
-            creator,
-            version,
-            preview_time,
-            year,
-            status,
-            hp_drain,
-            circle_size,
-            od,
-            ar,
-            slider_multiplier,
-            slider_tick,
-            bpm,
-            min_bpm,
-            max_bpm,
-            length_seconds,
-            object_count
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(beatmap_id) DO UPDATE SET
-            beatmapset_id = excluded.beatmapset_id,
-            md5 = excluded.md5,
-            title = excluded.title,
-            artist = excluded.artist,
-            creator = excluded.creator,
-            version = excluded.version,
-            preview_time = excluded.preview_time,
-            year = excluded.year,
-            status = CASE
-                WHEN beatmaps.status = 'ranked' AND excluded.status = 'loved'
-                    THEN beatmaps.status
-                ELSE excluded.status
-            END,
-            hp_drain = excluded.hp_drain,
-            circle_size = excluded.circle_size,
-            od = excluded.od,
-            ar = excluded.ar,
-            slider_multiplier = excluded.slider_multiplier,
-            slider_tick = excluded.slider_tick,
-            bpm = excluded.bpm,
-            min_bpm = excluded.min_bpm,
-            max_bpm = excluded.max_bpm,
-            length_seconds = excluded.length_seconds,
-            object_count = excluded.object_count
-    """,
+        _UPSERT_BEATMAP_SQL,
         (
             str(beatmap_data["beatmap_id"]),
             beatmap_data["beatmapset_id"],
@@ -91,6 +100,7 @@ def insert_base_beatmap(conn, beatmap_data, md5, year, status):
             beatmap_data["version"],
             beatmap_data["preview_time"],
             year,
+            int(last_updated_date or 0),
             status,
             beatmap_data["hp_drain"],
             beatmap_data["circle_size"],
@@ -103,132 +113,27 @@ def insert_base_beatmap(conn, beatmap_data, md5, year, status):
             beatmap_data["max_bpm"],
             beatmap_data["length_seconds"],
             beatmap_data["object_count"],
+            resolved_max_combo,
         ),
     )
 
 
-def insert_variant(
-    conn,
-    beatmap_id,
-    beatmapset_id,
-    year,
-    status,
-    mods,
-    base_data,
-    difficulty_result,
-):
-    """Upsert one `(beatmap_id, mods)` variant with its effective modded statistics.
-
-    Args:
-        conn (sqlite3.Connection): Open catalog SQLite connection.
-        beatmap_id (str): Beatmap primary key stored in `beatmaps`.
-        beatmapset_id (str | None): Parent beatmapset ID.
-        year (int): Release/ranking year.
-        status (str): Lowercase map status (`"ranked"` takes precedence over `"loved"`).
-        mods (Sequence[str] | str | None): Mod list or string canonicalized via
-            `canonicalize_mods()`.
-        base_data (Mapping[str, object]): Parsed base beatmap stats.
-        difficulty_result (CalculationResult): Difficulty calculator output.
-
-    Returns:
-        tuple[int, str]: `(variant_id, canonical_mods_string)`.
-
-    Raises:
-        ValueError: If `mods` contains an unknown mod code.
-        RuntimeError: If SQLite does not return `variant_id`.
-        sqlite3.Error: If the SQLite upsert fails.
-    """
-    cursor = conn.cursor()
+def insert_variant(conn, beatmap_id, mods, difficulty_result):
+    """Upsert one normalized `(beatmap_id, mods)` variant row and return `(variant_id, mods)`."""
     mods_string = canonicalize_mods(mods)
-
-    stats = get_modded_stats(base_data, difficulty_result, mods)
-    effective_bpm, effective_min_bpm, effective_max_bpm = apply_bpm_mod(
-        base_data["bpm"], base_data["min_bpm"], base_data["max_bpm"], mods
-    )
-    effective_length = apply_length_mod(base_data["length_seconds"], mods)
-
-    cursor.execute(
-        """
-        INSERT INTO beatmap_variants (
-            beatmap_id,
-            beatmapset_id,
-            mods,
-            year,
-            status,
-            hp_drain,
-            circle_size,
-            od,
-            ar,
-            star_rating,
-            max_combo,
-            bpm,
-            min_bpm,
-            max_bpm,
-            length_seconds,
-            object_count,
-            pp,
-            pp_aim,
-            pp_speed,
-            pp_acc,
-            pp_flashlight
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-
-        ON CONFLICT(beatmap_id, mods)
-        DO UPDATE SET
-            beatmapset_id = excluded.beatmapset_id,
-            year = excluded.year,
-            status = CASE
-                WHEN beatmap_variants.status = 'ranked' AND excluded.status = 'loved'
-                    THEN beatmap_variants.status
-                ELSE excluded.status
-            END,
-            hp_drain = excluded.hp_drain,
-            circle_size = excluded.circle_size,
-            od = excluded.od,
-            ar = excluded.ar,
-            star_rating = excluded.star_rating,
-            max_combo = excluded.max_combo,
-            bpm = excluded.bpm,
-            min_bpm = excluded.min_bpm,
-            max_bpm = excluded.max_bpm,
-            length_seconds = excluded.length_seconds,
-            object_count = excluded.object_count,
-            pp = excluded.pp,
-            pp_aim = excluded.pp_aim,
-            pp_speed = excluded.pp_speed,
-            pp_acc = excluded.pp_acc,
-            pp_flashlight = excluded.pp_flashlight
-
-        RETURNING variant_id
-        """,
+    row = conn.execute(
+        _UPSERT_VARIANT_SQL,
         (
             beatmap_id,
-            beatmapset_id,
             mods_string,
-            year,
-            status,
-            stats["hp_drain"],
-            stats["circle_size"],
-            stats["od"],
-            stats["ar"],
-            stats["star_rating"],
-            stats["max_combo"],
-            effective_bpm,
-            effective_min_bpm,
-            effective_max_bpm,
-            effective_length,
-            base_data["object_count"],
-            stats["pp"],
-            stats["pp_aim"],
-            stats["pp_speed"],
-            stats["pp_acc"],
-            stats["pp_flashlight"],
+            difficulty_result.stars,
+            difficulty_result.pp,
+            difficulty_result.pp_aim,
+            difficulty_result.pp_speed,
+            difficulty_result.pp_acc,
+            difficulty_result.pp_flashlight,
         ),
-    )
-
-    row = cursor.fetchone()
+    ).fetchone()
     if row is None:
         raise RuntimeError(f"Failed to retrieve variant ID for {beatmap_id} + {mods_string}")
-
     return row[0], mods_string

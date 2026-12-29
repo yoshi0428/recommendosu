@@ -1,36 +1,93 @@
-"""Mod parsing, canonicalization, effective stat scaling, and osu-tools-py difficulty calculation."""
+"""Mod parsing, canonicalization, effective stat scaling, and `rosu-pp-py` difficulty calculation."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import math
+from typing import Any
+
+# Canonical 20 osu!standard mod combinations stored in the catalog DB.
+# Keep in sync with Mods.MOD_COMBINATIONS in shared/.../Mods.java.
+MOD_VARIANTS: dict[str, list[str]] = {
+    "NM": [],
+    "HD": ["HD"],
+    "HR": ["HR"],
+    "DT": ["DT"],
+    "EZ": ["EZ"],
+    "HT": ["HT"],
+    "FL": ["FL"],
+    "HDHR": ["HD", "HR"],
+    "HDDT": ["HD", "DT"],
+    "HDHRDT": ["HD", "HR", "DT"],
+    "HRDT": ["HR", "DT"],
+    "EZDT": ["EZ", "DT"],
+    "EZHD": ["EZ", "HD"],
+    "EZHT": ["EZ", "HT"],
+    "HDHT": ["HD", "HT"],
+    "HRHT": ["HR", "HT"],
+    "HDHRFL": ["HD", "HR", "FL"],
+    "HDFL": ["HD", "FL"],
+    "HRFL": ["HR", "FL"],
+    "DTFL": ["DT", "FL"],
+}
+
+NM_LABELS = ("NM1", "NM2", "NM3", "NM4", "NM5")
 
 
-def calculate_difficulty(file_path, mods, star_calculator):
-    """Calculate osu!standard difficulty and pp attributes for a beatmap + mod combination.
+@dataclass
+class SimpleCalcResult:
+    """Picklable difficulty/PP result matching the fields expected by `get_modded_stats` / `insert_variant`."""
 
-    Args:
-        file_path (str | Path): Local path to the `.osu` beatmap file.
-        mods (Sequence[str]): Mod abbreviations passed to `osu-tools-py`
-            (e.g. `[]`, `["HD"]`, `["HD", "DT"]`).
-        star_calculator (VersionAwareOsuCalculator): Initialized osu! difficulty
-            calculator.
+    stars: float
+    max_combo: int | None
+    pp: float | None
+    pp_aim: float | None
+    pp_speed: float | None
+    pp_acc: float | None
+    pp_flashlight: float | None
 
-    Returns:
-        CalculationResult | None: Calculation result when `result.is_success`
-            is `True`, otherwise `None`.
-    """
 
-    result = star_calculator.calculate(
-        file_path=file_path,
-        mode=0,
-        mods=mods,
-    )
+def _opt_float(val: Any) -> float | None:
+    return float(val) if val is not None else None
 
-    if not result.is_success:
-        print(f"\nFAILED: {file_path}")
-        print(f"Mods: {mods}")
-        print(f"Error: {result.error}")
-        return None
 
-    return result
+def _opt_int(val: Any) -> int | None:
+    return int(val) if val is not None else None
+
+
+def calculate_variants_rosu(
+    raw_bytes: bytes,
+    mod_variants: Mapping[str, Sequence[str]] = MOD_VARIANTS,
+    *,
+    lazer: bool = True,
+) -> dict[str, Any]:
+    """Calculate osu!standard difficulty/PP variants in-memory using `rosu-pp-py` (`lazer=True`)."""
+    import rosu_pp_py as rosu
+
+    bm = rosu.Beatmap(bytes=raw_bytes)
+    if bm.mode != rosu.GameMode.Osu:
+        return {"ok": False, "reason": "non_standard_mode", "detail": f"rosu mode={bm.mode!r}"}
+    if bm.is_suspicious():
+        return {"ok": False, "reason": "suspicious_beatmap", "detail": "rosu-pp-py flagged beatmap as suspicious"}
+
+    variant_results: dict[str, tuple[list[str], SimpleCalcResult]] = {}
+    for vname, mods in mod_variants.items():
+        perf = rosu.Performance(lazer=lazer) if vname == "NM" else rosu.Performance(mods=vname, lazer=lazer)
+        res = perf.calculate(bm)
+        variant_results[vname] = (
+            list(mods),
+            SimpleCalcResult(
+                stars=float(res.difficulty.stars),
+                max_combo=_opt_int(res.difficulty.max_combo),
+                pp=_opt_float(res.pp),
+                pp_aim=_opt_float(res.pp_aim),
+                pp_speed=_opt_float(res.pp_speed),
+                pp_acc=_opt_float(res.pp_accuracy),
+                pp_flashlight=_opt_float(res.pp_flashlight),
+            ),
+        )
+    return {"ok": True, "variant_results": variant_results}
 
 
 def _clock_rate(mods):
@@ -94,21 +151,7 @@ def _apply_ar_od_mod(value, mods, stat):
 
 
 def apply_mod_to_stat(value, mods, stat):
-    """Compute effective osu!standard difficulty stat (`cs`, `hp`, `ar`, or `od`) under `mods`.
-
-    `osu-tools-py` does not expose mod-adjusted CS/HP/AR/OD on its result
-    object, so this implements osu!'s stat formulas directly: HR multiplies CS
-    by 1.3 and HP/AR/OD by 1.4 (capped at 10), EZ halves all four, and DT/HT
-    scale AR preempt and OD 300-hit windows by clock rate.
-
-    Args:
-        value (float | None): Base (NM) difficulty stat value.
-        mods (Iterable[str]): Active mod abbreviations.
-        stat (str): Lowercase stat key (`"cs"`, `"hp"`, `"ar"`, or `"od"`).
-
-    Returns:
-        float | None: Effective stat value, or `None` if `value` is `None`.
-    """
+    """Compute effective osu!standard difficulty stat (`cs`, `hp`, `ar`, or `od`) under `mods`."""
 
     if value is None:
         return None
@@ -125,18 +168,7 @@ def apply_mod_to_stat(value, mods, stat):
 
 
 def apply_bpm_mod(bpm, min_bpm, max_bpm, mods):
-    """Scale base BPM triple by the mod clock rate (`1.5x` DT, `0.75x` HT, `1.0x` otherwise).
-
-    Args:
-        bpm (float | None): Base primary BPM.
-        min_bpm (float | None): Base minimum BPM.
-        max_bpm (float | None): Base maximum BPM.
-        mods (Iterable[str]): Active mod abbreviations.
-
-    Returns:
-        tuple[float | None, float | None, float | None]: Effective
-            `(bpm, min_bpm, max_bpm)`, preserving `None` inputs.
-    """
+    """Scale base BPM triple by the mod clock rate (`1.5x` DT, `0.75x` HT, `1.0x` otherwise)."""
     multiplier = _clock_rate(mods)
 
     return (
@@ -147,16 +179,7 @@ def apply_bpm_mod(bpm, min_bpm, max_bpm, mods):
 
 
 def apply_length_mod(length_seconds, mods):
-    """Scale beatmap play length by the inverse mod clock rate.
-
-    Args:
-        length_seconds (float | None): Base (NM) play duration in seconds.
-        mods (Iterable[str]): Active mod abbreviations.
-
-    Returns:
-        float | None: Effective duration in seconds (`length / 1.5` for DT,
-            `length / 0.75` for HT), or `None` if `length_seconds` is `None`.
-    """
+    """Scale beatmap play length by the inverse mod clock rate."""
     if length_seconds is None:
         return None
 
@@ -165,19 +188,7 @@ def apply_length_mod(length_seconds, mods):
 
 
 def get_modded_stats(base_data, result, mods):
-    """Combine mod-scaled base difficulty stats with `osu-tools-py` star/pp outputs.
-
-    Args:
-        base_data (Mapping[str, float | int | None]): Parsed base beatmap dict
-            providing `hp_drain`, `circle_size`, `od`, and `ar`.
-        result (CalculationResult): Output from `calculate_difficulty()`.
-        mods (Iterable[str]): Active mod abbreviations.
-
-    Returns:
-        dict[str, float | int | None]: Effective `hp_drain`, `circle_size`, `od`,
-            `ar`, `star_rating`, `max_combo`, `pp`, `pp_aim`, `pp_speed`,
-            `pp_acc`, and `pp_flashlight`.
-    """
+    """Combine mod-scaled base difficulty stats with `rosu-pp-py` star/pp outputs."""
     return {
         "hp_drain": apply_mod_to_stat(base_data["hp_drain"], mods, "hp"),
         "circle_size": apply_mod_to_stat(base_data["circle_size"], mods, "cs"),
@@ -190,6 +201,26 @@ def get_modded_stats(base_data, result, mods):
         "pp_speed": result.pp_speed,
         "pp_acc": result.pp_acc,
         "pp_flashlight": result.pp_flashlight,
+    }
+
+
+def build_variant_stats(base_data, difficulty_result, mods):
+    """Compute the full effective `beatmap_variants` stat dict for one mod combination.
+
+    Combines `get_modded_stats(...)`, clock-rate-scaled BPM triple, effective
+    `length_seconds`, and `object_count`.
+    """
+    stats = get_modded_stats(base_data, difficulty_result, mods)
+    bpm, min_bpm, max_bpm = apply_bpm_mod(
+        base_data["bpm"], base_data["min_bpm"], base_data["max_bpm"], mods
+    )
+    return {
+        **stats,
+        "bpm": bpm,
+        "min_bpm": min_bpm,
+        "max_bpm": max_bpm,
+        "length_seconds": apply_length_mod(base_data["length_seconds"], mods),
+        "object_count": base_data["object_count"],
     }
 
 
@@ -209,18 +240,7 @@ KNOWN_MODS = sorted(MOD_ORDER, key=len, reverse=True)
 
 
 def parse_mod_string(mod_string):
-    """Tokenize a concatenated or delimited osu! mod string into known mod codes.
-
-    Args:
-        mod_string (str): Mod specification such as `"HDDT"`, `"HD, HR"`,
-            `"DT+FL"`, or `"NM"`.
-
-    Returns:
-        list[str]: Ordered list of uppercase mod abbreviations (`[]` for empty or `"NM"`).
-
-    Raises:
-        ValueError: If `mod_string` contains an unrecognized mod token.
-    """
+    """Tokenize a concatenated or delimited osu! mod string into known mod codes."""
     cleaned = str(mod_string).replace(",", "").replace(" ", "").replace("+", "").strip().upper()
     if not cleaned or cleaned == "NM":
         return []
@@ -238,20 +258,7 @@ def parse_mod_string(mod_string):
 
 
 def canonicalize_mods(mods):
-    """Normalize a mod string or collection into its canonical `MOD_ORDER` key.
-
-    Deduplicates mods, maps empty/`None`/`"NM"` to `"NM"`, and normalizes `"NC"`
-    to `"DT"`.
-
-    Args:
-        mods (str | Iterable[str] | None): Raw mod string or sequence/set of mods.
-
-    Returns:
-        str: Canonical concatenated mod key (e.g. `"NM"`, `"HDDT"`, `"HDHR"`).
-
-    Raises:
-        ValueError: If any mod token is unrecognized by `parse_mod_string()`.
-    """
+    """Normalize a mod string or collection into its canonical `MOD_ORDER` key (collapsing `NC` -> `DT`)."""
     if mods is None:
         return "NM"
     if isinstance(mods, (list, tuple, set)):

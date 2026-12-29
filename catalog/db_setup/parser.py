@@ -1,5 +1,7 @@
 """Decoder and lightweight base-metadata/stat parser for osu!standard `.osu` beatmap files."""
 
+from pathlib import Path
+
 # The .osu [Metadata] text keys -> the keys of the parsed data.
 METADATA_TEXT_KEYS = {"Title": "title", "Artist": "artist", "Creator": "creator", "Version": "version"}
 # The [Metadata] ID keys, which become ints (or None if they are not numbers).
@@ -16,18 +18,7 @@ DIFFICULTY_KEYS = {
 
 
 def decode_osu_bytes(raw):
-    """Decode raw `.osu` bytes handling UTF-16 (with BOM), UTF-8-SIG, and latin-1 fallback.
-
-    Legacy `.osu` exports are occasionally saved as UTF-16 with BOM; decoding
-    them as UTF-8/latin-1 silently breaks key matching (including `Mode`),
-    allowing non-standard beatmaps through with `None` difficulty fields.
-
-    Args:
-        raw (bytes): Raw bytes read from a `.osu` file.
-
-    Returns:
-        str: Decoded file text.
-    """
+    """Decode raw `.osu` bytes handling UTF-16 BOM, UTF-8-SIG, and latin-1 fallback."""
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return raw.decode("utf-16")
 
@@ -128,26 +119,8 @@ def _dispatch_section_line(section, line, data, section_handlers):
     return True
 
 
-def parse_osu_file(file_path):
-    """Parse an osu!standard `.osu` file into base (NM) metadata and stats.
-
-    Only circles and sliders with a length field contribute to `object_count`
-    and `length_seconds` (spinners are excluded). Mod adjustments are applied
-    separately in `beatmap_mods.py`.
-
-    Args:
-        file_path (str | Path): Filesystem path to the `.osu` file.
-
-    Returns:
-        dict[str, object] | None: Base beatmap dict with keys `beatmap_id`,
-            `beatmapset_id`, `preview_time`, `mode`, `title`, `artist`,
-            `creator`, `version`, `hp_drain`, `circle_size`, `od`, `ar`,
-            `slider_multiplier`, `slider_tick`, `bpm`, `min_bpm`, `max_bpm`,
-            `length_seconds`, and `object_count`; or `None` if `Mode != 0`.
-
-    Raises:
-        OSError: If `file_path` cannot be opened or read.
-    """
+def parse_osu_bytes(raw):
+    """Parse raw `.osu` bytes into base (NM) metadata/stats, or `None` if `Mode != 0`."""
 
     data = {
         "beatmap_id": None,
@@ -188,8 +161,7 @@ def parse_osu_file(file_path):
         "HitObjects": lambda ln: _parse_hit_object_line(ln, object_times),
     }
 
-    with open(file_path, "rb") as f:
-        lines = decode_osu_bytes(f.read()).splitlines()
+    lines = decode_osu_bytes(raw).splitlines()
 
     section = None
     for raw_line in lines:
@@ -218,3 +190,8 @@ def parse_osu_file(file_path):
         data["length_seconds"] = 0.0
 
     return data
+
+
+def parse_osu_file(file_path):
+    """Read and parse an osu!standard `.osu` file into base (NM) metadata/stats, or `None` if `Mode != 0`."""
+    return parse_osu_bytes(Path(file_path).read_bytes())
