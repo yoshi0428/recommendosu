@@ -31,7 +31,7 @@ Setting a minimum PP without setting a star rating filter will set the maximum s
 
 Every candidate map is scored by combining four signals from your top and recent plays:
 
-**Default weights:** 50% content similarity --- 25% difficulty match --- 20% NM1-5 skill match --- 5% mod preference
+**Default weights:** 50% content similarity --- 20% difficulty match --- 20% NM1-5 skill match --- 10% mod preference
 
 Failed plays are ignored when building your profile, though they still count as played when hiding maps you've already played.
 

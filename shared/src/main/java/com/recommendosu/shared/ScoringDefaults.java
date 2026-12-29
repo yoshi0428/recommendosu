@@ -63,8 +63,8 @@ public final class ScoringDefaults {
     /** Default composite blending weights summing to {@code 1.0}. */
     public static final Map<String, Double> RECOMMENDATION_WEIGHTS = Map.of(
             "content", 0.50,
-            "mod_preference", 0.05,
-            "difficulty", 0.25,
+            "mod_preference", 0.10,
+            "difficulty", 0.20,
             "classifier", 0.20
     );
 

@@ -169,7 +169,10 @@ class VariantRankingTest {
             assertEquals(3, recs.size());
             for (int i = 0; i < recs.size(); i++) {
                 Recommendation r = recs.get(i);
-                double expected = 0.50 * r.contentSimilarity() + 0.05 * r.modPreference() + 0.25 * r.difficultyScore() + 0.20 * r.classifierScore();
+                double expected = ScoringDefaults.RECOMMENDATION_WEIGHTS.get("content") * r.contentSimilarity()
+                        + ScoringDefaults.RECOMMENDATION_WEIGHTS.get("mod_preference") * r.modPreference()
+                        + ScoringDefaults.RECOMMENDATION_WEIGHTS.get("difficulty") * r.difficultyScore()
+                        + ScoringDefaults.RECOMMENDATION_WEIGHTS.get("classifier") * r.classifierScore();
                 assertEquals(expected, r.finalScore(), 1e-6);
                 if (i > 0) {
                     assertTrue(recs.get(i - 1).finalScore() >= r.finalScore());
