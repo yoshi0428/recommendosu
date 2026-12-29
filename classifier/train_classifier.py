@@ -1,29 +1,16 @@
-"""
-Train the single-pass 50/50 XGBoost + SmallMLP classifier (classifier/core/features.py
-+ classifier/core/model.py) that core/inference.py and precompute_nm1-5.py use.
+"""Train the single-pass 50/50 XGBoost + SmallMLP classifier directly from slot `.osu` folders.
 
     python -m classifier.train_classifier
 
-By default, it reads classifier/expanded_collection.db and the .osu
-files in classifier/data/expanded/<SLOT>/, and appends any additional
-NM1-NM5 maps present only in classifier/curated_collection.db (reading
-their .osu files from classifier/data/curated/<SLOT>/).
-populate.py builds both databases together in one pass:
-
-    python -m classifier.db_setup.populate
-
---db and --osu-dir select a different database and its .osu files (searched
-recursively, named <beatmap_id>.osu). Pass --no-extra-db to train on --db alone.
-
-Each fold (5 folds, grouped by beatmapset) trains one joint multi-output
-XGBoost model and one small 2-layer tabular MLP (exported to pure-NumPy .npz
-weights so inference has no PyTorch dependency). Out-of-fold predictions and
-models are saved to --out.
+Scans `classifier/data/expanded/<SLOT>/*.osu` (keeping multi-slot labels) and
+optionally appends additional maps from `classifier/data/curated/<SLOT>/*.osu`
+(dropping multi-slot maps by default). Each worker computes NM/HD/HR/DT stats
+via `rosu-pp-py` (`lazer=True`) alongside `.osu` geometry/rhythm features in a
+single pass, with no intermediate SQLite database.
 """
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-import sqlite3
 import time
 from pathlib import Path
 
@@ -31,71 +18,56 @@ import numpy as np
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.model_selection import GroupKFold
 
+from catalog.db_setup.beatmap_mods import build_variant_stats, calculate_variants_rosu
+from catalog.db_setup.parser import decode_osu_bytes, parse_osu_bytes
 from classifier.core import features, model as clf_model
-from classifier.core.training_data import get_tournament_label_sets
+from classifier.core.training_data import scan_slot_directory
 
 CLASSIFIER_DIR = Path(__file__).resolve().parent
-DEFAULT_DB = CLASSIFIER_DIR / "expanded_collection.db"
 DEFAULT_OSU_DIR = CLASSIFIER_DIR / "data/expanded"
-DEFAULT_EXTRA_DB = CLASSIFIER_DIR / "curated_collection.db"
 DEFAULT_EXTRA_OSU_DIR = CLASSIFIER_DIR / "data/curated"
 DEFAULT_OUT = CLASSIFIER_DIR / "models/classifier"
 CLASSES = ["nm1", "nm2", "nm3", "nm4", "nm5"]
 FOLDS = 5
-
-
-def variant_stats(db_path, beatmap_ids):
-    """Load `beatmap_variants` stats for `beatmap_ids` across `features.STAT_MODS`.
-
-    Args:
-        db_path (str | Path): Path to a classifier SQLite database.
-        beatmap_ids (Iterable[int | str]): Beatmap IDs to retain.
-
-    Returns:
-        dict[str, dict[str, dict]]: Mapping `{str(beatmap_id): {mod: row_dict}}`.
-
-    Raises:
-        sqlite3.OperationalError: If the database cannot be opened or lacks
-            `beatmap_variants`.
-    """
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    wanted = set(map(str, beatmap_ids))
-    stats = {}
-    # Full table scan with Python-side filtering avoids SQLite's max host-parameter limit on large IN clauses.
-    for row in conn.execute("SELECT * FROM beatmap_variants"):
-        bid = str(row["beatmap_id"])
-        if row["mods"] in features.STAT_MODS and bid in wanted:
-            stats.setdefault(bid, {})[row["mods"]] = dict(row)
-    conn.close()
-    return stats
+CLASSIFIER_MOD_VARIANTS = {m: ([] if m == "NM" else [m]) for m in features.STAT_MODS}
 
 
 def _extract_worker(task):
+    """Extract combined variant (`rosu-pp-py`) + `.osu` features in one worker pass."""
     bid, path_str = task
-    osu_feats = features.extract_osu_features(path_str)
-    if osu_feats is None:
+    try:
+        raw_bytes = Path(path_str).read_bytes()
+        text = decode_osu_bytes(raw_bytes)
+        osu_feats = features.extract_osu_features_from_text(text)
+        bm_data = parse_osu_bytes(raw_bytes) if osu_feats is not None else None
+    except Exception:
         return bid, None, None
-    return bid, features.beatmapset_id(path_str), osu_feats
+
+    if osu_feats is None or bm_data is None:
+        return bid, None, None
+    if bm_data["ar"] is None:
+        bm_data["ar"] = bm_data["od"]
+
+    try:
+        calc = calculate_variants_rosu(raw_bytes, CLASSIFIER_MOD_VARIANTS, lazer=True)
+    except Exception:
+        return bid, None, None
+    if not calc.get("ok"):
+        return bid, None, None
+
+    stats_by_mod = {
+        mod: build_variant_stats(bm_data, calc["variant_results"][mod][1], calc["variant_results"][mod][0])
+        for mod in features.STAT_MODS
+    }
+    var_feats = features.extract_variant_features(stats_by_mod)
+    group = features.beatmapset_id_from_text(text, Path(path_str).stem)
+    return bid, group, np.concatenate([var_feats, osu_feats])
 
 
-def _index_osu_paths(osu_dir, extra_osu_dir):
-    """Map beatmap ID stems to `.osu` file paths, giving `osu_dir` precedence over `extra_osu_dir`."""
-    files = {p.stem: str(p) for p in Path(osu_dir).expanduser().rglob("*.osu")}
-    if extra_osu_dir is not None and Path(extra_osu_dir).expanduser().exists():
-        # setdefault gives primary --osu-dir precedence when the same beatmap ID exists in both trees.
-        for p in Path(extra_osu_dir).expanduser().rglob("*.osu"):
-            files.setdefault(p.stem, str(p))
-    return files
-
-
-def _collect_source_candidates(src_db, is_extra, classes, files, seen_ids: set, skipped):
-    """Read labeled beatmap candidates from one SQLite source database."""
-    with sqlite3.connect(f"file:{src_db}?mode=ro", uri=True) as conn:
-        label_sets = get_tournament_label_sets(conn.cursor())
-
+def _collect_folder_candidates(osu_dir, *, is_extra, keep_multicategory, classes, seen_ids, skipped):
+    """Collect labeled `(beatmap_id, path, slots)` tuples from one slot folder tree."""
+    label_sets, paths = scan_slot_directory(osu_dir, keep_multicategory=keep_multicategory)
     candidates = []
-    src_ids = []
     for bid in sorted(label_sets):
         if bid in seen_ids:
             continue
@@ -104,36 +76,29 @@ def _collect_source_candidates(src_db, is_extra, classes, files, seen_ids: set, 
             if not is_extra:
                 skipped["no slot in classes"] += 1
             continue
-        path_str = files.get(bid)
-        if path_str is None:
-            skipped["no .osu file"] += 1
-            continue
-        candidates.append((bid, path_str, y))
+        candidates.append((bid, paths[bid], y))
         seen_ids.add(bid)
-        src_ids.append(bid)
-    return candidates, src_ids
+    return candidates
 
 
-def _extract_feature_rows(candidates, stats, extra_id_set, workers, skipped):
-    """Extract concatenated variant + `.osu` feature rows for all candidate beatmaps."""
+def _extract_feature_rows(candidates, extra_id_set, workers, skipped):
+    """Run `_extract_worker` over all candidates and assemble feature/label lists."""
     tasks = [(bid, path_str) for bid, path_str, _ in candidates]
     label_by_id = {bid: y for bid, _, y in candidates}
 
-    extracted = []
     if workers == 1:
         extracted = list(map(_extract_worker, tasks))
     else:
         with ProcessPoolExecutor(max_workers=workers) as executor:
-            extracted = list(executor.map(_extract_worker, tasks, chunksize=64))
+            extracted = list(executor.map(_extract_worker, tasks, chunksize=32))
 
     x_rows, labels, groups, ids = [], [], [], []
     n_extra_kept = 0
-    for bid, group, osu_feats in extracted:
-        if osu_feats is None:
+    for bid, group, feat_vec in extracted:
+        if feat_vec is None:
             skipped["unparseable"] += 1
             continue
-        var_feats = features.extract_variant_features(stats.get(bid, {}))
-        x_rows.append(np.concatenate([var_feats, osu_feats]))
+        x_rows.append(feat_vec)
         labels.append(label_by_id[bid])
         groups.append(group)
         ids.append(bid)
@@ -142,60 +107,48 @@ def _extract_feature_rows(candidates, stats, extra_id_set, workers, skipped):
     return x_rows, labels, groups, ids, n_extra_kept
 
 
-def load_dataset(db_path, osu_dir, classes=None, workers=None, extra_db=None, extra_osu_dir=None):
-    """Build the training feature matrix, multi-hot labels, and mapset groups.
-
-    When `extra_db` is provided and exists, beatmaps present only in `extra_db`
-    (not already in `db_path`) are appended using their stats from `extra_db`
-    and fallback `.osu` lookup in `extra_osu_dir`.
-
-    Args:
-        db_path (str | Path): Primary classifier SQLite database.
-        osu_dir (str | Path): Root directory of `.osu` files named `<beatmap_id>.osu`.
-        classes (Sequence[str]): Ordered slot column names to predict.
-        workers (int | None): Worker process count for `.osu` feature extraction
-            (`1` runs in-process; `None` uses the default pool size).
-        extra_db (str | Path | None): Optional secondary database for maps absent
-            from `db_path`.
-        extra_osu_dir (str | Path | None): Fallback `.osu` directory for `extra_db`.
-
-    Returns:
-        tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
-            - `X`: `float32` feature matrix `(N, F)`.
-            - `Y`: `float32` multi-hot label matrix `(N, len(classes))`.
-            - `groups`: 1-D `str` array of beatmapset group keys `(N,)`.
-            - `ids`: Ordered list of `str(beatmap_id)` values `(N,)`.
-
-    Raises:
-        sqlite3.OperationalError: If a configured SQLite database cannot be read.
-    """
+def load_dataset(
+    osu_dir,
+    classes=None,
+    workers=None,
+    extra_osu_dir=None,
+    *,
+    keep_multicategory=True,
+    keep_extra_multicategory=False,
+):
+    """Build `(X, Y, groups, ids)` directly from slot `.osu` folders."""
     if classes is None:
         classes = CLASSES
-    files = _index_osu_paths(osu_dir, extra_osu_dir)
 
-    sources = [(Path(db_path).expanduser(), False)]
-    if extra_db is not None:
-        extra_path = Path(extra_db).expanduser()
-        if extra_path.exists() and extra_path.resolve() != sources[0][0].resolve():
-            sources.append((extra_path, True))
+    primary_root = Path(osu_dir).expanduser()
+    if not primary_root.exists():
+        raise FileNotFoundError(f"Primary .osu directory not found: {primary_root}")
+    sources = [(primary_root, False, keep_multicategory)]
+    if extra_osu_dir is not None:
+        extra_root = Path(extra_osu_dir).expanduser()
+        if extra_root.exists() and extra_root.resolve() != primary_root.resolve():
+            sources.append((extra_root, True, keep_extra_multicategory))
 
-    skipped = {"no slot in classes": 0, "no .osu file": 0, "unparseable": 0}
-    candidates = []  # (bid, path_str, y)
-    seen_ids, extra_id_set, stats = set(), set(), {}
-
-    for src_db, is_extra in sources:
-        src_candidates, src_ids = _collect_source_candidates(src_db, is_extra, classes, files, seen_ids, skipped)
+    skipped = {"no slot in classes": 0, "unparseable": 0}
+    candidates, seen_ids, extra_id_set = [], set(), set()
+    for src_dir, is_extra, keep_multi in sources:
+        src_candidates = _collect_folder_candidates(
+            src_dir,
+            is_extra=is_extra,
+            keep_multicategory=keep_multi,
+            classes=classes,
+            seen_ids=seen_ids,
+            skipped=skipped,
+        )
         candidates.extend(src_candidates)
-        if src_ids:
-            stats.update(variant_stats(src_db, src_ids))
-            if is_extra:
-                extra_id_set.update(src_ids)
+        if is_extra:
+            extra_id_set.update(bid for bid, _, _ in src_candidates)
 
     candidates.sort(key=lambda item: item[0])
 
     t0 = time.time()
     x_rows, labels, groups, ids, n_extra_kept = _extract_feature_rows(
-        candidates, stats, extra_id_set, workers, skipped
+        candidates, extra_id_set, workers, skipped
     )
 
     X = np.stack(x_rows).astype(np.float32) if x_rows else np.zeros((0, len(features.FEATURE_NAMES)), np.float32)
@@ -205,60 +158,26 @@ def load_dataset(db_path, osu_dir, classes=None, workers=None, extra_db=None, ex
 
     extra_msg = f" ({len(ids) - n_extra_kept:,} primary + {n_extra_kept:,} extra)" if n_extra_kept else ""
     print(f"{len(ids):,} maps{extra_msg} from {len(set(groups)):,} mapsets in {time.time() - t0:.1f}s; skipped {skipped}")
+    multi_frac = float((Y.sum(1) > 1).mean()) if len(Y) else 0.0
     print(
         f"features: {X.shape[1]}; maps per slot: {dict(zip(classes, Y.sum(0).astype(int).tolist()))}; "
-        f"in several slots: {(Y.sum(1) > 1).mean():.1%}"
+        f"in several slots: {multi_frac:.1%}"
     )
     return X, Y, np.array(groups), ids
 
 
 def _bce(y_true, y_pred):
-    # Clip probabilities away from {0, 1} so log(0) cannot produce NaN/Inf in metric reporting.
     eps = 1e-7
     pc = np.clip(y_pred, eps, 1 - eps)
     return float(-(y_true * np.log(pc) + (1 - y_true) * np.log(1 - pc)).mean())
 
 
-def main():
-    """Parse CLI arguments, train 5-fold GroupKFold XGBoost + SmallMLP models, and save artifacts.
-
-    Returns:
-        None
-
-    Raises:
-        sqlite3.OperationalError: If a source database cannot be read.
-        OSError: If output model files or `oof_predictions.npz` cannot be written.
-    """
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="classifier database (default expanded_collection.db)")
-    parser.add_argument("--osu-dir", type=Path, default=DEFAULT_OSU_DIR, help="its .osu files (default data/expanded)")
-    parser.add_argument("--extra-db", type=Path, default=DEFAULT_EXTRA_DB,
-                        help="optional extra DB for maps missing from --db (default curated_collection.db)")
-    parser.add_argument("--extra-osu-dir", type=Path, default=DEFAULT_EXTRA_OSU_DIR,
-                        help="fallback .osu directory for --extra-db (default data/curated)")
-    parser.add_argument("--no-extra-db", action="store_true", help="disable appending maps from --extra-db")
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="output model directory (default models/classifier)")
-    parser.add_argument("--device", default=None, choices=("cpu", "cuda"), help="training device (default auto)")
-    parser.add_argument("--mlp-weight", type=float, default=clf_model.DEFAULT_MLP_WEIGHT,
-                        help="SmallMLP blend weight in [0, 1] (0 disables MLP, default 0.5)")
-    parser.add_argument("--workers", type=int, default=None, help="worker processes for .osu feature extraction")
-    args = parser.parse_args()
-
-    extra_db = None if args.no_extra_db else args.extra_db
-    extra_osu_dir = None if args.no_extra_db else args.extra_osu_dir
-
-    device = clf_model.resolve_device(args.device)
-    use_mlp = args.mlp_weight > 0.0
-    print(f"Training device: {device} | MLP blend weight: {args.mlp_weight:.2f}")
-
-    X, Y, groups, ids = load_dataset(
-        args.db, args.osu_dir, workers=args.workers, extra_db=extra_db, extra_osu_dir=extra_osu_dir
-    )
-
+def _run_cv_folds(X, Y, groups, ids, *, device, mlp_weight):
+    """Train `FOLDS` GroupKFold XGBoost (+ optional SmallMLP) models and collect OOF predictions."""
+    use_mlp = mlp_weight > 0.0
     xgb_models, mlp_models = [], []
     oof_xgb, oof_mlp, oof = np.zeros_like(Y), np.zeros_like(Y), np.zeros_like(Y)
 
-    # GroupKFold by beatmapset prevents sibling difficulties of the same mapset from leaking across train and val.
     for k, (train_rows, val_rows) in enumerate(GroupKFold(n_splits=FOLDS).split(ids, groups=groups)):
         t0 = time.time()
         m_xgb = clf_model.train_fold(
@@ -269,14 +188,13 @@ def main():
         xgb_models.append(m_xgb)
 
         if use_mlp:
-            # Offset MLP fold seeds by 100 * k to keep PyTorch RNG streams distinct from XGBoost fold seeds.
             m_mlp = clf_model.train_mlp_fold(
                 X[train_rows], Y[train_rows], X[val_rows], Y[val_rows], device=device, random_state=100 * k
             )
             p_mlp = m_mlp.predict_proba(X[val_rows])
             oof_mlp[val_rows] = p_mlp
             mlp_models.append(m_mlp)
-            preds = (1.0 - args.mlp_weight) * p_xgb + args.mlp_weight * p_mlp
+            preds = (1.0 - mlp_weight) * p_xgb + mlp_weight * p_mlp
             extra = f"  xgb_bce={_bce(Y[val_rows], p_xgb):.4f}  mlp_bce={_bce(Y[val_rows], p_mlp):.4f}"
         else:
             preds = p_xgb
@@ -291,11 +209,17 @@ def main():
             flush=True,
         )
 
+    return xgb_models, mlp_models, oof_xgb, oof_mlp, oof
+
+
+def _report_and_save(args, extra_osu_dir, ids, Y, xgb_models, mlp_models, oof_xgb, oof_mlp, oof):
+    """Log OOF metrics and write fold models, config, and `oof_predictions.npz`."""
+    use_mlp = args.mlp_weight > 0.0
     oof_bce = _bce(Y, oof)
     oof_brier = float(((Y - oof) ** 2).mean())
     hit = Y[np.arange(len(Y)), oof.argmax(1)] > 0
     single = Y.sum(1) == 1
-    single_acc = float((oof[single].argmax(1) == Y[single].argmax(1)).mean())
+    single_acc = float((oof[single].argmax(1) == Y[single].argmax(1)).mean()) if single.any() else 0.0
     macro_ap = float(average_precision_score(Y, oof, average="macro"))
     macro_auc = float(roc_auc_score(Y, oof, average="macro"))
 
@@ -315,6 +239,12 @@ def main():
         auc = float(roc_auc_score(Y[:, j], oof[:, j]))
         print(f"  {c.upper():5s} {rows.sum():6,d} maps  top-1 {hit[rows].mean():.4f}  AP {ap:.4f}  AUC {auc:.4f}")
 
+    extra_path = extra_osu_dir.expanduser() if extra_osu_dir is not None else None
+    include_extra = (
+        extra_path is not None
+        and extra_path.exists()
+        and extra_path.resolve() != args.osu_dir.expanduser().resolve()
+    )
     clf_model.save(
         args.out,
         xgb_models,
@@ -323,8 +253,8 @@ def main():
         mlp_models=mlp_models,
         mlp_weight=args.mlp_weight,
         info={
-            "db": str(args.db),
-            **({"extra_db": str(extra_db)} if extra_db and extra_db.exists() else {}),
+            "osu_dir": str(args.osu_dir),
+            **({"extra_osu_dir": str(extra_path)} if include_extra else {}),
             "maps": len(ids),
             "oof_bce": oof_bce,
             "oof_brier": oof_brier,
@@ -337,6 +267,41 @@ def main():
     )
     np.savez(args.out / "oof_predictions.npz", beatmap_ids=np.array(ids), Y=Y, oof=oof)
     print(f"saved {len(xgb_models)} XGBoost + {len(mlp_models)} NumpyMLP fold models to {args.out}")
+
+
+def main():
+    """Parse CLI arguments, train 5-fold GroupKFold XGBoost + SmallMLP models, and save artifacts."""
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--osu-dir", type=Path, default=DEFAULT_OSU_DIR, help="primary slot .osu folder (default data/expanded)")
+    parser.add_argument("--extra-osu-dir", type=Path, default=DEFAULT_EXTRA_OSU_DIR,
+                        help="optional extra slot .osu folder for maps missing from --osu-dir (default data/curated)")
+    parser.add_argument("--no-extra-osu-dir", action="store_true", help="disable appending maps from --extra-osu-dir")
+    parser.add_argument("--clean-primary-multicategory", action="store_true", help="drop multi-slot maps in --osu-dir")
+    parser.add_argument("--keep-extra-multicategory", action="store_true", help="keep multi-slot maps in --extra-osu-dir")
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="output model directory (default models/classifier)")
+    parser.add_argument("--device", default=None, choices=("cpu", "cuda"), help="training device (default auto)")
+    parser.add_argument("--mlp-weight", type=float, default=clf_model.DEFAULT_MLP_WEIGHT,
+                        help="SmallMLP blend weight in [0, 1] (0 disables MLP, default 0.5)")
+    parser.add_argument("--workers", type=int, default=None, help="worker processes for feature + rosu-pp-py extraction")
+    args = parser.parse_args()
+    if not (0.0 <= args.mlp_weight <= 1.0):
+        parser.error("--mlp-weight must be in [0, 1]")
+
+    extra_osu_dir = None if args.no_extra_osu_dir else args.extra_osu_dir
+    device = clf_model.resolve_device(args.device)
+    print(f"Training device: {device} | MLP blend weight: {args.mlp_weight:.2f}")
+
+    X, Y, groups, ids = load_dataset(
+        args.osu_dir,
+        workers=args.workers,
+        extra_osu_dir=extra_osu_dir,
+        keep_multicategory=not args.clean_primary_multicategory,
+        keep_extra_multicategory=args.keep_extra_multicategory,
+    )
+    xgb_models, mlp_models, oof_xgb, oof_mlp, oof = _run_cv_folds(
+        X, Y, groups, ids, device=device, mlp_weight=args.mlp_weight
+    )
+    _report_and_save(args, extra_osu_dir, ids, Y, xgb_models, mlp_models, oof_xgb, oof_mlp, oof)
 
 
 if __name__ == "__main__":

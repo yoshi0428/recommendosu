@@ -1,15 +1,8 @@
-"""
-Training/prediction consistency for the single-pass XGBoost classifier.
+"""Training/prediction consistency for the single-pass XGBoost + SmallMLP classifier.
 
-classifier/train_classifier.py trains the model from a classifier
-database (beatmap_variants rows) and the .osu files in classifier/data.
-Later, catalog/db_setup/precompute_nm1-5.py builds the
-same inputs with classifier/core/inference.py from the recommender
-database and its own copies of the .osu files.
-
-This test verifies that both sides produce identical feature vectors on real
-beatmaps from NM1-NM5, catching any training/serving skew between the two
-databases or file sets. Marked slow; run with `pytest -m slow`.
+Verifies that `train_classifier._extract_worker` (direct `.osu` + `rosu-pp-py`)
+and `incremental_builder._load_variant_stats_for_beatmaps` + `inference.model_inputs`
+produce identical feature vectors on real NM1-NM5 beatmaps. Marked slow; run with `pytest -m slow`.
 """
 
 import hashlib
@@ -22,11 +15,11 @@ import pytest
 
 pytest.importorskip("xgboost")
 
+from catalog.ingest.incremental_builder import _load_variant_stats_for_beatmaps  # noqa: E402
 from classifier import train_classifier  # noqa: E402
 from classifier.core import features, inference  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CLASSIFIER_DB = PROJECT_ROOT / "classifier" / "expanded_collection.db"
 CLASSIFIER_DATA = PROJECT_ROOT / "classifier" / "data"
 RECOMMENDER_DB = PROJECT_ROOT / "catalog" / "dummy.db"
 DATA = PROJECT_ROOT / "catalog" / "data"
@@ -34,12 +27,11 @@ DATA = PROJECT_ROOT / "catalog" / "data"
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(
-        not (CLASSIFIER_DB.exists() and RECOMMENDER_DB.exists()),
-        reason="classifier/expanded_collection.db or catalog/dummy.db not found",
+        not (CLASSIFIER_DATA.exists() and RECOMMENDER_DB.exists()),
+        reason="classifier/data or catalog/dummy.db not found",
     ),
 ]
 
-# One tournament map for each category, with the .osu file of the recommender and its MD5.
 BEATMAPS = {
     "NM1": ("1001573", "64ac315bc3b8764cf0408acb8b10b2a3",
             "Ranked/2016/Cocoa, Chino, Rize, Chiya, Syaro, Maya, Megu - Honjitsu wa Makoto ni Rarirurein (Momochikun) [Extrarirurein].osu"),
@@ -55,39 +47,30 @@ BEATMAPS = {
 
 
 @pytest.fixture(scope="module")
-def training():
-    """The data that train_classifier.py reads for BEATMAPS."""
-    return {
-        "stats": train_classifier.variant_stats(CLASSIFIER_DB, [b for b, _, _ in BEATMAPS.values()]),
-        "files": {p.stem: p for p in CLASSIFIER_DATA.rglob("*.osu")},
-    }
+def training_files():
+    return {p.stem: p for p in CLASSIFIER_DATA.rglob("*.osu")}
 
 
 @pytest.fixture(scope="module", params=list(BEATMAPS), ids=list(BEATMAPS))
-def pair(request, training):
-    """Return, for one beatmap, the feature vectors built on the training side and inference side."""
+def pair(request, training_files):
     label = request.param
     beatmap_id, md5, relative_path = BEATMAPS[label]
     path = DATA / relative_path
     if not path.exists():
         pytest.skip(f"{relative_path} not found")
     assert hashlib.md5(path.read_bytes()).hexdigest() == md5, f"{relative_path} changed on disk"
-    training_file = training["files"].get(beatmap_id)
+    training_file = training_files.get(beatmap_id)
     if training_file is None:
         pytest.skip(f"{beatmap_id}.osu not in classifier/data")
 
+    _, _, train_vec = train_classifier._extract_worker((beatmap_id, str(training_file)))
     with sqlite3.connect(f"{RECOMMENDER_DB.as_uri()}?mode=ro", uri=True) as conn:
-        conn.row_factory = sqlite3.Row
-        stats_by_mod = {
-            row["mods"]: dict(row)
-            for row in conn.execute("SELECT * FROM beatmap_variants WHERE beatmap_id = ?", (beatmap_id,))
-            if row["mods"] in inference.STAT_MODS
-        }
+        stats_by_mod = _load_variant_stats_for_beatmaps(conn, [beatmap_id]).get(beatmap_id, {})
 
     return {
         "label": label,
         "mods": set(stats_by_mod),
-        "train_features": features.extract_features(training_file, training["stats"].get(beatmap_id, {})),
+        "train_features": train_vec,
         "pred_features": inference.model_inputs(str(path), stats_by_mod),
     }
 
