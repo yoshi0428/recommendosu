@@ -52,7 +52,7 @@ class BotClientAndHelpTest {
             }
         });
         server.createContext("/api/v1/changelog", ex ->
-                respond(ex, 200, "[{\"date\":\"2026-11-01\",\"title\":\"Bot\",\"changes\":[\"Added /changelog\"]}]"));
+                respond(ex, 200, "[{\"date\":\"2026-11-01\",\"title\":\"Bot\",\"body\":\"- Added /changelog\"}]"));
         AtomicReference<String> savedPreset = new AtomicReference<>();
         server.createContext("/api/v1/bot/presets/99", ex -> {
             String path = ex.getRequestURI().getRawPath();

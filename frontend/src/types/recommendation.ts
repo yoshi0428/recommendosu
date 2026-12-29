@@ -122,7 +122,8 @@ export interface User {
 export interface ChangelogEntry {
   date: string;
   title: string;
-  changes: string[];
+  body: string;
+  summary?: string | null;
 }
 
 export type EntityId = string | number;

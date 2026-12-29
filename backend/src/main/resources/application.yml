@@ -30,7 +30,7 @@ logging:
 recommendosu:
   db-path: ${DB_PATH:catalog/recommender.db}
   app-db-path: ${APP_DB_PATH:catalog/app.db}
-  changelog-path: ${CHANGELOG_PATH:catalog/changelog.json}
+  changelog-path: ${CHANGELOG_PATH:catalog/changelog.md}
   osu-client-id: ${OSU_CLIENT_ID:}
   osu-client-secret: ${OSU_CLIENT_SECRET:}
   osu-redirect-uri: ${OSU_REDIRECT_URI:}

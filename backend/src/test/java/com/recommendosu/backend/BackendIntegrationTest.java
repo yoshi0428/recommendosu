@@ -53,12 +53,16 @@ class BackendIntegrationTest {
             catalogDbPath = db.catalogPath;
         }
         appDbPath = sharedTempDir.resolve("app.db");
-        changelogPath = sharedTempDir.resolve("changelog.json");
+        changelogPath = sharedTempDir.resolve("changelog.md");
         Files.writeString(changelogPath, """
-                [
-                  {"date": "2026-10-01", "title": "Older", "changes": ["Old item"]},
-                  {"date": "2026-11-15", "title": "Newer", "changes": ["New item"]}
-                ]""");
+                ## 2026-10-01: Older
+
+                - Old item
+
+                ## 2026-11-15: Newer
+
+                - New item
+                """);
     }
 
     @DynamicPropertySource

@@ -18,7 +18,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  *   <li>{@code http://localhost:8000/docs} — interactive Swagger UI.</li>
  *   <li>{@code http://localhost:8000/openapi.json} — generated OpenAPI 3 specification.</li>
  *   <li>{@code http://localhost:8000/health} — health check ({@code {"status":"ok"}}).</li>
- *   <li>{@code http://localhost:8000/api/v1/changelog} — changelog JSON from {@code catalog/changelog.json}.</li>
+ *   <li>{@code http://localhost:8000/api/v1/changelog} — changelog entries parsed from {@code catalog/changelog.md}.</li>
  *   <li>{@code http://localhost:8000/api/v1/auth/osu} — starts osu! OAuth login (requires
  *       {@code OSU_CLIENT_ID}, {@code OSU_CLIENT_SECRET}, and {@code OSU_REDIRECT_URI}).</li>
  *   <li>{@code http://localhost:8000/api/v1/auth/me} — current logged-in player (or 401 without a session cookie).</li>

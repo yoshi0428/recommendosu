@@ -436,14 +436,14 @@ class ControllerAuthAndApiEdgeCasesTest {
         OsuApiClientFactory apiFactory = mock(OsuApiClientFactory.class);
 
         RecommendOsuProperties disabledProps = new RecommendOsuProperties(
-                "catalog/recommender.db", "app.db", "catalog/changelog.json",
+                "catalog/recommender.db", "app.db", "catalog/changelog.md",
                 "", "", "", false, "", "false", "false", "true", false);
         FeedbackService disabledSvc = new FeedbackService(disabledProps, fbRepo, catalog, collector, apiFactory);
         assertDoesNotThrow(() -> invokeScheduledCheck(disabledSvc));
         verifyNoInteractions(fbRepo);
 
         RecommendOsuProperties enabledProps = new RecommendOsuProperties(
-                "catalog/recommender.db", "app.db", "catalog/changelog.json",
+                "catalog/recommender.db", "app.db", "catalog/changelog.md",
                 "cid", "csec", "", false, "", "false", "true", "true", false);
         FeedbackService enabledSvc = new FeedbackService(enabledProps, fbRepo, catalog, collector, apiFactory);
         when(fbRepo.findDueFeedbackPlayers(any(), any())).thenReturn(List.of());
@@ -462,7 +462,7 @@ class ControllerAuthAndApiEdgeCasesTest {
 
     private static RecommendOsuProperties testProps(String cid, String csec, String redirect, boolean secureCookie) {
         return new RecommendOsuProperties(
-                "catalog/recommender.db", "app.db", "catalog/changelog.json",
+                "catalog/recommender.db", "app.db", "catalog/changelog.md",
                 cid, csec, redirect, secureCookie, "bot-key", "false", "false", "true", false
         );
     }

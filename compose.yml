@@ -7,7 +7,7 @@ services:
     env_file:
       - .env
     environment:
-      CHANGELOG_PATH: /app/catalog/changelog.json
+      CHANGELOG_PATH: /app/catalog/changelog.md
     volumes:
       - ./catalog:/app/catalog
     expose:

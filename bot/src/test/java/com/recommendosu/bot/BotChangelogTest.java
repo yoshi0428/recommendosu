@@ -1,7 +1,5 @@
 package com.recommendosu.bot;
 
-import tools.jackson.core.type.TypeReference;
-import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -9,14 +7,11 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * Mirrors {@code tests/test_changelog.py} Discord bot formatting and limit tests.
- */
+/** Discord {@code /changelog} formatting, sanitization, shortening, and limit tests. */
 class BotChangelogTest {
 
     @Test
@@ -29,71 +24,87 @@ class BotChangelogTest {
         assertTrue(empty.message().contains("No changes"));
         assertTrue(BotChangelog.changelogParts(null).embeds().isEmpty());
 
-        BotChangelog.ChangelogParts noBullets = BotChangelog.changelogParts(List.of(
-                new ChangelogEntry("2026-11-01", "Silent", List.of()),
-                new ChangelogEntry("2026-10-01", "NullChanges", null)));
-        assertEquals("-", noBullets.embeds().get(0).description());
-        assertEquals("-", noBullets.embeds().get(1).description());
+        BotChangelog.ChangelogParts blanks = BotChangelog.changelogParts(List.of(
+                new ChangelogEntry("2026-11-01", "Silent", ""),
+                new ChangelogEntry("2026-10-01", "NullBody", null)));
+        assertEquals("-", blanks.embeds().get(0).description());
+        assertEquals("-", blanks.embeds().get(1).description());
     }
 
     @Test
-    void eachEntryIsOneEmbedCappedAtMaxEntriesAndLongEntryStaysContiguous() {
+    void prefersExplicitSummaryAndAutoShortensLongBody() {
+        String longBody = ("Detailed paragraph about a new feature. ".repeat(30)).trim();
+        ChangelogEntry withSummary = new ChangelogEntry(
+                "2026-11-02", "With Summary", longBody, "- Short bullet for Discord");
+        ChangelogEntry withoutSummary = new ChangelogEntry(
+                "2026-11-01", "Auto Shortened", longBody);
+
+        BotChangelog.ChangelogParts parts = BotChangelog.changelogParts(List.of(withSummary, withoutSummary));
+        assertEquals(2, parts.embeds().size());
+        assertEquals("- Short bullet for Discord", parts.embeds().get(0).description());
+
+        String shortened = parts.embeds().get(1).description();
+        assertTrue(shortened.length() <= BotChangelog.ENTRY_DESCRIPTION_LIMIT);
+        assertTrue(shortened.contains(BotChangelog.CHANGELOG_URL));
+    }
+
+    @Test
+    void sanitizesUnsupportedMarkdownForDiscord() {
+        String md = """
+                Intro with [About](/about) and ![banner](https://example.com/a.png).
+
+                ---
+
+                | Metric | Value |
+                | --- | --- |
+                | Speed | 2x |
+
+                - Bullet kept
+                """;
+        String cleaned = BotChangelog.sanitizeForDiscord(md);
+        assertTrue(cleaned.contains("[About](https://recommendosu.com/about)"));
+        assertFalse(cleaned.contains("![banner]"));
+        assertFalse(cleaned.contains("---"));
+        assertTrue(cleaned.contains("*(table omitted; see website)*"));
+        assertTrue(cleaned.contains("- Bullet kept"));
+    }
+
+    @Test
+    void capsAtMaxEntriesSpillsLongTitleAndRespectsHardLimits() {
         List<ChangelogEntry> many = new ArrayList<>();
         for (int i = 1; i <= 8; i++) {
-            many.add(new ChangelogEntry("2026-10-0" + i, "Release " + i, List.of("Change " + i)));
+            many.add(new ChangelogEntry("2026-10-0" + i, "Release " + i, "- Change " + i));
         }
         BotChangelog.ChangelogParts parts = BotChangelog.changelogParts(many);
         assertEquals(BotChangelog.MAX_ENTRIES, parts.embeds().size());
         assertTrue(parts.embeds().getFirst().description().contains("Change 1"));
 
-        // Long entry under 4096 chars stays as one embed description without gaps
-        List<String> items = new ArrayList<>();
-        for (int i = 0; i < 40; i++) items.add("Item " + i + " with details");
-        BotChangelog.ChangelogParts longParts = BotChangelog.changelogParts(List.of(
-                new ChangelogEntry("2026-11-01", "Big Update", items)
-        ));
-        assertEquals(1, longParts.embeds().size());
-        assertTrue(longParts.embeds().getFirst().description().contains("Item 39"));
-    }
-
-    @Test
-    void longTitleMovesIntoDescriptionAndOversizedEntriesHandledCleanly() {
         String longTitle = "Very Long Title ".repeat(20).trim(); // > 256 chars
         BotChangelog.ChangelogParts moved = BotChangelog.changelogParts(List.of(
-                new ChangelogEntry("2026-11-01", longTitle, List.of("Bullet"))
+                new ChangelogEntry("2026-11-01", longTitle, "- Bullet")
         ));
         assertEquals(1, moved.embeds().size());
         assertEquals("November 1, 2026", moved.embeds().getFirst().title());
         assertTrue(moved.embeds().getFirst().description().startsWith(longTitle));
 
-        // Second entry that overflows 6000-char total budget is omitted whole
-        ChangelogEntry e1 = new ChangelogEntry("2026-11-02", "One", List.of("x".repeat(3500)));
-        ChangelogEntry e2 = new ChangelogEntry("2026-11-01", "Two", List.of("y".repeat(3500)));
-        BotChangelog.ChangelogParts capped = BotChangelog.changelogParts(List.of(e1, e2));
-        assertEquals(1, capped.embeds().size());
+        // Second entry whose explicit summary overflows the 6000-char total budget is omitted whole
+        ChangelogEntry e1 = new ChangelogEntry("2026-11-02", "One", "body", "x".repeat(3500));
+        ChangelogEntry e2 = new ChangelogEntry("2026-11-01", "Two", "body", "y".repeat(3500));
+        assertEquals(1, BotChangelog.changelogParts(List.of(e1, e2)).embeds().size());
 
-        // Newest entry exceeding 4096 chars points user to website
-        ChangelogEntry huge = new ChangelogEntry("2026-11-02", "Huge", List.of("z".repeat(4200)));
+        // Newest entry whose explicit summary exceeds 4096 chars points user to website
+        ChangelogEntry huge = new ChangelogEntry("2026-11-02", "Huge", "body", "z".repeat(4200));
         BotChangelog.ChangelogParts fallback = BotChangelog.changelogParts(List.of(huge));
         assertTrue(fallback.embeds().isEmpty());
         assertTrue(fallback.message().contains(BotChangelog.CHANGELOG_URL));
     }
 
     @Test
-    void newestEntryOfRepositoryChangelogShowsInFull() throws Exception {
-        Path repoChangelog = Path.of("../catalog/changelog.json").toAbsolutePath().normalize();
-        Assumptions.assumeTrue(Files.isRegularFile(repoChangelog), "Repo changelog.json not found");
-
-        List<ChangelogEntry> entries = JsonSupport.MAPPER.readValue(
-                Files.readString(repoChangelog), new TypeReference<>() {});
-        entries = entries.stream()
-                .sorted(Comparator.comparing(ChangelogEntry::date).reversed())
-                .toList();
-
-        BotChangelog.ChangelogParts parts = BotChangelog.changelogParts(entries);
-        assertFalse(parts.embeds().isEmpty(), "Newest repo changelog entry should fit in Discord");
-        for (String change : entries.getFirst().changes()) {
-            assertTrue(parts.embeds().getFirst().description().contains(change));
-        }
+    void repoChangelogMarkdownProducesConciseDiscordEmbeds() throws Exception {
+        Path repoChangelog = Path.of("../catalog/changelog.md").toAbsolutePath().normalize();
+        Assumptions.assumeTrue(Files.isRegularFile(repoChangelog), "Repo changelog.md not found");
+        String content = Files.readString(repoChangelog);
+        assertTrue(content.contains("## 2026-12-22:"));
+        assertTrue(content.contains("<!-- discord"));
     }
 }

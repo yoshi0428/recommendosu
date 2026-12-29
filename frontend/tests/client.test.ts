@@ -218,7 +218,7 @@ describe("cancelRecommendation", () => {
 describe("getChangelog", () => {
   it("GETs the public changelog", async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse([{ date: "2026-11-01", title: "x", changes: [] }])
+      jsonResponse([{ date: "2026-11-01", title: "x", body: "details" }])
     );
 
     await expect(getChangelog()).resolves.toHaveLength(1);

@@ -267,7 +267,7 @@ class CoreServicesAndCatalogEdgeCasesTest {
             });
 
             RecommendOsuProperties autoProps = new RecommendOsuProperties(
-                    "catalog/recommender.db", "app.db", "catalog/changelog.json",
+                    "catalog/recommender.db", "app.db", "catalog/changelog.md",
                     "cid", "csec", "", false, "", "true", "false", "true", false);
             OsuApiClientFactory factory = mock(OsuApiClientFactory.class);
             when(factory.forBackground()).thenReturn(loopApi);

@@ -212,7 +212,7 @@ class RecommendOsuBotTest {
         });
 
         server.createContext("/api/v1/changelog", ex ->
-                respondJson(ex, 200, List.of(new ChangelogEntry("2026-11-01", "v1", List.of("Added bot tests")))));
+                respondJson(ex, 200, List.of(new ChangelogEntry("2026-11-01", "v1", "- Added bot tests"))));
 
         server.start();
         BackendClient client = new BackendClient("http://127.0.0.1:" + server.getAddress().getPort(), "test-key");

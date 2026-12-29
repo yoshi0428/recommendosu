@@ -1,6 +1,5 @@
 import {
   type AnchorHTMLAttributes,
-  Fragment,
   type ReactNode,
   type TableHTMLAttributes,
 } from "react";
@@ -50,17 +49,9 @@ const BLOCK_COMPONENTS = {
   table: MarkdownTable,
 };
 
-// Replace block <p> wrappers with Fragment so single-line Markdown strings
-// (e.g. changelog <li> items) render valid inline content without paragraph margins.
-const INLINE_COMPONENTS = {
-  ...BLOCK_COMPONENTS,
-  p: ({ children }: Readonly<{ children?: ReactNode }>) => <Fragment>{children}</Fragment>,
-};
-
 export interface MarkdownContentProps {
   children: string;
   autolinks?: boolean;
-  inline?: boolean;
 }
 
 /**
@@ -69,11 +60,10 @@ export interface MarkdownContentProps {
 export function MarkdownContent({
   children,
   autolinks = false,
-  inline = false,
 }: Readonly<MarkdownContentProps>) {
   return (
     <Markdown
-      components={inline ? INLINE_COMPONENTS : BLOCK_COMPONENTS}
+      components={BLOCK_COMPONENTS}
       extensions={autolinks ? AUTOLINK_EXTENSIONS : undefined}
     >
       {children}

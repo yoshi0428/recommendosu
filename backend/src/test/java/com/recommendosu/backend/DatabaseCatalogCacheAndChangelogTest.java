@@ -119,30 +119,47 @@ class DatabaseCatalogCacheAndChangelogTest {
     }
 
     @Test
-    void changelogReturnsNewestFirstReloadsOnEachCallAndRejectsBadEntries() throws Exception {
-        Path clPath = tempDir.resolve("changelog.json");
+    void changelogReturnsNewestFirstReloadsOnEachCallExtractsSummaryAndRejectsBadEntries() throws Exception {
+        Path clPath = tempDir.resolve("changelog.md");
         Files.writeString(clPath, """
-                [
-                  {"date": "2026-09-01", "title": "First", "changes": ["A"]},
-                  {"date": "2026-12-01", "title": "Latest", "changes": ["B"]}
-                ]""");
+                # Changelog
+
+                ## 2026-09-01: First
+
+                First paragraph.
+
+                ## 2026-12-01 - Latest
+
+                <!-- discord
+                Short Discord teaser.
+                -->
+
+                ### Details
+
+                - Full bullet A
+                - Full bullet B
+                """);
         ChangelogService service = new ChangelogService(clPath);
         List<ChangelogEntry> entries = service.readChangelog();
         assertEquals(List.of("Latest", "First"), entries.stream().map(ChangelogEntry::title).toList());
+        assertEquals("Short Discord teaser.", entries.getFirst().summary());
+        assertTrue(entries.getFirst().body().contains("### Details"));
+        assertFalse(entries.getFirst().body().contains("Short Discord teaser."));
+        assertNull(entries.get(1).summary());
 
-        Files.writeString(clPath, "[{\"date\": \"2027-01-01\", \"title\": \"Added Live\", \"changes\": [\"C\"]}]");
+        Files.writeString(clPath, "## 2027-01-01: Added Live\n\nLive update.");
         assertEquals("Added Live", service.readChangelog().getFirst().title());
 
-        Files.writeString(clPath, "[{\"date\": \"not-a-date\", \"title\": \"Bad\", \"changes\": []}]");
+        Files.writeString(clPath, "## not-a-date: Bad\n\nBody.");
         assertThrows(Exception.class, service::readChangelog);
-        Files.writeString(clPath, "[{\"date\": \"2026-12-01\", \"changes\": [\"Missing title\"]}]");
+        Files.writeString(clPath, "## 2026-12-01\n\nMissing title.");
         assertThrows(IllegalArgumentException.class, service::readChangelog);
     }
 
     @Test
     void repoChangelogIsValidAndNewestFirst() throws Exception {
-        Path repoChangelog = Path.of("../catalog/changelog.json").toAbsolutePath().normalize();
-        Assumptions.assumeTrue(Files.isRegularFile(repoChangelog), "Repo changelog.json not found");
+        Path repoChangelog = Path.of("../catalog/changelog.md").toAbsolutePath().normalize();
+        Assumptions.assumeTrue(Files.isRegularFile(repoChangelog), "Repo changelog.md not found");
         List<ChangelogEntry> entries = new ChangelogService(repoChangelog).readChangelog();
         assertFalse(entries.isEmpty());
         for (int i = 1; i < entries.size(); i++) {

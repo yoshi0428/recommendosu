@@ -10,7 +10,7 @@ import java.nio.file.Path;
 public record RecommendOsuProperties(
         @DefaultValue("catalog/recommender.db") String dbPath,
         @DefaultValue("catalog/app.db") String appDbPath,
-        @DefaultValue("catalog/changelog.json") String changelogPath,
+        @DefaultValue("catalog/changelog.md") String changelogPath,
         @DefaultValue("") String osuClientId,
         @DefaultValue("") String osuClientSecret,
         @DefaultValue("") String osuRedirectUri,

@@ -11,23 +11,38 @@ vi.mock("@/api/client", () => ({ getChangelog: vi.fn() }));
 const getChangelogMock = vi.mocked(getChangelog);
 
 describe("Changelog", () => {
-  it("shows each entry with its UTC date, autolinks URLs, and handles empty/error states", async () => {
+  it("renders Markdown bodies (paragraphs, subheadings, lists, autolinks) and handles empty/error states", async () => {
     getChangelogMock.mockResolvedValue([
-      { date: "2026-11-01", title: "Fixes", changes: ["Cancelling no longer shows an error."] },
+      {
+        date: "2026-11-01",
+        title: "Fixes",
+        body: "Cancelling no longer shows an error.",
+      },
       {
         date: "2026-10-19",
         title: "Discord bot",
-        changes: [
-          "Added /rec.",
-          "fixed this map (https://osu.ppy.sh/beatmapsets/2321908). see https://example.com/a?b=1.",
-        ],
+        body: [
+          "### Highlights",
+          "",
+          "- Added /rec.",
+          "- fixed this map (https://osu.ppy.sh/beatmapsets/2321908). see https://example.com/a?b=1.",
+          "",
+          "### Technical notes",
+          "",
+          "Runs on Java 25.",
+        ].join("\n"),
       },
     ]);
     const { unmount } = renderWithApp(<Changelog />);
 
     expect(await screen.findByRole("heading", { name: "Fixes" })).toBeInTheDocument();
     expect(screen.getByText("November 1, 2026")).toHaveAttribute("datetime", "2026-11-01");
-    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText("Cancelling no longer shows an error.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Highlights" })).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    const techSummary = screen.getByText("Technical notes");
+    expect(techSummary.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("Runs on Java 25.")).toBeInTheDocument();
 
     const links = screen.getAllByRole("link", { name: /^https/ });
     expect(links.map((l) => l.getAttribute("href"))).toEqual([

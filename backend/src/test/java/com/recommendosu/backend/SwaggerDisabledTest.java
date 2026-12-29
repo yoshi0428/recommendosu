@@ -39,8 +39,8 @@ class SwaggerDisabledTest {
             catalogDbPath = db.catalogPath;
         }
         appDbPath = sharedTempDir.resolve("app.db");
-        changelogPath = sharedTempDir.resolve("changelog.json");
-        Files.writeString(changelogPath, "[]");
+        changelogPath = sharedTempDir.resolve("changelog.md");
+        Files.writeString(changelogPath, "# Changelog\n");
     }
 
     @DynamicPropertySource
