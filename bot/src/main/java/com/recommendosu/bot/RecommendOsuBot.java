@@ -2,8 +2,7 @@ package com.recommendosu.bot;
 
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotPlayerResponse;
-import com.recommendosu.shared.dto.BotPresetRequest;
-import com.recommendosu.shared.dto.BotPresetResponse;
+import com.recommendosu.shared.dto.PresetResponse;
 import com.recommendosu.shared.dto.PlayerProfile;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
@@ -20,11 +19,7 @@ import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.interactions.commands.Command;
 import net.dv8tion.jda.api.interactions.commands.OptionMapping;
-import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.CommandData;
-import net.dv8tion.jda.api.interactions.commands.build.Commands;
-import net.dv8tion.jda.api.interactions.commands.build.OptionData;
-import net.dv8tion.jda.api.interactions.commands.build.SubcommandData;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import org.slf4j.Logger;
@@ -33,7 +28,6 @@ import org.slf4j.LoggerFactory;
 import org.jetbrains.annotations.NotNull;
 
 import java.awt.Color;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +39,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Stateless JDA 6 Discord bot supporting {@code /rec}, {@code /preset}, {@code /link}, {@code /unlink},
@@ -60,17 +55,10 @@ public final class RecommendOsuBot extends ListenerAdapter {
     public static final long REC_COOLDOWN_MS = 10_000L;
     public static final Color EMBED_COLOR = new Color(0xFF66AA);
     public static final String SITE_HOST = "recommendosu.com";
-    private static final String OSU_USER_URL = "https://osu.ppy.sh/users/";
-    private static final String OSU_AVATAR_URL = "https://a.ppy.sh/";
+    static final String OSU_USER_URL = "https://osu.ppy.sh/users/";
+    static final String OSU_AVATAR_URL = "https://a.ppy.sh/";
     private static final String PRESET_DELETE_CONFIRM_PREFIX = "presetdel:confirm:";
     private static final String PRESET_DELETE_CANCEL_PREFIX = "presetdel:cancel:";
-    private static final String CMD_PRESET = "preset";
-    private static final String SUBCMD_DELETE = "delete";
-    private static final String OPT_EXACT_MODS = "exact_mods";
-    private static final String OPT_STATUS = "status";
-    private static final String OPT_BEATMAP = "beatmap";
-    private static final String OPT_INDEX = "index";
-    private static final String OPT_STARS = "stars";
     private static final int MAX_AUTOCOMPLETE_CHOICES = 25;
 
     private final BackendClient backend;
@@ -94,63 +82,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
      * @return immutable list of JDA {@link CommandData} definitions
      */
     public static List<CommandData> buildCommands() {
-        CommandData rec = Commands.slash("rec", "Recommend beatmaps. With no options, uses the website's default settings.")
-                .addOption(OptionType.STRING, "user", "osu! username (defaults to the account you linked with /link)")
-                .addOptions(new OptionData(OptionType.STRING, CMD_PRESET, "Saved filter preset from /preset save (other options override it)")
-                        .setAutoComplete(true))
-                .addOptions(buildFilterOptions());
-
-        SubcommandData presetSave = new SubcommandData("save", "Save or update a named filter preset")
-                .addOptions(new OptionData(OptionType.STRING, "name", "Preset name (up to " + BotPresetRequest.MAX_NAME_LENGTH + " characters)", true)
-                        .setMaxLength(BotPresetRequest.MAX_NAME_LENGTH))
-                .addOptions(buildFilterOptions());
-        SubcommandData presetList = new SubcommandData("list", "List your saved filter presets");
-        SubcommandData presetDelete = new SubcommandData(SUBCMD_DELETE, "Delete a saved filter preset")
-                .addOptions(new OptionData(OptionType.STRING, "name", "Preset name to delete", true)
-                        .setAutoComplete(true));
-        CommandData preset = Commands.slash(CMD_PRESET, "Save, list, or delete named /rec filter presets")
-                .addSubcommands(presetSave, presetList, presetDelete);
-
-        return List.of(
-                rec,
-                preset,
-                Commands.slash("link", "Link your osu! account, so /rec uses it by default")
-                        .addOption(OptionType.STRING, "username", "Your osu! username", true),
-                Commands.slash("unlink", "Remove your linked osu! account and forget your last /rec"),
-                Commands.slash("classify", "What a beatmap mostly tests: aim, streams, alt, tech, or speed & stamina")
-                        .addOption(OptionType.STRING, OPT_BEATMAP, "Beatmap link or ID, e.g. https://osu.ppy.sh/b/129891")
-                        .addOptions(new OptionData(OptionType.INTEGER, OPT_INDEX, "A map from your last /rec, by its number in the list").setMinValue(1)),
-                Commands.slash("profile", "Show your inferred difficulty comfort zone, mod preferences, and NM1-NM5 skill breakdown")
-                        .addOption(OptionType.STRING, "user", "osu! username (defaults to your linked account)"),
-                Commands.slash("similar", "Find beatmaps similar to a specific beatmap")
-                        .addOption(OptionType.STRING, OPT_BEATMAP, "Beatmap link or ID, e.g. https://osu.ppy.sh/b/129891")
-                        .addOptions(new OptionData(OptionType.INTEGER, OPT_INDEX, "A map from your last /rec, by its number in the list").setMinValue(1))
-                        .addOption(OptionType.STRING, "mods", "Optional mod filter, e.g. HD HR or =HDDT")
-                        .addOption(OptionType.STRING, OPT_STARS, "Optional star rating range, e.g. 5.5-6.5"),
-                Commands.slash("changelog", "What's new on recommendosu.com and in the bot"),
-                Commands.slash("help", "What /rec can do, with examples"));
-    }
-
-    private static List<OptionData> buildFilterOptions() {
-        OptionData hideOpt = new OptionData(OptionType.STRING, "hide", "Maps to leave out (default: already played)");
-        BotOptions.HIDE_CHOICES.forEach(hideOpt::addChoice);
-        OptionData statusOpt = new OptionData(OptionType.STRING, OPT_STATUS, "Ranked, loved, or both (default: both)");
-        BotOptions.STATUS_CHOICES.forEach(statusOpt::addChoice);
-        return List.of(
-                new OptionData(OptionType.STRING, "mods", "e.g. HD HR. -FL excludes, ~EZ allows EZ/HT/FL (off by default), =HDDT is that exact combination"),
-                new OptionData(OptionType.BOOLEAN, OPT_EXACT_MODS, "Only the exact combination in mods, e.g. mods: HDDT gives HDDT but not HD or DT"),
-                hideOpt,
-                statusOpt,
-                new OptionData(OptionType.STRING, "year", "Year ranked, e.g. 2015, 2015-2020 or 2020+"),
-                new OptionData(OptionType.STRING, OPT_STARS, "Star rating range, e.g. 5.5-6.5, 6+ or <7"),
-                new OptionData(OptionType.STRING, "bpm", "BPM range, e.g. 180-220, 200+ or <240"),
-                new OptionData(OptionType.STRING, "pp", "SS pp range, e.g. 300-400, 300+ or <450"),
-                new OptionData(OptionType.STRING, "cs", "Circle size range, e.g. 4-5 or <4.5"),
-                new OptionData(OptionType.STRING, "ar", "Approach rate range, e.g. 9-10 or 9.5+"),
-                new OptionData(OptionType.STRING, "od", "Overall difficulty range, e.g. 8-10 or 9+"),
-                new OptionData(OptionType.STRING, "length", "Length in seconds or m:ss, e.g. 1:30-3:00 or <120"),
-                new OptionData(OptionType.STRING, "combo", "Max combo range, e.g. 500-1500 or <1000")
-        );
+        return BotCommands.buildCommands();
     }
 
     /**
@@ -165,7 +97,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
             try {
                 switch (event.getName()) {
                     case "rec" -> handleRec(event);
-                    case CMD_PRESET -> handlePreset(event);
+                    case BotCommands.CMD_PRESET -> handlePreset(event);
                     case "link" -> handleLink(event);
                     case "unlink" -> handleUnlink(event);
                     case "classify" -> handleClassify(event);
@@ -192,9 +124,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
      */
     @Override
     public void onCommandAutoCompleteInteraction(@NotNull CommandAutoCompleteInteractionEvent event) {
-        boolean isRecPreset = "rec".equals(event.getName()) && CMD_PRESET.equals(event.getFocusedOption().getName());
-        boolean isDeletePreset = CMD_PRESET.equals(event.getName())
-                && SUBCMD_DELETE.equals(event.getSubcommandName())
+        boolean isRecPreset = "rec".equals(event.getName()) && BotCommands.CMD_PRESET.equals(event.getFocusedOption().getName());
+        boolean isDeletePreset = BotCommands.CMD_PRESET.equals(event.getName())
+                && BotCommands.SUBCMD_DELETE.equals(event.getSubcommandName())
                 && "name".equals(event.getFocusedOption().getName());
         if (!isRecPreset && !isDeletePreset) {
             return;
@@ -204,7 +136,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
         Thread.ofVirtual().start(() -> {
             try {
                 List<Command.Choice> choices = backend.listPresets(userId).stream()
-                        .map(BotPresetResponse::name)
+                        .map(PresetResponse::name)
                         .filter(name -> query.isEmpty() || name.toLowerCase(Locale.ROOT).contains(query))
                         .limit(MAX_AUTOCOMPLETE_CHOICES)
                         .map(name -> new Command.Choice(name, name))
@@ -230,12 +162,12 @@ public final class RecommendOsuBot extends ListenerAdapter {
             handlePresetDeleteButton(event, componentId);
             return;
         }
-        Optional<ParsedButtonAction> parsed = PaginationAction.parseCustomId(componentId);
+        Optional<PaginationSession.ParsedButtonAction> parsed = PaginationSession.Action.parseCustomId(componentId);
         if (parsed.isEmpty()) {
             return;
         }
         String recId = parsed.get().recommendationId();
-        PaginationAction action = parsed.get().action();
+        PaginationSession.Action action = parsed.get().action();
         PaginationSession session = activeViews.get(recId);
         if (session == null || session.isExpired()) {
             activeViews.remove(recId);
@@ -246,16 +178,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
             event.reply("These are someone else's recommendations. Run /rec for your own.").setEphemeral(true).queue();
             return;
         }
-        Thread.ofVirtual().start(() -> {
-            try {
-                RenderedPage rendered = session.turnPage(backend, action);
-                event.editMessageEmbeds(rendered.embed()).setComponents(rendered.buttons()).queue();
-            } catch (BackendClient.BackendException e) {
-                event.reply(e.getMessage()).setEphemeral(true).queue();
-            } catch (Exception e) {
-                log.error("Pagination failed", e);
-                event.reply("Something went wrong turning the page.").setEphemeral(true).queue();
-            }
+        runButtonAsync(event, "Pagination failed", "Something went wrong turning the page.", () -> {
+            PaginationSession.RenderedPage rendered = session.turnPage(backend, action);
+            event.editMessageEmbeds(rendered.embed()).setComponents(rendered.buttons()).queue();
         });
     }
 
@@ -270,49 +195,26 @@ public final class RecommendOsuBot extends ListenerAdapter {
         }
 
         // Validate options before deferring so mistakes get an ephemeral reply.
-        Map<String, String> ranges = extractRanges(event);
-        String modsArg = opt(event, "mods", OptionMapping::getAsString);
-        Boolean exactModsArg = opt(event, OPT_EXACT_MODS, OptionMapping::getAsBoolean);
-        String hideArg = opt(event, "hide", OptionMapping::getAsString);
-        String statusArg = opt(event, OPT_STATUS, OptionMapping::getAsString);
-        String presetArg = opt(event, CMD_PRESET, OptionMapping::getAsString);
+        FilterArgs filters = extractFilterArgs(event);
+        String presetArg = opt(event, BotCommands.CMD_PRESET, OptionMapping::getAsString);
+        RecommendationSettings settings = (presetArg != null && !presetArg.isBlank())
+                ? filters.applyTo(requirePreset(userId, presetArg).settings())
+                : filters.toSettings();
 
-        RecommendationSettings settings;
-        if (presetArg != null && !presetArg.isBlank()) {
-            String presetName = BotOptions.validatePresetName(presetArg);
-            BotPresetResponse preset = backend.getPreset(userId, presetName)
-                    .orElseThrow(() -> new BotOptions.OptionException(
-                            "Preset `" + presetName + "` was not found. Use `/preset list` to see your saved presets."));
-            settings = BotOptions.applyOverrides(preset.settings(), modsArg, exactModsArg, hideArg, statusArg, ranges);
-        } else {
-            settings = BotOptions.buildSettings(null, modsArg, exactModsArg, hideArg, statusArg, ranges);
-        }
-
-        String userArg = opt(event, "user", OptionMapping::getAsString);
-        Optional<BotPlayerResponse> linked = backend.getLink(userId);
-        if (userArg == null && linked.isEmpty()) {
-            throw new BotOptions.OptionException("Link your osu! account with `/link`, or pass `user`.");
-        }
+        PendingPlayerTarget pendingTarget = prepareTargetPlayer(event, userId);
 
         recCooldownUntilMs.put(userId, now + REC_COOLDOWN_MS);
         event.deferReply().complete();
 
-        BotPlayerResponse target = userArg == null ? linked.orElseThrow() : backend.getPlayer(userArg);
+        BotPlayerResponse target = pendingTarget.resolve(backend);
         settings.playerId = target.playerId();
-        boolean ownAccount = linked.isPresent() && linked.get().playerId() == target.playerId();
+        boolean ownAccount = pendingTarget.isOwnAccount(target);
 
         RecommendationResponse result = backend.recommend(settings, userId, ownAccount);
-        lastRecommendationIds.put(userId, result.recommendationId());
-        if (result.recommendations() == null || result.recommendations().isEmpty()) {
-            event.getHook().sendMessage("No maps matched those options for **"
-                    + BotOptions.escapeMarkdown(target.username()) + "**. Try loosening the filters.").queue();
-            return;
-        }
-
-        PaginationSession session = new PaginationSession(userId, target.playerId(), target.username(), result);
-        activeViews.put(result.recommendationId(), session);
-        RenderedPage firstPage = session.initialPage(backend);
-        event.getHook().sendMessageEmbeds(firstPage.embed()).setComponents(firstPage.buttons()).queue();
+        publishRecommendations(
+                event, userId, target.playerId(), result,
+                "No maps matched those options for **" + BotFormatter.escapeMarkdown(target.username()) + "**. Try loosening the filters.",
+                target::username);
     }
 
     private void handlePreset(SlashCommandInteractionEvent event) {
@@ -323,24 +225,18 @@ public final class RecommendOsuBot extends ListenerAdapter {
         switch (subcommand) {
             case "save" -> handlePresetSave(event);
             case "list" -> handlePresetList(event);
-            case SUBCMD_DELETE -> handlePresetDelete(event);
+            case BotCommands.SUBCMD_DELETE -> handlePresetDelete(event);
             default -> throw new BotOptions.OptionException("Unknown preset subcommand.");
         }
     }
 
     private void handlePresetSave(SlashCommandInteractionEvent event) {
         String name = BotOptions.validatePresetName(opt(event, "name", OptionMapping::getAsString));
-        RecommendationSettings settings = BotOptions.buildSettings(
-                null,
-                opt(event, "mods", OptionMapping::getAsString),
-                opt(event, OPT_EXACT_MODS, OptionMapping::getAsBoolean),
-                opt(event, "hide", OptionMapping::getAsString),
-                opt(event, OPT_STATUS, OptionMapping::getAsString),
-                extractRanges(event));
+        RecommendationSettings settings = extractFilterArgs(event).toSettings();
 
         event.deferReply(true).complete();
-        BotPresetResponse saved = backend.savePreset(event.getUser().getIdLong(), name, settings);
-        String summary = BotOptions.summarizePresetSettings(saved.settings());
+        PresetResponse saved = backend.savePreset(event.getUser().getIdLong(), name, settings);
+        String summary = BotFormatter.summarizePresetSettings(saved.settings());
         MessageEmbed embed = new EmbedBuilder()
                 .setTitle("Saved preset: " + saved.name())
                 .setDescription(summary + "\n\nUse it with `/rec preset: " + saved.name() + "`.")
@@ -351,7 +247,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
 
     private void handlePresetList(SlashCommandInteractionEvent event) {
         event.deferReply(true).complete();
-        List<BotPresetResponse> presets = backend.listPresets(event.getUser().getIdLong());
+        List<PresetResponse> presets = backend.listPresets(event.getUser().getIdLong());
         if (presets.isEmpty()) {
             event.getHook().sendMessage(
                     "You don't have any saved presets yet. Create one with `/preset save name: DT Farm mods: DT status: Ranked`.")
@@ -359,9 +255,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
             return;
         }
         StringBuilder desc = new StringBuilder();
-        for (BotPresetResponse preset : presets) {
-            String line = "**" + BotOptions.escapeMarkdown(preset.name()) + "** — "
-                    + BotOptions.summarizePresetSettings(preset.settings()) + "\n";
+        for (PresetResponse preset : presets) {
+            String line = "**" + BotFormatter.escapeMarkdown(preset.name()) + "** — "
+                    + BotFormatter.summarizePresetSettings(preset.settings()) + "\n";
             if (desc.length() + line.length() > 3900) {
                 desc.append("…and more.");
                 break;
@@ -382,9 +278,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
         long userId = event.getUser().getIdLong();
         event.deferReply(true).complete();
 
-        BotPresetResponse existing = backend.getPreset(userId, name)
-                .orElseThrow(() -> new BotOptions.OptionException(
-                        "Preset `" + name + "` was not found. Use `/preset list` to see your saved presets."));
+        PresetResponse existing = requirePreset(userId, name);
 
         String token = UUID.randomUUID().toString().replace("-", "");
         pendingPresetDeletes.put(token, new PendingPresetDelete(userId, existing.name(), System.currentTimeMillis()));
@@ -392,7 +286,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
         MessageEmbed embed = new EmbedBuilder()
                 .setTitle("Delete preset \"" + existing.name() + "\"?")
                 .setDescription("Are you sure? This action can't be undone.\n\n**Saved settings**\n"
-                        + BotOptions.summarizePresetSettings(existing.settings()))
+                        + BotFormatter.summarizePresetSettings(existing.settings()))
                 .setColor(new Color(0xDC3545))
                 .build();
         ActionRow buttons = ActionRow.of(
@@ -418,22 +312,73 @@ public final class RecommendOsuBot extends ListenerAdapter {
         }
         pendingPresetDeletes.remove(token);
         if (!confirm) {
-            event.editMessage("Canceled. Preset **" + BotOptions.escapeMarkdown(pending.presetName()) + "** was kept.")
+            event.editMessage("Canceled. Preset **" + BotFormatter.escapeMarkdown(pending.presetName()) + "** was kept.")
                     .setEmbeds().setComponents().queue();
             return;
         }
+        runButtonAsync(event, "Preset deletion failed", "Something went wrong deleting that preset.", () -> {
+            boolean deleted = backend.deletePreset(pending.ownerId(), pending.presetName());
+            String msg = deleted
+                    ? "Deleted preset **" + BotFormatter.escapeMarkdown(pending.presetName()) + "**."
+                    : "Preset **" + BotFormatter.escapeMarkdown(pending.presetName()) + "** was already deleted.";
+            event.editMessage(msg).setEmbeds().setComponents().queue();
+        });
+    }
+
+    private record FilterArgs(
+            String mods, Boolean exactMods, String hide, String status, Map<String, String> ranges
+    ) {
+        RecommendationSettings toSettings() {
+            return BotOptions.buildSettings(null, mods, exactMods, hide, status, ranges);
+        }
+
+        RecommendationSettings applyTo(RecommendationSettings base) {
+            return BotOptions.applyOverrides(base, mods, exactMods, hide, status, ranges);
+        }
+    }
+
+    private static FilterArgs extractFilterArgs(SlashCommandInteractionEvent event) {
+        return new FilterArgs(
+                opt(event, "mods", OptionMapping::getAsString),
+                opt(event, BotCommands.OPT_EXACT_MODS, OptionMapping::getAsBoolean),
+                opt(event, "hide", OptionMapping::getAsString),
+                opt(event, BotCommands.OPT_STATUS, OptionMapping::getAsString),
+                extractRanges(event));
+    }
+
+    private PresetResponse requirePreset(long userId, String rawName) {
+        String presetName = BotOptions.validatePresetName(rawName);
+        return backend.getPreset(userId, presetName)
+                .orElseThrow(() -> new BotOptions.OptionException(
+                        "Preset `" + presetName + "` was not found. Use `/preset list` to see your saved presets."));
+    }
+
+    private void publishRecommendations(
+            SlashCommandInteractionEvent event, long userId, long sessionPlayerId,
+            RecommendationResponse result, String emptyMessage, Supplier<String> sessionLabelSupplier
+    ) {
+        lastRecommendationIds.put(userId, result.recommendationId());
+        if (result.recommendations() == null || result.recommendations().isEmpty()) {
+            event.getHook().sendMessage(emptyMessage).queue();
+            return;
+        }
+        PaginationSession session = new PaginationSession(userId, sessionPlayerId, sessionLabelSupplier.get(), result);
+        activeViews.put(result.recommendationId(), session);
+        PaginationSession.RenderedPage firstPage = session.initialPage(backend);
+        event.getHook().sendMessageEmbeds(firstPage.embed()).setComponents(firstPage.buttons()).queue();
+    }
+
+    private static void runButtonAsync(
+            ButtonInteractionEvent event, String failureLog, String fallbackError, Runnable action
+    ) {
         Thread.ofVirtual().start(() -> {
             try {
-                boolean deleted = backend.deletePreset(pending.ownerId(), pending.presetName());
-                String msg = deleted
-                        ? "Deleted preset **" + BotOptions.escapeMarkdown(pending.presetName()) + "**."
-                        : "Preset **" + BotOptions.escapeMarkdown(pending.presetName()) + "** was already deleted.";
-                event.editMessage(msg).setEmbeds().setComponents().queue();
+                action.run();
             } catch (BackendClient.BackendException e) {
                 event.reply(e.getMessage()).setEphemeral(true).queue();
             } catch (Exception e) {
-                log.error("Preset deletion failed", e);
-                event.reply("Something went wrong deleting that preset.").setEphemeral(true).queue();
+                log.error(failureLog, e);
+                event.reply(fallbackError).setEphemeral(true).queue();
             }
         });
     }
@@ -449,29 +394,44 @@ public final class RecommendOsuBot extends ListenerAdapter {
         return ranges;
     }
 
-    private void handleProfile(SlashCommandInteractionEvent event) {
-        long userId = event.getUser().getIdLong();
+    private record PendingPlayerTarget(String userArg, Optional<BotPlayerResponse> linked) {
+        BotPlayerResponse resolve(BackendClient backend) {
+            return userArg == null ? linked.orElseThrow() : backend.getPlayer(userArg);
+        }
+
+        boolean isOwnAccount(BotPlayerResponse target) {
+            return linked.isPresent() && linked.get().playerId() == target.playerId();
+        }
+    }
+
+    private PendingPlayerTarget prepareTargetPlayer(SlashCommandInteractionEvent event, long userId) {
         String userArg = opt(event, "user", OptionMapping::getAsString);
         Optional<BotPlayerResponse> linked = backend.getLink(userId);
         if (userArg == null && linked.isEmpty()) {
             throw new BotOptions.OptionException("Link your osu! account with `/link`, or pass `user`.");
         }
+        return new PendingPlayerTarget(userArg, linked);
+    }
+
+    private void handleProfile(SlashCommandInteractionEvent event) {
+        long userId = event.getUser().getIdLong();
+        PendingPlayerTarget pendingTarget = prepareTargetPlayer(event, userId);
         event.deferReply().complete();
-        BotPlayerResponse target = userArg == null ? linked.orElseThrow() : backend.getPlayer(userArg);
+        BotPlayerResponse target = pendingTarget.resolve(backend);
         PlayerProfile profile = backend.getPlayerProfile(target.playerId());
         if (profile.scoreCount() == 0) {
             event.getHook().sendMessage("Not enough osu!standard plays found for **"
-                    + BotOptions.escapeMarkdown(target.username()) + "**.").queue();
+                    + BotFormatter.escapeMarkdown(target.username()) + "**.").queue();
             return;
         }
         EmbedBuilder embed = new EmbedBuilder()
                 .setAuthor(target.username() + "'s Recommender Profile", OSU_USER_URL + target.playerId(), OSU_AVATAR_URL + target.playerId())
                 .setColor(EMBED_COLOR)
-                .addField("Comfort Zone", BotOptions.formatProfileComfortZone(profile), false)
-                .addField("Top Mods", BotOptions.formatProfileMods(profile.modPreferences()), false)
+                .addField("Comfort Zone", BotFormatter.formatProfileComfortZone(profile), false)
+                .addField("Top Mods", BotFormatter.formatProfileMods(profile.modPreferences()), false)
                 .setFooter("Based on " + profile.scoreCount() + " stored plays · " + SITE_HOST);
         if (profile.skillPreferences() != null && !profile.skillPreferences().isEmpty()) {
-            BotOptions.FormattedPredictions skills = BotOptions.formatPredictions(profile.skillPreferences());
+            BotFormatter.FormattedPredictions skills = BotFormatter.formatPredictions(profile.skillPreferences());
             embed.addField("Skill Focus (" + skills.bestSkill() + ")", skills.lines(), false);
         }
         event.getHook().sendMessageEmbeds(embed.build()).queue();
@@ -482,7 +442,7 @@ public final class RecommendOsuBot extends ListenerAdapter {
         event.deferReply(true).complete();
         BotPlayerResponse player = backend.getPlayer(username);
         backend.setLink(event.getUser().getIdLong(), player.playerId(), player.username());
-        event.getHook().sendMessage("Linked to **" + BotOptions.escapeMarkdown(player.username())
+        event.getHook().sendMessage("Linked to **" + BotFormatter.escapeMarkdown(player.username())
                 + "** (<" + OSU_USER_URL + player.playerId() + ">). `/rec` now uses this account.")
                 .setEphemeral(true).queue();
     }
@@ -500,8 +460,8 @@ public final class RecommendOsuBot extends ListenerAdapter {
     private record ResolvedSeed(String beatmapId, String seedMods) {}
 
     private BeatmapOption parseBeatmapOption(SlashCommandInteractionEvent event, long userId) {
-        String beatmapArg = opt(event, OPT_BEATMAP, OptionMapping::getAsString);
-        Integer indexArg = opt(event, OPT_INDEX, OptionMapping::getAsInt);
+        String beatmapArg = opt(event, BotCommands.OPT_BEATMAP, OptionMapping::getAsString);
+        Integer indexArg = opt(event, BotCommands.OPT_INDEX, OptionMapping::getAsInt);
         if ((beatmapArg != null) == (indexArg != null)) {
             throw new BotOptions.OptionException("Give either `beatmap` or `index`.");
         }
@@ -532,9 +492,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
 
         ResolvedSeed seed = resolveBeatmapOption(option, userId);
         BotClassifyResponse res = backend.classify(seed.beatmapId());
-        BotOptions.FormattedPredictions formatted = BotOptions.formatPredictions(res.predictions());
+        BotFormatter.FormattedPredictions formatted = BotFormatter.formatPredictions(res.predictions());
         MessageEmbed embed = new EmbedBuilder()
-                .setTitle(BotOptions.formatBeatmapTitle(res), BotOptions.beatmapUrl(res.beatmapId()))
+                .setTitle(BotFormatter.formatBeatmapTitle(res), BotFormatter.beatmapUrl(res.beatmapId()))
                 .setDescription("Mostly **" + formatted.bestSkill() + "**\n\n" + formatted.lines())
                 .setColor(EMBED_COLOR)
                 .setFooter(String.format(Locale.US,
@@ -557,9 +517,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
         BeatmapOption option = parseBeatmapOption(event, userId);
 
         Map<String, String> ranges = new LinkedHashMap<>();
-        String starsArg = opt(event, OPT_STARS, OptionMapping::getAsString);
+        String starsArg = opt(event, BotCommands.OPT_STARS, OptionMapping::getAsString);
         if (starsArg != null) {
-            ranges.put(OPT_STARS, starsArg);
+            ranges.put(BotCommands.OPT_STARS, starsArg);
         }
         RecommendationSettings settings = BotOptions.buildSettings(
                 null, opt(event, "mods", OptionMapping::getAsString), null, "none", null, ranges);
@@ -578,18 +538,11 @@ public final class RecommendOsuBot extends ListenerAdapter {
         }
 
         RecommendationResponse result = backend.recommend(settings, userId, linked.isPresent());
-        lastRecommendationIds.put(userId, result.recommendationId());
-        if (result.recommendations() == null || result.recommendations().isEmpty()) {
-            event.getHook().sendMessage("No similar maps matched those filters for beatmap `" + seed.beatmapId() + "`.").queue();
-            return;
-        }
-
-        String label = resolveSimilarLabel(result, seed.beatmapId());
         long sessionPlayerId = settings.playerId != null ? settings.playerId : 0L;
-        PaginationSession session = new PaginationSession(userId, sessionPlayerId, "similar to " + label, result);
-        activeViews.put(result.recommendationId(), session);
-        RenderedPage firstPage = session.initialPage(backend);
-        event.getHook().sendMessageEmbeds(firstPage.embed()).setComponents(firstPage.buttons()).queue();
+        publishRecommendations(
+                event, userId, sessionPlayerId, result,
+                "No similar maps matched those filters for beatmap `" + seed.beatmapId() + "`.",
+                () -> "similar to " + resolveSimilarLabel(result, seed.beatmapId()));
     }
 
     private void handleChangelog(SlashCommandInteractionEvent event) {
@@ -622,126 +575,9 @@ public final class RecommendOsuBot extends ListenerAdapter {
         return m == null ? null : getter.apply(m);
     }
 
-    // ── Pagination actions & session state machine ─────────────────────────────
-
-    private record ParsedButtonAction(String recommendationId, PaginationAction action) {}
-    private record RenderedPage(MessageEmbed embed, ActionRow buttons) {}
     private record PendingPresetDelete(long ownerId, String presetName, long createdAtMs) {
         boolean isExpired() {
             return System.currentTimeMillis() - createdAtMs > VIEW_TIMEOUT_MS;
-        }
-    }
-
-    private enum PaginationAction {
-        BACK_10("back10", "« 10", -10, true),
-        PREV("prev", "Previous", -1, true),
-        NEXT("next", "Next", 1, false),
-        FWD_10("fwd10", "10 »", 10, false);
-
-        final String idSuffix;
-        final String label;
-        final int pageDelta;
-        final boolean backward;
-
-        PaginationAction(String idSuffix, String label, int pageDelta, boolean backward) {
-            this.idSuffix = idSuffix;
-            this.label = label;
-            this.pageDelta = pageDelta;
-            this.backward = backward;
-        }
-
-        String customId(String recId) {
-            return "rec:" + recId + ":" + idSuffix;
-        }
-
-        static Optional<ParsedButtonAction> parseCustomId(String id) {
-            if (id == null || !id.startsWith("rec:")) {
-                return Optional.empty();
-            }
-            String[] parts = id.split(":");
-            if (parts.length != 3) {
-                return Optional.empty();
-            }
-            for (PaginationAction action : values()) {
-                if (action.idSuffix.equals(parts[2])) {
-                    return Optional.of(new ParsedButtonAction(parts[1], action));
-                }
-            }
-            return Optional.empty();
-        }
-    }
-
-    /** Thread-safe pagination state for one {@code /rec} message: all transitions run atomically under one lock. */
-    private static final class PaginationSession {
-        final long ownerId;
-        private final long playerId;
-        private final String username;
-        private final String recommendationId;
-        private final int totalCount;
-        private final int pageCount;
-        private int page = 0;
-        private int chunkOffset = 0;
-        private List<Recommendation> chunkRows;
-        private volatile long lastTouchedMs = System.currentTimeMillis();
-
-        PaginationSession(long ownerId, long playerId, String username, RecommendationResponse result) {
-            this.ownerId = ownerId;
-            this.playerId = playerId;
-            this.username = username;
-            this.recommendationId = result.recommendationId();
-            this.totalCount = result.totalCount();
-            this.pageCount = Math.max(1, (int) Math.ceil((double) totalCount / RECOMMENDATIONS_PER_PAGE));
-            this.chunkRows = result.recommendations() == null ? List.of() : result.recommendations();
-        }
-
-        boolean isExpired() {
-            return (System.currentTimeMillis() - lastTouchedMs) > VIEW_TIMEOUT_MS;
-        }
-
-        synchronized RenderedPage initialPage(BackendClient backend) {
-            return renderPageAt(backend, 0);
-        }
-
-        synchronized RenderedPage turnPage(BackendClient backend, PaginationAction action) {
-            return renderPageAt(backend, Math.clamp((long) page + action.pageDelta, 0, pageCount - 1));
-        }
-
-        private RenderedPage renderPageAt(BackendClient backend, int targetPage) {
-            int start = targetPage * RECOMMENDATIONS_PER_PAGE;
-            int end = Math.min(start + RECOMMENDATIONS_PER_PAGE, totalCount);
-            // Fetch aligned 50-row chunks (10 pages) so stepping page-by-page hits the backend at most once every 10 clicks.
-            if (!(chunkOffset <= start && end <= chunkOffset + chunkRows.size())) {
-                int newChunkOffset = start - (start % RECOMMENDATION_CHUNK_SIZE);
-                RecommendationPageResponse chunk = backend.recommendationPage(recommendationId, ownerId, newChunkOffset, RECOMMENDATION_CHUNK_SIZE);
-                chunkOffset = newChunkOffset;
-                chunkRows = chunk.recommendations() == null ? List.of() : chunk.recommendations();
-            }
-            int from = Math.max(0, start - chunkOffset);
-            int to = Math.min(chunkRows.size(), end - chunkOffset);
-            List<Recommendation> rows = from >= to ? List.of() : chunkRows.subList(from, to);
-            page = targetPage;
-            lastTouchedMs = System.currentTimeMillis();
-
-            List<String> lines = new ArrayList<>(rows.size());
-            for (int i = 0; i < rows.size(); i++) {
-                lines.add(BotOptions.formatRecommendation(start + i + 1, rows.get(i)));
-            }
-            MessageEmbed embed = new EmbedBuilder()
-                    .setAuthor("Recommendations for " + username, OSU_USER_URL + playerId, OSU_AVATAR_URL + playerId)
-                    .setDescription(String.join("\n\n", lines))
-                    .setColor(EMBED_COLOR)
-                    .setFooter(String.format(Locale.US, "Page %,d/%,d · %,d matching maps · full list at %s",
-                            page + 1, pageCount, totalCount, SITE_HOST))
-                    .build();
-
-            boolean atStart = page == 0;
-            boolean atEnd = page >= pageCount - 1;
-            List<Button> buttons = new ArrayList<>(PaginationAction.values().length);
-            for (PaginationAction action : PaginationAction.values()) {
-                buttons.add(Button.secondary(action.customId(recommendationId), action.label)
-                        .withDisabled(action.backward ? atStart : atEnd));
-            }
-            return new RenderedPage(embed, ActionRow.of(buttons));
         }
     }
 

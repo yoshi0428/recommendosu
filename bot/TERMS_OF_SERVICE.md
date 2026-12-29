@@ -1,12 +1,12 @@
 # recommendosu Discord bot: Terms of Service
 
-Effective: December 16, 2026
+Effective: December 28, 2026
 
 These terms cover your use of the recommendosu Discord bot (the "bot"), which yoshi0428 runs. When you use the bot or add it to a server, you agree to these terms. If you do not agree, do not use the bot.
 
 ## What the bot does
 
-The bot recommends osu! beatmaps from the public scores of a player (`/rec`). It estimates which skill a beatmap tests (`/classify`). It remembers which osu! account you use (`/link`, `/unlink`) and any filter presets that you save (`/preset`). The [Privacy Policy](PRIVACY_POLICY.md) tells what the bot stores.
+The bot recommends osu!standard beatmaps from the public scores of a player (`/rec`) or similar to a chosen beatmap (`/similar`), shows a player's inferred comfort zone and skill breakdown (`/profile`), estimates which tournament skill a beatmap tests (`/classify`), shows recent updates (`/changelog`), and remembers your linked osu! account (`/link`, `/unlink`) and saved filter presets (`/preset`). The [Privacy Policy](PRIVACY_POLICY.md) tells what the bot stores.
 
 ## Using the bot
 
@@ -18,9 +18,11 @@ You agree that you will not:
 
 If a user or a server breaks these terms or puts the bot at risk, their access can be limited or removed.
 
-## osu! data
+## osu! data and unranked maps
 
-The player data and the beatmap data come from the osu! API. The bot is not affiliated with ppy Pty Ltd or Discord Inc., and they do not endorse it. osu! and its content belong to ppy Pty Ltd.
+The player data comes from the osu! API. The beatmap catalog covers osu!standard beatmaps across Ranked, Loved, Qualified, Pending, WIP, and Graveyard statuses (defaulting to Ranked and Loved), including beatmaps flagged as explicit/NSFW on osu! to preserve full catalog coverage. Beatmap statuses and metadata are synced periodically rather than in real time.
+
+The bot is not affiliated with ppy Pty Ltd or Discord Inc., and they do not endorse it. osu! and its content belong to ppy Pty Ltd and the other owners of that content.
 
 ## No guarantees
 

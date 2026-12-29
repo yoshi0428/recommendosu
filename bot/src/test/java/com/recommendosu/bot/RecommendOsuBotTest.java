@@ -3,7 +3,7 @@ package com.recommendosu.bot;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.BotClassifyResponse;
 import com.recommendosu.shared.dto.BotPlayerResponse;
-import com.recommendosu.shared.dto.BotPresetResponse;
+import com.recommendosu.shared.dto.PresetResponse;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import com.recommendosu.shared.dto.PlayerProfile;
 import com.recommendosu.shared.dto.Recommendation;
@@ -68,7 +68,7 @@ class RecommendOsuBotTest {
     private RecommendOsuBot bot;
 
     private final Map<Long, BotPlayerResponse> links = new ConcurrentHashMap<>();
-    private final Map<Long, Map<String, BotPresetResponse>> presets = new ConcurrentHashMap<>();
+    private final Map<Long, Map<String, PresetResponse>> presets = new ConcurrentHashMap<>();
     private final AtomicReference<List<Recommendation>> recRows = new AtomicReference<>(List.of());
     private final AtomicInteger pageCalls = new AtomicInteger();
     private final AtomicBoolean failPage = new AtomicBoolean();
@@ -166,7 +166,7 @@ class RecommendOsuBotTest {
             int slash = rest.indexOf('/');
             long uid = Long.parseLong(slash < 0 ? rest : rest.substring(0, slash));
             String name = slash < 0 ? null : rest.substring(slash + 1);
-            Map<String, BotPresetResponse> userPresets = presets.computeIfAbsent(uid, _ -> new LinkedHashMap<>());
+            Map<String, PresetResponse> userPresets = presets.computeIfAbsent(uid, _ -> new LinkedHashMap<>());
             switch (ex.getRequestMethod()) {
                 case "GET" -> {
                     if (name == null) {
@@ -176,7 +176,7 @@ class RecommendOsuBotTest {
                             respondJson(ex, 200, List.copyOf(userPresets.values()));
                         }
                     } else {
-                        BotPresetResponse found = userPresets.get(name);
+                        PresetResponse found = userPresets.get(name);
                         if (found == null) respondJson(ex, 404, Map.of("detail", "Not found"));
                         else respondJson(ex, 200, found);
                     }
@@ -186,7 +186,7 @@ class RecommendOsuBotTest {
                     Map<?, ?> req = JsonSupport.MAPPER.readValue(body, Map.class);
                     String pName = (String) req.get("name");
                     RecommendationSettings settings = JsonSupport.MAPPER.convertValue(req.get("settings"), RecommendationSettings.class);
-                    BotPresetResponse saved = new BotPresetResponse(pName, settings, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
+                    PresetResponse saved = new PresetResponse(pName, settings, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
                     userPresets.put(pName, saved);
                     respondJson(ex, 200, saved);
                 }
@@ -325,7 +325,7 @@ class RecommendOsuBotTest {
         // Valid preset + overrides + empty recommendation result
         RecommendationSettings presetSettings = BotOptions.buildSettings(null, "DT", false, "played", "ranked", Map.of());
         presets.computeIfAbsent(11L, _ -> new LinkedHashMap<>())
-                .put("DTFarm", new BotPresetResponse("DTFarm", presetSettings, "2026-01-01", "2026-01-01"));
+                .put("DTFarm", new PresetResponse("DTFarm", presetSettings, "2026-01-01", "2026-01-01"));
         recRows.set(List.of());
         RecordedReply emptyRes = dispatchSlash(11L, "rec", null, Map.of(
                 "user", "peppy", "preset", "DTFarm", "stars", "6-7", "exact_mods", false));
@@ -383,13 +383,13 @@ class RecommendOsuBotTest {
         assertNoActionAutoComplete(20L, "help", null, "other", "");
 
         // List truncation over 3900 characters
-        Map<String, BotPresetResponse> many = presets.computeIfAbsent(21L, _ -> new LinkedHashMap<>());
+        Map<String, PresetResponse> many = presets.computeIfAbsent(21L, _ -> new LinkedHashMap<>());
         RecommendationSettings bigSettings = BotOptions.buildSettings(
                 null, "HDDT", false, "played_recent", "ranked",
-                Map.of("year", "2015-2022", "stars", "5-7", "bpm", "180-220", "pp", "300-500", "length", "1:00-3:00"));
+                Map.of("date", "2015-2022", "stars", "5-7", "bpm", "180-220", "pp", "300-500", "length", "1:00-3:00"));
         for (int i = 0; i < 60; i++) {
             String n = "Preset_" + String.format("%02d", i) + "_LongName";
-            many.put(n, new BotPresetResponse(n, bigSettings, "2026-01-01", "2026-01-01"));
+            many.put(n, new PresetResponse(n, bigSettings, "2026-01-01", "2026-01-01"));
         }
         RecordedReply truncated = dispatchSlash(21L, "preset", "list", Map.of());
         assertTrue(truncated.embeds.getFirst().getDescription().endsWith("…and more."));
@@ -439,7 +439,7 @@ class RecommendOsuBotTest {
         assertTrue(deleted.text.contains("Deleted preset"));
 
         // Confirm when already deleted on backend
-        presets.get(20L).put("Temp", new BotPresetResponse("Temp", new RecommendationSettings(), "2026-01-01", "2026-01-01"));
+        presets.get(20L).put("Temp", new PresetResponse("Temp", new RecommendationSettings(), "2026-01-01", "2026-01-01"));
         RecordedReply delPrompt3 = dispatchSlash(20L, "preset", "delete", Map.of("name", "Temp"));
         presets.get(20L).remove("Temp");
         String confirmId3 = delPrompt3.components.getFirst().getButtons().get(1).getCustomId();

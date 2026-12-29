@@ -1,6 +1,6 @@
 package com.recommendosu.bot;
 
-import com.recommendosu.shared.dto.BotPresetResponse;
+import com.recommendosu.shared.dto.PresetResponse;
 import com.recommendosu.shared.dto.ChangelogEntry;
 import com.recommendosu.shared.dto.RecommendationResponse;
 import com.recommendosu.shared.dto.RecommendationSettings;
@@ -100,7 +100,7 @@ class BotClientAndHelpTest {
 
             assertEquals(List.of(), client.listPresets(99L));
             assertEquals(Optional.empty(), client.getPreset(99L, "DT Farm"));
-            BotPresetResponse preset = client.savePreset(99L, "DT Farm", new RecommendationSettings());
+            PresetResponse preset = client.savePreset(99L, "DT Farm", new RecommendationSettings());
             assertEquals("DT Farm", preset.name());
             assertEquals(1, client.listPresets(99L).size());
             assertEquals("DT Farm", client.getPreset(99L, "DT Farm").orElseThrow().name());
@@ -190,7 +190,7 @@ class BotClientAndHelpTest {
                     opts.containsKey("mods") ? String.valueOf(opts.get("mods")) : null,
                     opts.containsKey("exact_mods") ? (Boolean) opts.get("exact_mods") : null,
                     opts.containsKey("hide") ? BotOptions.HIDE_CHOICES.get(String.valueOf(opts.get("hide"))) : null,
-                    opts.containsKey("status") ? BotOptions.STATUS_CHOICES.get(String.valueOf(opts.get("status"))) : null,
+                    opts.containsKey("status") ? String.valueOf(opts.get("status")) : null,
                     ranges);
             assertEquals(1L, built.playerId);
         }

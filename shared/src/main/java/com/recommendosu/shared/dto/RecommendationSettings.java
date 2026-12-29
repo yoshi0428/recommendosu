@@ -25,12 +25,6 @@ public final class RecommendationSettings {
     @JsonProperty("limit")
     public int limit = MAX_LIMIT;
 
-    @JsonIgnore
-    public String beatmapStatus = "all";
-
-    @JsonIgnore
-    public Integer neighborsK = null;
-
     @JsonProperty("player_id")
     public Long playerId = null;
 
