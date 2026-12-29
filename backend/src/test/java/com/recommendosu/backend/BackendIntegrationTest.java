@@ -6,7 +6,7 @@ import com.recommendosu.backend.auth.SessionTokenRepository;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.AuthMeResponse;
 import com.recommendosu.shared.dto.BotClassifyResponse;
-import com.recommendosu.shared.dto.BotLinkDeleteResponse;
+import com.recommendosu.shared.dto.DeleteResponse;
 import com.recommendosu.shared.dto.BotPlayerResponse;
 import com.recommendosu.shared.dto.CancelResponse;
 import com.recommendosu.shared.dto.RecommendationPageResponse;
@@ -77,30 +77,42 @@ class BackendIntegrationTest {
     }
 
     @Test
-    void webApiEndpointsParity() throws Exception {
-        seedPlayer777("sc");
+    void healthChangelogAndAuthEndpointsWork() throws Exception {
         String sid = sessionTokens.createSession(777L);
         String cookie = "session_id=" + sid;
 
         assertTrue(Files.isRegularFile(VariantTable.cachePathFor(catalogDbPath)));
         assertTrue(catalog.rowCount > 0);
 
-        // 1. Health & Changelog (newest first)
+        // Health & Changelog (newest first)
         var health = send("GET", "/health", null);
         assertEquals(200, health.statusCode());
         assertTrue(health.body().contains("\"ok\""));
+        assertTrue(health.body().contains("catalog_synced_at"));
 
         var cl = send("GET", "/api/v1/changelog", null);
         assertEquals(200, cl.statusCode());
         assertTrue(cl.body().indexOf("Newer") < cl.body().indexOf("Older"));
 
-        // 2. Auth /me
+        // Auth /me & logout invalidation
         assertEquals(401, send("GET", "/api/v1/auth/me", null).statusCode());
         var me = send("GET", "/api/v1/auth/me", null, "Cookie", cookie);
         assertEquals(200, me.statusCode());
-        assertEquals(777L, readJson(me, AuthMeResponse.class).playerId());
+        AuthMeResponse meDto = readJson(me, AuthMeResponse.class);
+        assertEquals(777L, meDto.playerId());
+        assertNotNull(meDto.catalogSyncedAt());
 
-        // 3. Web /recommend + /page?q=... + /cancel
+        assertEquals(200, send("POST", "/api/v1/auth/logout", "", "Cookie", cookie).statusCode());
+        assertEquals(401, send("GET", "/api/v1/auth/me", null, "Cookie", cookie).statusCode());
+    }
+
+    @Test
+    void webApiEndpointsParity() throws Exception {
+        seedPlayer777("sc");
+        String sid = sessionTokens.createSession(777L);
+        String cookie = "session_id=" + sid;
+
+        // Web /recommend + /page?q=... + /cancel
         assertEquals(400, send("POST", "/api/v1/recommend", "{}", "Cookie", cookie).statusCode());
         var recResp = send("POST", "/api/v1/recommend", "{\"excluded_mods\":[\"EZ\",\"HT\",\"FL\"]}", "Cookie", cookie, "X-Recommendation-Id", "req-abc");
         assertEquals(200, recResp.statusCode(), recResp.body());
@@ -121,17 +133,13 @@ class BackendIntegrationTest {
         assertEquals(200, cancelResp.statusCode());
         assertFalse(readJson(cancelResp, CancelResponse.class).cancelled());
 
-        // 4. Feedback endpoint
+        // Feedback endpoint
         long firstVariantId = parsedRec.recommendations().getFirst().variantId();
         String fbJson = String.format(
                 "{\"event_type\":\"open\",\"recommendation_id\":\"req-abc\",\"variant_id\":%d,\"position\":0,\"for_player_id\":777,\"final_score\":0.85}",
                 firstVariantId
         );
         assertEquals(204, send("POST", "/api/v1/feedback", fbJson, "Cookie", cookie).statusCode());
-
-        // 5. Logout invalidates session
-        assertEquals(200, send("POST", "/api/v1/auth/logout", "", "Cookie", cookie).statusCode());
-        assertEquals(401, send("GET", "/api/v1/auth/me", null, "Cookie", cookie).statusCode());
     }
 
     @Test
@@ -173,7 +181,7 @@ class BackendIntegrationTest {
         assertEquals("Tester", readJson(getLink, BotPlayerResponse.class).username());
         var delLink = send("DELETE", "/api/v1/bot/links/999", null, "X-Bot-Key", "test-bot-key");
         assertEquals(200, delLink.statusCode());
-        assertTrue(readJson(delLink, BotLinkDeleteResponse.class).deleted());
+        assertTrue(readJson(delLink, DeleteResponse.class).deleted());
         assertEquals(404, send("GET", "/api/v1/bot/links/999", null, "X-Bot-Key", "test-bot-key").statusCode());
     }
 
@@ -199,7 +207,10 @@ class BackendIntegrationTest {
         }
 
         // Settings validation, page limits, query limits, and cross-player isolation
-        assertEquals(400, send("POST", "/api/v1/recommend", "{\"beatmap_status\":\"graveyard\"}", "Cookie", c777, "X-Recommendation-Id", "bad-settings").statusCode());
+        assertEquals(400, send("POST", "/api/v1/recommend", "{\"beatmap_statuses\":[\"unknown_status\"]}", "Cookie", c777, "X-Recommendation-Id", "bad-settings").statusCode());
+        assertEquals(400, send("POST", "/api/v1/recommend", "{\"beatmap_statuses\":[]}", "Cookie", c777, "X-Recommendation-Id", "empty-statuses").statusCode());
+        assertEquals(200, send("POST", "/api/v1/recommend", "{\"beatmap_statuses\":[\"ranked\",\"graveyard\"]}", "Cookie", c777, "X-Recommendation-Id", "multi-status").statusCode());
+        assertEquals(200, send("POST", "/api/v1/recommend", "{\"beatmap_status\":\"loved\"}", "Cookie", c777, "X-Recommendation-Id", "legacy-status").statusCode());
         assertEquals(200, send("POST", "/api/v1/recommend", "{\"min_stars\":0}", "Cookie", c777, "X-Recommendation-Id", "iso-req").statusCode());
         assertEquals(422, send("GET", "/api/v1/recommend/iso-req/page?limit=5001", null, "Cookie", c777).statusCode());
         assertEquals(422, send("GET", "/api/v1/recommend/iso-req/page?q=" + "a".repeat(201), null, "Cookie", c777).statusCode());

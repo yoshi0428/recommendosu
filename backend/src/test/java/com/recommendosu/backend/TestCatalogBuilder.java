@@ -68,7 +68,7 @@ public final class TestCatalogBuilder implements AutoCloseable {
         this.discordLinks = new DiscordLinkRepository(store);
         this.conn = DriverManager.getConnection("jdbc:sqlite:" + catalogPath);
         try (Statement st = conn.createStatement()) {
-            st.executeUpdate("CREATE TABLE beatmaps (beatmap_id TEXT PRIMARY KEY, beatmapset_id TEXT, title TEXT NOT NULL, artist TEXT NOT NULL, creator TEXT NOT NULL, version TEXT NOT NULL)");
+            st.executeUpdate("CREATE TABLE beatmaps (beatmap_id TEXT PRIMARY KEY, beatmapset_id TEXT, title TEXT NOT NULL, artist TEXT NOT NULL, creator TEXT NOT NULL, version TEXT NOT NULL, last_updated_date INTEGER NOT NULL DEFAULT 0)");
             st.executeUpdate("CREATE TABLE beatmap_variants (variant_id INTEGER PRIMARY KEY AUTOINCREMENT, beatmap_id TEXT NOT NULL, beatmapset_id TEXT, mods TEXT NOT NULL, year INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, hp_drain REAL NOT NULL, circle_size REAL NOT NULL, od REAL NOT NULL, ar REAL NOT NULL, star_rating REAL NOT NULL, max_combo INTEGER, bpm REAL, length_seconds REAL NOT NULL, object_count INTEGER NOT NULL, pp REAL, pp_aim REAL, pp_speed REAL, pp_acc REAL, pp_flashlight REAL, UNIQUE (beatmap_id, mods))");
             st.executeUpdate("CREATE TABLE variant_predictions (variant_id INTEGER PRIMARY KEY, nm1 REAL, nm2 REAL, nm3 REAL, nm4 REAL, nm5 REAL)");
         }
@@ -83,9 +83,16 @@ public final class TestCatalogBuilder implements AutoCloseable {
             String beatmapId, double stars, Double bpm, double ar, double od, double cs,
             String status, int year, List<String> mods, double[] predictions, String title, double lengthSeconds
     ) throws SQLException {
+        addBeatmap(beatmapId, stars, bpm, ar, od, cs, status, year, 0, mods, predictions, title, lengthSeconds);
+    }
+
+    public void addBeatmap(
+            String beatmapId, double stars, Double bpm, double ar, double od, double cs,
+            String status, int year, int lastUpdatedDate, List<String> mods, double[] predictions, String title, double lengthSeconds
+    ) throws SQLException {
         String setId = "set" + beatmapId, mapTitle = title != null ? title : "Song " + beatmapId;
-        try (PreparedStatement ps = conn.prepareStatement("INSERT INTO beatmaps VALUES (?, ?, ?, ?, ?, ?)")) {
-            bind(ps, beatmapId, setId, mapTitle, "Artist", "Mapper", "Insane");
+        try (PreparedStatement ps = conn.prepareStatement("INSERT INTO beatmaps VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+            bind(ps, beatmapId, setId, mapTitle, "Artist", "Mapper", "Insane", lastUpdatedDate);
             ps.executeUpdate();
         }
 
@@ -179,6 +186,21 @@ public final class TestCatalogBuilder implements AutoCloseable {
 
     public static JsonNode json(String raw) {
         return JsonSupport.MAPPER.readTree(raw);
+    }
+
+    public static Map<String, Double> seedSimilarityMap(
+            VariantTable table, List<ScoreRepository.PlayerScore> playerScores, java.util.Set<String> playedBeatmapIds,
+            com.recommendosu.backend.recommend.ContentSimilarity.SimilarityOptions options
+    ) {
+        double[] arr = com.recommendosu.backend.recommend.ContentSimilarity.buildSeedSimilarity(
+                table, playerScores, playedBeatmapIds, options, null).similarities();
+        Map<String, Double> out = new java.util.HashMap<>();
+        for (int bm = 0; bm < arr.length; bm++) {
+            if (!Double.isNaN(arr[bm])) {
+                out.put(table.beatmapId(bm), arr[bm]);
+            }
+        }
+        return out;
     }
 
     public static void respondJson(HttpExchange ex, int status, String body) throws IOException {

@@ -11,9 +11,6 @@ import com.recommendosu.shared.dto.RecommendationSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
-import java.io.EOFException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -46,9 +43,10 @@ class AlgorithmAndIndexEdgeCasesTest {
                     "99999", "NM", "top", 100.0, "2026-01-01T00:00:00Z", "S", "s1");
             assertEquals(Map.of(), ClassifierInfluence.getPlayerCategoryPreferences(catalog, List.of(unknownBm), 30.0, 1.0, 0.5, 0.5));
 
-            assertArrayEquals(new double[]{0.0}, ClassifierInfluence.calculateClassifierScores(catalog, null));
-            assertArrayEquals(new double[]{0.0}, ClassifierInfluence.calculateClassifierScores(catalog, Map.of()));
-            assertArrayEquals(new double[]{0.0}, ClassifierInfluence.calculateClassifierScores(catalog, Map.of("NM1", 0.0)));
+            assertFalse(ClassifierInfluence.PreparedPreferences.prepare(null).isActive());
+            assertFalse(ClassifierInfluence.PreparedPreferences.prepare(Map.of()).isActive());
+            assertFalse(ClassifierInfluence.PreparedPreferences.prepare(Map.of("NM1", 0.0)).isActive());
+            assertEquals(0.0, ClassifierInfluence.PreparedPreferences.INACTIVE.scoreBeatmap(catalog, 0));
         }
     }
 
@@ -90,51 +88,19 @@ class AlgorithmAndIndexEdgeCasesTest {
                     List.of("NM"), new double[]{0.2, 0.2, 0.2, 0.2, 0.2}, "Alpha", 120.0);
             VariantTable table = db.loadTable();
             VariantTable.VariantRows rows = VariantTable.VariantRows.empty(table);
-            BeatmapSearchIndex.FilterResult blank = table.searchIndex().filterRows(rows, "   ");
-            assertEquals(rows, blank.rows());
-            assertNull(blank.positions());
-
-            BeatmapSearchIndex.FilterResult fr1 = new BeatmapSearchIndex.FilterResult(rows, new int[]{0});
-            BeatmapSearchIndex.FilterResult fr2 = new BeatmapSearchIndex.FilterResult(rows, new int[]{0});
-            assertEquals(fr1, fr2);
-            assertEquals(fr1.hashCode(), fr2.hashCode());
-            assertNotEquals(new Object(), fr1);
-            assertTrue(fr1.toString().contains("FilterResult"));
+            assertEquals(0, table.searchIndex().filterPositions(rows, "   ").length);
         }
-
-        // Truncated stream throws EOFException
-        assertThrows(EOFException.class, () -> BeatmapSearchIndex.readFrom(
-                new DataInputStream(new ByteArrayInputStream(new byte[]{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 50, 1, 2}))));
     }
 
     // ── ContentSimilarity ──────────────────────────────────────────────────────
 
     @Test
-    void contentSimilarityCoversRecordsTopKHeapSiftDownAndEdgeCases(@TempDir Path tmp) throws Exception {
-        // Record equals/hashCode/toString + out-of-bounds forBeatmapCode
+    void contentSimilarityCoversEdgeCases(@TempDir Path tmp) throws Exception {
         ContentSimilarity.MatchedPlay mp = new ContentSimilarity.MatchedPlay("10", "s1", "T", "A", "V", "NM", "top");
-        ContentSimilarity.SeedAttribution a1 = new ContentSimilarity.SeedAttribution(new int[]{0}, new ContentSimilarity.MatchedPlay[]{mp});
-        ContentSimilarity.SeedAttribution a2 = new ContentSimilarity.SeedAttribution(new int[]{0}, new ContentSimilarity.MatchedPlay[]{mp});
-        assertNull(a1.forBeatmapCode(-1));
-        assertNull(a1.forBeatmapCode(5));
-        assertEquals(a1, a2);
-        assertEquals(a1.hashCode(), a2.hashCode());
-        assertNotEquals(new Object(), a1);
-        assertTrue(a1.toString().contains("SeedAttribution"));
-
-        ContentSimilarity.SeedSimilarityResult sr1 = new ContentSimilarity.SeedSimilarityResult(new double[]{0.5}, a1);
-        ContentSimilarity.SeedSimilarityResult sr2 = new ContentSimilarity.SeedSimilarityResult(new double[]{0.5}, a2);
-        assertEquals(sr1, sr2);
-        assertEquals(sr1.hashCode(), sr2.hashCode());
-        assertNotEquals(new Object(), sr1);
-        assertTrue(sr1.toString().contains("SeedSimilarityResult"));
-
-        ContentSimilarity.ReferenceScaling rs1 = new ContentSimilarity.ReferenceScaling(new double[]{1.0}, new double[]{2.0});
-        ContentSimilarity.ReferenceScaling rs2 = new ContentSimilarity.ReferenceScaling(new double[]{1.0}, new double[]{2.0});
-        assertEquals(rs1, rs2);
-        assertEquals(rs1.hashCode(), rs2.hashCode());
-        assertNotEquals(new Object(), rs1);
-        assertTrue(rs1.toString().contains("ReferenceScaling"));
+        ContentSimilarity.SeedAttribution attr = new ContentSimilarity.SeedAttribution(new short[]{0}, new ContentSimilarity.MatchedPlay[]{mp});
+        assertNull(attr.forBeatmapCode(-1));
+        assertNull(attr.forBeatmapCode(5));
+        assertEquals(mp, attr.forBeatmapCode(0));
 
         // Empty columns in robustFeatureScaling
         ContentSimilarity.ReferenceScaling emptyScaling = ContentSimilarity.robustFeatureScaling(
@@ -152,7 +118,7 @@ class AlgorithmAndIndexEdgeCasesTest {
             assertNotNull(noNmTable.standardizedNmFeatures());
         }
 
-        // 20-beatmap catalog with small k=3 to exercise TopKMaxHeap siftDown & siftUp break + top vs recent + invalid mods + unknown status
+        // 20-beatmap catalog exercising top vs recent + invalid mods + unknown status
         Path dir20 = tmp.resolve("cat20");
         java.nio.file.Files.createDirectories(dir20);
         try (TestCatalogBuilder db = new TestCatalogBuilder(dir20)) {
@@ -168,13 +134,12 @@ class AlgorithmAndIndexEdgeCasesTest {
                     new ScoreRepository.PlayerScore("10", "NM", "top", 190.0, "2026-01-01T00:00:00Z", "S", "s2"),
                     new ScoreRepository.PlayerScore("15", "BADMOD", "top", 210.0, "2026-01-01T00:00:00Z", "S", "s3")
             );
-            ContentSimilarity.SimilarityOptions opts = new ContentSimilarity.SimilarityOptions(3, null, true, null);
             ContentSimilarity.SeedSimilarityResult res = ContentSimilarity.buildSeedSimilarity(
-                    table20, scores, Set.of("10", "15"), opts, null);
+                    table20, scores, Set.of("10", "15"), ContentSimilarity.SimilarityOptions.DEFAULT, null);
             assertTrue(Arrays.stream(res.similarities()).anyMatch(v -> !Double.isNaN(v)));
 
-            // Unknown statusFilter returns empty candidates -> all NaN
-            ContentSimilarity.SimilarityOptions badStatus = new ContentSimilarity.SimilarityOptions(3, null, false, "graveyard");
+            // Status not present in catalog returns empty candidates -> all NaN
+            ContentSimilarity.SimilarityOptions badStatus = new ContentSimilarity.SimilarityOptions(null, false, Set.of("graveyard"));
             ContentSimilarity.SeedSimilarityResult emptyRes = ContentSimilarity.buildSeedSimilarity(table20, scores, Set.of(), badStatus, null);
             assertTrue(Arrays.stream(emptyRes.similarities()).allMatch(Double::isNaN));
         }

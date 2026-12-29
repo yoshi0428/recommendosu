@@ -51,7 +51,7 @@ class FeedbackAndPlayedMapsTest {
             });
 
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> api);
-            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
+            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeOf("10")]];
 
             FeedbackEvent missingVariant = new FeedbackEvent("open", "rec1", 999999L, 0, 100L, 0.8);
             FeedbackEvent bogusEvent = new FeedbackEvent("bogus", "rec1", variant10Nm, 0, 100L, 0.8);
@@ -82,7 +82,7 @@ class FeedbackAndPlayedMapsTest {
             VariantTable table = db.loadTable();
             OsuApiClient failingApi = fakeApi(true, (_, _) -> { throw new OsuApiClient.OsuApiException(502, "boom"); });
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> failingApi);
-            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
+            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeOf("10")]];
             fb.logEvent(100L, new FeedbackEvent("preview", "rec1", variant10Nm, 0, 100L, 0.8));
 
             Instant now = Instant.now();
@@ -96,7 +96,7 @@ class FeedbackAndPlayedMapsTest {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
             VariantTable table = db.loadTable();
             FeedbackService fb = new FeedbackService(db.feedback, table, new ScoreCollector(db.scores, table), () -> null);
-            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("10")]];
+            long variant10Nm = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeOf("10")]];
 
             fb.logEvent(100L, new FeedbackEvent("dismiss", "rec1", variant10Nm, 0, 100L, 0.85));
             assertEquals(1, fb.countDismissed(100L));

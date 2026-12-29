@@ -24,7 +24,7 @@ import com.recommendosu.backend.auth.SessionTokenRepository;
 import com.recommendosu.backend.persistence.SqliteStore;
 import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.dto.BotPlayerResponse;
-import com.recommendosu.shared.dto.BotPresetResponse;
+import com.recommendosu.shared.dto.PresetResponse;
 import com.recommendosu.shared.dto.ErrorResponse;
 import com.recommendosu.shared.dto.RecommendationResponse;
 import com.sun.net.httpserver.HttpExchange;
@@ -95,7 +95,6 @@ class ControllerAuthAndApiEdgeCasesTest {
     @Test
     void recommendControllerHandlesCancellationValidationAndScoreRedirects() {
         RecommenderService recService = mock(RecommenderService.class);
-        FeedbackService feedbackService = mock(FeedbackService.class);
         ResultCache resultCache = new ResultCache();
         OsuApiClientFactory apiFactory = mock(OsuApiClientFactory.class);
         OsuApiClient appClient = mock(OsuApiClient.class);
@@ -169,7 +168,7 @@ class ControllerAuthAndApiEdgeCasesTest {
         ResultCache resultCache = new ResultCache();
         RecommendOsuProperties props = testProps("id", "secret", "http://cb", false);
 
-        BotController ctrl = new BotController(catalog, links, presets, apiFactory, recService, resultCache, props);
+        BotController ctrl = new BotController(catalog, links, presets, null, apiFactory, recService, resultCache, props);
 
         // player lookup success & 404
         when(appClient.get("/users/peppy/osu", Map.of("key", "username")))
@@ -409,13 +408,13 @@ class ControllerAuthAndApiEdgeCasesTest {
         assertThrows(IllegalArgumentException.class, () -> presetRepo.savePreset(1L, longName, null));
 
         // Null settings defaults cleanly
-        BotPresetResponse saved = presetRepo.savePreset(1L, "DefaultPreset", null);
+        PresetResponse saved = presetRepo.savePreset(1L, "DefaultPreset", null);
         assertEquals("DefaultPreset", saved.name());
 
         // Corrupt JSON in DB falls back to default RecommendationSettings
         store.execute("UPDATE discord_presets SET settings_json = ? WHERE discord_user_id = ?", "{broken", 1L);
-        BotPresetResponse recovered = presetRepo.getPreset(1L, "defaultpreset").orElseThrow();
-        assertEquals("all", recovered.settings().beatmapStatus);
+        PresetResponse recovered = presetRepo.getPreset(1L, "defaultpreset").orElseThrow();
+        assertEquals(java.util.Set.copyOf(com.recommendosu.shared.Mods.DEFAULT_BEATMAP_STATUSES), recovered.settings().resolvedBeatmapStatuses());
 
         // SqliteStore: transaction rollback on error, non-finite double & default arg binding, invalid SQL -> StoreException
         assertThrows(SqliteStore.StoreException.class, () -> store.inTransaction((SqliteStore.SqlVoidCallback) conn -> {

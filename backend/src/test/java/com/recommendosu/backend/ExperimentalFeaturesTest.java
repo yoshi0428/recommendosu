@@ -8,8 +8,8 @@ import com.recommendosu.backend.preset.PlayerPresetRepository;
 import com.recommendosu.backend.preset.PresetController;
 import com.recommendosu.backend.recommend.RecommenderService;
 import com.recommendosu.backend.web.ApiHttpException;
-import com.recommendosu.shared.dto.BotPresetRequest;
-import com.recommendosu.shared.dto.BotPresetResponse;
+import com.recommendosu.shared.dto.PresetRequest;
+import com.recommendosu.shared.dto.PresetResponse;
 import com.recommendosu.shared.dto.FeedbackEvent;
 import com.recommendosu.shared.dto.PlayerProfile;
 import com.recommendosu.shared.dto.Recommendation;
@@ -19,7 +19,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,7 +37,7 @@ class ExperimentalFeaturesTest {
             RecommendationSettings dt = new RecommendationSettings();
             dt.mods = List.of("DT");
             dt.minBpm = 200.0;
-            BotPresetResponse saved = repo.savePreset(42L, "  DT Farm  ", dt);
+            PresetResponse saved = repo.savePreset(42L, "  DT Farm  ", dt);
             assertEquals("DT Farm", saved.name());
             assertEquals(List.of("DT"), saved.settings().mods);
             assertEquals(200.0, saved.settings().minBpm);
@@ -46,7 +45,7 @@ class ExperimentalFeaturesTest {
             // Case-insensitive overwrite preserves single entry and updates settings
             RecommendationSettings dtUpdated = new RecommendationSettings();
             dtUpdated.mods = List.of("HDDT");
-            BotPresetResponse updated = repo.savePreset(42L, "dt farm", dtUpdated);
+            PresetResponse updated = repo.savePreset(42L, "dt farm", dtUpdated);
             assertEquals("dt farm", updated.name());
             assertEquals(1, repo.listPresets(42L).size());
             assertTrue(repo.getPreset(42L, "DT FARM").isPresent());
@@ -56,7 +55,8 @@ class ExperimentalFeaturesTest {
 
             // Validation errors
             assertThrows(IllegalArgumentException.class, () -> repo.savePreset(42L, "   ", dt));
-            assertThrows(IllegalArgumentException.class, () -> repo.savePreset(42L, "a".repeat(50), dt));
+            String tooLongName = "a".repeat(50);
+            assertThrows(IllegalArgumentException.class, () -> repo.savePreset(42L, tooLongName, dt));
 
             // Delete case-insensitively
             assertTrue(repo.deletePreset(42L, "DT FARM"));
@@ -92,7 +92,7 @@ class ExperimentalFeaturesTest {
             // Dismiss beatmap 12 via FeedbackService
             FeedbackService feedbackService = new FeedbackService(
                     b.feedback, table, new ScoreCollector(b.scores, table), () -> null);
-            long v12 = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeById.get("12")]];
+            long v12 = table.variantIds[table.nmRowByBeatmapCode[table.beatmapCodeOf("12")]];
             feedbackService.logEvent(100L, new FeedbackEvent("dismiss", "rec-1", v12, 0, 100L, 0.9));
             assertEquals(1, feedbackService.countDismissed(100L));
 
@@ -125,7 +125,7 @@ class ExperimentalFeaturesTest {
 
             PlayerPresetRepository presetRepo = new PlayerPresetRepository(b.store);
             PresetController presetCtrl = new PresetController(presetRepo);
-            BotPresetResponse preset = presetCtrl.savePreset(100L, new BotPresetRequest("My Preset", new RecommendationSettings()));
+            PresetResponse preset = presetCtrl.savePreset(100L, new PresetRequest("My Preset", new RecommendationSettings()));
             assertEquals("My Preset", preset.name());
             assertEquals(1, presetCtrl.listPresets(100L).size());
             assertTrue(presetCtrl.deletePreset(100L, "my preset").deleted());

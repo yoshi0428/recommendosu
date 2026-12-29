@@ -2,8 +2,8 @@ package com.recommendosu.backend.preset;
 
 import com.recommendosu.backend.persistence.SqliteStore;
 import com.recommendosu.shared.JsonSupport;
-import com.recommendosu.shared.dto.BotPresetRequest;
-import com.recommendosu.shared.dto.BotPresetResponse;
+import com.recommendosu.shared.dto.PresetRequest;
+import com.recommendosu.shared.dto.PresetResponse;
 import com.recommendosu.shared.dto.RecommendationSettings;
 import tools.jackson.core.JacksonException;
 
@@ -19,6 +19,8 @@ import java.util.Optional;
  * used by {@link PlayerPresetRepository} and {@link com.recommendosu.backend.bot.DiscordPresetRepository}.
  */
 public abstract class AbstractPresetRepository {
+    private static final String WHERE_CLAUSE = " WHERE ";
+
     protected final SqliteStore store;
     private final String listSql;
     private final String getSql;
@@ -28,21 +30,21 @@ public abstract class AbstractPresetRepository {
     protected AbstractPresetRepository(SqliteStore store, String tableName, String ownerColumn) {
         this.store = store;
         this.listSql = "SELECT name, settings_json, created_at, updated_at FROM " + tableName
-                + " WHERE " + ownerColumn + " = ? ORDER BY created_at ASC, name_key ASC";
+                + WHERE_CLAUSE + ownerColumn + " = ? ORDER BY created_at ASC, name_key ASC";
         this.getSql = "SELECT name, settings_json, created_at, updated_at FROM " + tableName
-                + " WHERE " + ownerColumn + " = ? AND name_key = ?";
+                + WHERE_CLAUSE + ownerColumn + " = ? AND name_key = ?";
         this.upsertSql = "INSERT INTO " + tableName + " (" + ownerColumn
                 + ", name_key, name, settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
                 + "ON CONFLICT (" + ownerColumn + ", name_key) DO UPDATE SET "
                 + "name = excluded.name, settings_json = excluded.settings_json, updated_at = excluded.updated_at";
-        this.deleteSql = "DELETE FROM " + tableName + " WHERE " + ownerColumn + " = ? AND name_key = ?";
+        this.deleteSql = "DELETE FROM " + tableName + WHERE_CLAUSE + ownerColumn + " = ? AND name_key = ?";
     }
 
-    public List<BotPresetResponse> listPresets(long ownerId) {
+    public List<PresetResponse> listPresets(long ownerId) {
         return store.queryList(listSql, AbstractPresetRepository::mapRow, ownerId);
     }
 
-    public Optional<BotPresetResponse> getPreset(long ownerId, String name) {
+    public Optional<PresetResponse> getPreset(long ownerId, String name) {
         String key = normalizeKey(name);
         if (key.isEmpty()) {
             return Optional.empty();
@@ -50,8 +52,8 @@ public abstract class AbstractPresetRepository {
         return store.queryOne(getSql, AbstractPresetRepository::mapRow, ownerId, key);
     }
 
-    public BotPresetResponse savePreset(long ownerId, String rawName, RecommendationSettings rawSettings) {
-        String name = normalizeDisplayName(rawName);
+    public PresetResponse savePreset(long ownerId, String rawName, RecommendationSettings rawSettings) {
+        String name = PresetRequest.normalizeName(rawName);
         String key = name.toLowerCase(Locale.ROOT);
         RecommendationSettings sanitized = sanitizeSettings(rawSettings);
         String json;
@@ -75,37 +77,18 @@ public abstract class AbstractPresetRepository {
         return store.execute(deleteSql, ownerId, key) > 0;
     }
 
-    private static String normalizeDisplayName(String rawName) {
-        String trimmed = rawName == null ? "" : rawName.trim();
-        if (trimmed.isEmpty()) {
-            throw new IllegalArgumentException("Preset name must not be empty.");
-        }
-        if (trimmed.length() > BotPresetRequest.MAX_NAME_LENGTH) {
-            throw new IllegalArgumentException(
-                    "Preset name must be at most " + BotPresetRequest.MAX_NAME_LENGTH + " characters.");
-        }
-        return trimmed;
-    }
-
     private static String normalizeKey(String rawName) {
         return rawName == null ? "" : rawName.trim().toLowerCase(Locale.ROOT);
     }
 
     private static RecommendationSettings sanitizeSettings(RecommendationSettings raw) {
-        RecommendationSettings settings = raw != null ? raw : new RecommendationSettings();
-        RecommendationSettings copy;
-        try {
-            String json = JsonSupport.MAPPER.writeValueAsString(settings);
-            copy = JsonSupport.MAPPER.readValue(json, RecommendationSettings.class);
-        } catch (JacksonException e) {
-            throw new IllegalArgumentException("Invalid preset settings.", e);
-        }
+        RecommendationSettings copy = (raw != null ? raw : new RecommendationSettings()).deepCopy();
         copy.playerId = null;
         copy.normalizeAndValidate();
         return copy;
     }
 
-    private static BotPresetResponse mapRow(ResultSet rs) throws SQLException {
+    private static PresetResponse mapRow(ResultSet rs) throws SQLException {
         String name = rs.getString(1);
         String json = rs.getString(2);
         String createdAt = rs.getString(3);
@@ -117,6 +100,6 @@ public abstract class AbstractPresetRepository {
             settings = new RecommendationSettings();
         }
         settings.playerId = null;
-        return new BotPresetResponse(name, settings, createdAt, updatedAt);
+        return new PresetResponse(name, settings, createdAt, updatedAt);
     }
 }

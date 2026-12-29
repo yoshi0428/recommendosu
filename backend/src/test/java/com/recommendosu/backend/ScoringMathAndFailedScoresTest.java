@@ -70,9 +70,10 @@ class ScoringMathAndFailedScoresTest {
             db.addBeatmap("12", 5.0, 180.0, 9.0, 8.0, 4.0, "ranked", 2020, TestCatalogBuilder.DEFAULT_MODS, null, null, 120.0);
             VariantTable table = db.loadTable();
 
-            double[] scores = ClassifierInfluence.calculateClassifierScores(table, Map.of("NM1", 0.05, "NM2", 0.80, "NM3", 0.05, "NM4", 0.05, "NM5", 0.05));
-            assertTrue(scores[table.beatmapCodeById.get("10")] > scores[table.beatmapCodeById.get("11")]);
-            assertEquals(0.0, scores[table.beatmapCodeById.get("12")], 1e-9);
+            var prepared = ClassifierInfluence.PreparedPreferences.prepare(
+                    Map.of("NM1", 0.05, "NM2", 0.80, "NM3", 0.05, "NM4", 0.05, "NM5", 0.05));
+            assertTrue(prepared.scoreBeatmap(table, table.beatmapCodeOf("10")) > prepared.scoreBeatmap(table, table.beatmapCodeOf("11")));
+            assertEquals(0.0, prepared.scoreBeatmap(table, table.beatmapCodeOf("12")), 1e-9);
         }
     }
 
@@ -112,7 +113,7 @@ class ScoringMathAndFailedScoresTest {
             // Failed map still counts as played and is excluded from candidates
             Set<String> playedIds = db.playedBeatmaps.loadPlayedBeatmapIds(TestCatalogBuilder.PLAYER_ID, afterFail);
             assertTrue(playedIds.contains("20"));
-            Map<String, Double> sim = ContentSimilarity.buildSeedSimilarityMap(
+            Map<String, Double> sim = TestCatalogBuilder.seedSimilarityMap(
                     table, afterFail, playedIds, ContentSimilarity.SimilarityOptions.DEFAULT);
             assertFalse(sim.containsKey("20"));
 

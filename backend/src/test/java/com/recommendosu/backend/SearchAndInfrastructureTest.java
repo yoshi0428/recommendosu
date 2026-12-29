@@ -48,13 +48,13 @@ class SearchAndInfrastructureTest {
             VariantTable table = db.loadTable();
 
             BeatmapSearchIndex idx = table.searchIndex();
-            assertTrue(idx.matchMask("etude")[table.beatmapCodeById.get("2")]);
-            assertFalse(idx.matchMask("etude")[table.beatmapCodeById.get("1")]);
-            assertTrue(idx.matchMask("freedm")[table.beatmapCodeById.get("1")]);
-            assertTrue(idx.matchMask("freedomdive")[table.beatmapCodeById.get("1")]);
-            assertTrue(idx.matchMask("ra")[table.beatmapCodeById.get("3")]);
+            assertTrue(idx.matchMask("etude")[table.beatmapCodeOf("2")]);
+            assertFalse(idx.matchMask("etude")[table.beatmapCodeOf("1")]);
+            assertTrue(idx.matchMask("freedm")[table.beatmapCodeOf("1")]);
+            assertTrue(idx.matchMask("freedomdive")[table.beatmapCodeOf("1")]);
+            assertTrue(idx.matchMask("ra")[table.beatmapCodeOf("3")]);
             boolean[] multi = idx.matchMask("raise sword");
-            assertTrue(multi[table.beatmapCodeById.get("3")] && !multi[table.beatmapCodeById.get("1")]);
+            assertTrue(multi[table.beatmapCodeOf("3")] && !multi[table.beatmapCodeOf("1")]);
 
             float[] scores = {0.9f, 0.8f, 0.7f};
             var vr = new VariantTable.VariantRows(table, new int[]{0, 1, 2}, scores, scores, scores, scores, scores);

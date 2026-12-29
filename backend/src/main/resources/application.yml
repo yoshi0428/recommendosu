@@ -40,6 +40,7 @@ recommendosu:
   feedback-check: ${FEEDBACK_CHECK:true}
   variant-table-cache: ${VARIANT_TABLE_CACHE:true}
   update-scores-online: ${RECOMMENDOSU_UPDATE_SCORES_ONLINE:true}
+  result-cache-max-bytes: ${RESULT_CACHE_MAX_BYTES:536870912}
 
 springdoc:
   api-docs:

@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies Java backend constants ({@link Mods}, {@link ScoringDefaults}) stay in sync
- * with the React frontend and offline Python {@code catalog/db_setup/populate.py} without drift.
+ * with the React frontend and offline Python {@code catalog/db_setup/beatmap_mods.py} without drift.
  */
 class SharedConstantsAndFrontendContractTest {
 
@@ -34,31 +34,27 @@ class SharedConstantsAndFrontendContractTest {
     @Test
     void yearLimitsAndDefaultExcludedModsMatchFrontendAndPopulate() throws Exception {
         Path root = repoRoot();
-        Path basicOptions = root.resolve("frontend/src/components/BasicOptions.tsx");
         Path recTs = root.resolve("frontend/src/utils/recommendation.ts");
-        Path modCheckboxes = root.resolve("frontend/src/components/ModCheckboxes.tsx");
-        Path populatePy = root.resolve("catalog/db_setup/populate.py");
-        Assumptions.assumeTrue(Files.isRegularFile(basicOptions), "frontend sources not present");
-
-        String basicSrc = Files.readString(basicOptions);
-        int jsMinYear = Integer.parseInt(extractJsConst(basicSrc, "MIN_YEAR"));
-        String jsMaxYearExpr = extractJsConst(basicSrc, "MAX_YEAR");
-        assertEquals(Mods.MIN_BEATMAP_YEAR, jsMinYear);
-        assertTrue(jsMaxYearExpr.contains("getUTCFullYear()"), "MAX_YEAR should derive dynamically from UTC year");
-        assertTrue(Mods.maxBeatmapYear() >= 2026);
+        Path beatmapModsPy = root.resolve("catalog/db_setup/beatmap_mods.py");
+        Assumptions.assumeTrue(Files.isRegularFile(recTs), "frontend sources not present");
 
         String recSrc = Files.readString(recTs);
-        assertEquals(Mods.DEFAULT_EXCLUDED_MODS, extractFirstStringList(extractJsConst(recSrc, "DEFAULT_EXCLUDED_MODS")));
+        int jsMinYear = Integer.parseInt(extractJsConst(recSrc, "MIN_BEATMAP_YEAR"));
+        assertEquals(Mods.MIN_BEATMAP_YEAR, jsMinYear);
+        assertTrue(recSrc.contains("getUTCFullYear()"), "getMaxBeatmapYear() should derive dynamically from UTC year");
+        assertTrue(Mods.maxBeatmapYear() >= 2026);
 
-        String modSrc = Files.readString(modCheckboxes);
-        assertEquals(Mods.INDIVIDUAL_MODS, extractFirstStringList(extractJsConst(modSrc, "INDIVIDUAL_MODS")));
-        Set<Set<String>> jsCombinations = extractStringListSet(extractJsConst(modSrc, "MOD_COMBINATIONS"));
+        assertEquals(Mods.DEFAULT_EXCLUDED_MODS, extractFirstStringList(extractJsConst(recSrc, "DEFAULT_EXCLUDED_MODS")));
+        assertEquals(Mods.INDIVIDUAL_MODS, extractFirstStringList(extractJsConst(recSrc, "INDIVIDUAL_MODS")));
+        assertEquals(Mods.BEATMAP_STATUSES, extractFirstStringList(extractJsConst(recSrc, "BEATMAP_STATUSES")));
+        assertEquals(Mods.DEFAULT_BEATMAP_STATUSES, extractFirstStringList(extractJsConst(recSrc, "DEFAULT_BEATMAP_STATUSES")));
+        Set<Set<String>> jsCombinations = extractStringListSet(extractJsConst(recSrc, "MOD_COMBINATIONS"));
         assertEquals(Mods.MOD_COMBINATIONS, jsCombinations);
 
-        if (Files.isRegularFile(populatePy)) {
-            String populateSrc = Files.readString(populatePy);
-            Matcher m = Pattern.compile("MOD_VARIANTS\\s*=\\s*\\{(.*?)\\}", Pattern.DOTALL).matcher(populateSrc);
-            assertTrue(m.find(), "MOD_VARIANTS not found in populate.py");
+        if (Files.isRegularFile(beatmapModsPy)) {
+            String modsPySrc = Files.readString(beatmapModsPy);
+            Matcher m = Pattern.compile("MOD_VARIANTS[^=]*=\\s*\\{([^}]*)\\}").matcher(modsPySrc);
+            assertTrue(m.find(), "MOD_VARIANTS not found in beatmap_mods.py");
             assertEquals(Mods.MOD_COMBINATIONS, extractStringListSet(m.group(1)));
         }
     }
@@ -89,8 +85,10 @@ class SharedConstantsAndFrontendContractTest {
             assertEquals(e.getValue(), jsDefaults.get("difficulty_feature_weights").get(e.getKey()).asDouble(), 1e-9);
         }
 
-        // Scalar defaults match
-        assertEquals(backendDefaults.beatmapStatus, jsDefaults.get("beatmap_status").asString());
+        // Scalar and status defaults match
+        java.util.List<String> jsStatuses = new java.util.ArrayList<>();
+        jsDefaults.get("beatmap_statuses").forEach(n -> jsStatuses.add(n.asString()));
+        assertEquals(Mods.DEFAULT_BEATMAP_STATUSES, jsStatuses);
         assertEquals(backendDefaults.topWeight, jsDefaults.get("top_weight").asDouble(), 1e-9);
         assertEquals(backendDefaults.recentWeight, jsDefaults.get("recent_weight").asDouble(), 1e-9);
         assertEquals(backendDefaults.ppWeight, jsDefaults.get("pp_weight").asDouble(), 1e-9);
@@ -105,7 +103,7 @@ class SharedConstantsAndFrontendContractTest {
     }
 
     private static String extractJsConst(String src, String name) {
-        Matcher m = Pattern.compile("const\\s+" + Pattern.quote(name) + "(?:\\s*:[^=]+)?\\s*=\\s*(.*?);", Pattern.DOTALL).matcher(src);
+        Matcher m = Pattern.compile("const\\s+" + Pattern.quote(name) + "[^=;]*=\\s*([^;]*);").matcher(src);
         assertTrue(m.find(), name + " not found");
         return m.group(1).trim();
     }

@@ -5,6 +5,7 @@ import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.backend.persistence.SqliteStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -47,12 +48,16 @@ public class BackendBeansConfig {
     }
 
     /**
-     * Creates the in-memory recommendation result cache with the default 30-minute idle TTL.
+     * Creates the in-memory recommendation result cache with the default 30-minute idle TTL
+     * and configurable global LRU byte budget (default 512 MB).
      *
+     * @param maxBytes global heap byte budget before LRU eviction
      * @return {@link ResultCache} instance
      */
     @Bean
-    public ResultCache resultCache() {
-        return new ResultCache();
+    public ResultCache resultCache(
+            @Value("${recommendosu.result-cache-max-bytes:536870912}") long maxBytes
+    ) {
+        return new ResultCache(maxBytes);
     }
 }

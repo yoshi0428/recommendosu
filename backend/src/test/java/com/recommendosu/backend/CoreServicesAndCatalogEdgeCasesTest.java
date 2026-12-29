@@ -6,6 +6,7 @@ import com.recommendosu.backend.recommend.ContentSimilarity;
 import com.recommendosu.backend.player.PlayedMapsSyncWorker;
 import com.recommendosu.backend.recommend.RecommenderService;
 import com.recommendosu.backend.player.ScoreCollector;
+import com.recommendosu.backend.catalog.CatalogMetadataService;
 import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.backend.osu.OsuApiClient;
 import com.recommendosu.backend.osu.OsuApiClientFactory;
@@ -83,24 +84,16 @@ class CoreServicesAndCatalogEdgeCasesTest {
                 new ContentSimilarity.MatchedPlay("", "s1", "T", "A", "V", "NM", "top"));
         assertNull(m3.matchedBeatmapId());
 
-        // VariantRows: slice bounds, select, equals, hashCode, toString
+        // VariantRows: slice bounds and select
         VariantTable.VariantRows rA = new VariantTable.VariantRows(
                 table, new int[]{0, 1},
                 new float[]{0.9f, 0.8f}, new float[]{1.0f, 1.0f}, new float[]{0.8f, 0.7f},
                 new float[]{0.6f, 0.5f}, new float[]{0.85f, 0.75f});
-        VariantTable.VariantRows rB = new VariantTable.VariantRows(
-                table, new int[]{0, 1},
-                new float[]{0.9f, 0.8f}, new float[]{1.0f, 1.0f}, new float[]{0.8f, 0.7f},
-                new float[]{0.6f, 0.5f}, new float[]{0.85f, 0.75f});
-        assertEquals(rA, rB);
-        assertEquals(rA.hashCode(), rB.hashCode());
-        assertNotEquals(new Object(), rA);
-        assertTrue(rA.toString().contains("size=2"));
         assertTrue(rA.slice(10, 5).isEmpty());
         assertTrue(rA.slice(0, 0).isEmpty());
         VariantTable.VariantRows sub = rA.select(new int[]{1});
         assertEquals(1, sub.size());
-        assertNotEquals(rA, sub);
+        assertArrayEquals(new int[]{1}, sub.rows());
     }
 
     @Test
@@ -238,6 +231,7 @@ class CoreServicesAndCatalogEdgeCasesTest {
 
             // fetchPaginated with non-array response returns empty
             OsuApiClient api = mock(OsuApiClient.class);
+            doCallRealMethod().when(api).getPaginated(anyString(), anyMap(), anyInt(), anyInt(), any());
             when(api.get(eq("/users/5/scores/best"), anyMap())).thenReturn(JsonSupport.MAPPER.readTree("{\"unexpected\":true}"));
             assertTrue(ScoreCollector.fetchPaginated(api, "/users/5/scores/best", 100).isEmpty());
 
@@ -262,6 +256,7 @@ class CoreServicesAndCatalogEdgeCasesTest {
             PlayedBeatmapRepository playedRepo = db.playedBeatmaps;
             CountDownLatch handledErrors = new CountDownLatch(2);
             OsuApiClient loopApi = mock(OsuApiClient.class);
+            doCallRealMethod().when(loopApi).getPaginated(anyString(), anyMap(), anyInt(), anyInt(), any());
             when(loopApi.get(eq("/users/404/beatmapsets/most_played"), anyMap())).thenAnswer(_ -> {
                 handledErrors.countDown();
                 throw new OsuApiClient.OsuApiNotFoundException("404");
@@ -287,5 +282,49 @@ class CoreServicesAndCatalogEdgeCasesTest {
             assertTrue(handledErrors.await(5, TimeUnit.SECONDS));
             worker.stop();
         }
+    }
+
+    @Test
+    void catalogMetadataServiceAndLegacyCatalogWithoutDateColumnWork(@TempDir Path tmp) throws Exception {
+        // Missing DB file returns null timestamp
+        RecommendOsuProperties missingProps = new RecommendOsuProperties(
+                tmp.resolve("missing.db").toString(), tmp.resolve("app.db").toString(), "",
+                "", "", "", false, "", "false", "false", "false", false);
+        assertNull(new CatalogMetadataService(missingProps).statusSyncedAt());
+
+        // Legacy catalog DB without catalog_metadata or beatmaps.last_updated_date
+        Path legacyDb = tmp.resolve("legacy.db");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + legacyDb);
+             Statement st = c.createStatement()) {
+            st.executeUpdate("CREATE TABLE beatmaps (beatmap_id TEXT PRIMARY KEY, beatmapset_id TEXT, title TEXT NOT NULL, artist TEXT NOT NULL, creator TEXT NOT NULL, version TEXT NOT NULL)");
+            st.executeUpdate("CREATE TABLE beatmap_variants (variant_id INTEGER PRIMARY KEY AUTOINCREMENT, beatmap_id TEXT NOT NULL, beatmapset_id TEXT, mods TEXT NOT NULL, year INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, hp_drain REAL NOT NULL, circle_size REAL NOT NULL, od REAL NOT NULL, ar REAL NOT NULL, star_rating REAL NOT NULL, max_combo INTEGER, bpm REAL, length_seconds REAL NOT NULL, object_count INTEGER NOT NULL, pp REAL, pp_aim REAL, pp_speed REAL, pp_acc REAL, pp_flashlight REAL)");
+            st.executeUpdate("CREATE TABLE variant_predictions (variant_id INTEGER PRIMARY KEY, nm1 REAL, nm2 REAL, nm3 REAL, nm4 REAL, nm5 REAL)");
+            st.executeUpdate("INSERT INTO beatmaps VALUES ('1', '10', 'Old Song', 'Art', 'Map', 'Hard')");
+            st.executeUpdate("INSERT INTO beatmap_variants VALUES (1, '1', '10', 'NM', 2019, 'ranked', 5, 4, 8, 9, 5.0, 500, 180, 120, 400, 200, 100, 60, 40, 0)");
+        }
+        VariantTable legacyTable = VariantTable.loadFromSqlite(legacyDb);
+        assertEquals(1, legacyTable.beatmapCount);
+        assertEquals(0, legacyTable.lastUpdatedDate[0]);
+
+        RecommendOsuProperties legacyProps = new RecommendOsuProperties(
+                legacyDb.toString(), tmp.resolve("app.db").toString(), "",
+                "", "", "", false, "", "false", "false", "false", false);
+        assertNotNull(new CatalogMetadataService(legacyProps).statusSyncedAt());
+
+        // Explicit catalog_metadata timestamp wins over file mtime; blank falls back to mtime
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + legacyDb);
+             Statement st = c.createStatement()) {
+            st.executeUpdate("CREATE TABLE catalog_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            st.executeUpdate("INSERT INTO catalog_metadata VALUES ('status_synced_at', '2026-12-27T18:00:00Z')");
+        }
+        assertEquals("2026-12-27T18:00:00Z", new CatalogMetadataService(legacyProps).statusSyncedAt());
+
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + legacyDb);
+             Statement st = c.createStatement()) {
+            st.executeUpdate("UPDATE catalog_metadata SET value = '   ' WHERE key = 'status_synced_at'");
+        }
+        String mtimeFallback = new CatalogMetadataService(legacyProps).statusSyncedAt();
+        assertNotNull(mtimeFallback);
+        assertNotEquals("2026-12-27T18:00:00Z", mtimeFallback);
     }
 }

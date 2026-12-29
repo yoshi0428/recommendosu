@@ -6,7 +6,9 @@ import com.recommendosu.backend.recommend.ModPreferences;
 import com.recommendosu.backend.recommend.VariantRanking;
 import com.recommendosu.backend.catalog.VariantTable;
 import com.recommendosu.backend.player.ScoreRepository;
+import com.recommendosu.backend.preset.PlayerPresetRepository;
 import com.recommendosu.shared.ScoringDefaults;
+import com.recommendosu.shared.dto.PresetRequest;
 import com.recommendosu.shared.dto.Recommendation;
 import com.recommendosu.shared.dto.RecommendationConfig;
 import com.recommendosu.shared.dto.RecommendationSettings;
@@ -79,14 +81,28 @@ class VariantRankingTest {
     }
 
     @Test
-    void numericStatusAndYearFiltersWork() throws Exception {
+    void numericStatusAndDateFiltersWork() throws Exception {
         try (TestCatalogBuilder db = TestCatalogBuilder.createSeeded(tempDir)) {
-            VariantTable table = db.loadTable();
-            double[] sim = fullSim(table, Set.of("10", "11", "12", "13", "14"));
+            db.addBeatmap("15", 5.0, 180.0, 9.0, 8.0, 4.0, "graveyard", 2022, 20220315, TestCatalogBuilder.DEFAULT_MODS, null, "Graveyard March", 120.0);
+            db.addBeatmap("16", 5.0, 180.0, 9.0, 8.0, 4.0, "graveyard", 0, 0, TestCatalogBuilder.DEFAULT_MODS, null, "Unknown Date Map", 120.0);
+            db.addBeatmap("17", 5.0, 180.0, 9.0, 8.0, 4.0, "graveyard", 2022, 20221120, TestCatalogBuilder.DEFAULT_MODS, null, "Graveyard Nov", 120.0);
+            VariantTable table = VariantTable.loadCached(db.catalogPath, true);
+            VariantTable fromCache = VariantTable.loadCached(db.catalogPath, true);
+            assertTrue(fromCache.loadedFromCache);
+            assertArrayEquals(table.lastUpdatedDate, fromCache.lastUpdatedDate);
 
-            assertEquals(List.of("11"), rankIds(table, sim, Map.of(), nmSettings(s -> s.beatmapStatus = "loved")));
-            assertEquals(List.of("12"), rankIds(table, sim, Map.of(), nmSettings(s -> { s.minYear = 2009; s.maxYear = 2012; })));
-            assertEquals(List.of("10"), rankIds(table, sim, Map.of(), nmSettings(s -> { s.minStars = 4.9; s.maxStars = 5.5; s.minBpm = 180.0; s.maxBpm = 188.0; })));
+            double[] sim = fullSim(fromCache, Set.of("10", "11", "12", "13", "14", "15", "16", "17"));
+
+            assertEquals(List.of("11"), rankIds(fromCache, sim, Map.of(), nmSettings(s -> s.beatmapStatuses = List.of("loved"))));
+            assertEquals(Set.of("11", "15", "16", "17"), Set.copyOf(rankIds(fromCache, sim, Map.of(), nmSettings(s -> s.beatmapStatuses = List.of("loved", "graveyard")))));
+            assertEquals(Set.of("15", "17"), Set.copyOf(rankIds(fromCache, sim, Map.of(), nmSettings(s -> { s.beatmapStatuses = List.of("graveyard"); s.maxYear = 2025; }))));
+            // Day-exact min_date / max_date splits March vs November within 2022.
+            assertEquals(List.of("17"), rankIds(fromCache, sim, Map.of(), nmSettings(s -> { s.beatmapStatuses = List.of("graveyard"); s.minDate = "2022-06-01"; s.maxDate = "2022-12-31"; })));
+            assertEquals(List.of("15"), rankIds(fromCache, sim, Map.of(), nmSettings(s -> { s.beatmapStatuses = List.of("graveyard"); s.minDate = "2022-01-01"; s.maxDate = "2022-05-01"; })));
+            // Legacy year-only map ("12" has year=2010, lastUpdatedDate=0) falls back to year comparison.
+            assertEquals(List.of("12"), rankIds(fromCache, sim, Map.of(), nmSettings(s -> { s.minYear = 2009; s.maxYear = 2012; })));
+            assertEquals(List.of("12"), rankIds(fromCache, sim, Map.of(), nmSettings(s -> { s.minDate = "2009-01-01"; s.maxDate = "2012-12-31"; })));
+            assertEquals(List.of("10"), rankIds(fromCache, sim, Map.of(), nmSettings(s -> { s.minStars = 4.9; s.maxStars = 5.5; s.minBpm = 180.0; s.maxBpm = 188.0; })));
         }
     }
 
@@ -139,8 +155,8 @@ class VariantRankingTest {
             VariantTable table = db.loadTable();
             List<ScoreRepository.PlayerScore> scores = db.scores.loadPlayerScores(TestCatalogBuilder.PLAYER_ID);
             Set<String> played = db.playedBeatmaps.loadPlayedBeatmapIds(TestCatalogBuilder.PLAYER_ID, scores);
-            double[] sim = ContentSimilarity.buildSeedSimilarityArray(
-                    table, scores, played, ContentSimilarity.SimilarityOptions.DEFAULT, null);
+            double[] sim = ContentSimilarity.buildSeedSimilarity(
+                    table, scores, played, ContentSimilarity.SimilarityOptions.DEFAULT, null).similarities();
             Map<String, Double> modPrefs = ModPreferences.getPreferredMods(TestCatalogBuilder.PLAYER_ID, scores, 3.0, 1.0, 0.25);
             Map<String, Double> profile = VariantRanking.getPlayerDifficultyProfiles(
                     table, scores, new VariantRanking.AbilityWeightParams(30.0, 1.0, 2.0, 0.05), false, null);
@@ -163,12 +179,22 @@ class VariantRankingTest {
             RecommendationSettings badRange = new RecommendationSettings();
             badRange.minStars = 7.0;
             badRange.maxStars = 5.0;
+            assertThrows(IllegalArgumentException.class, badRange::normalizeAndValidate);
             assertThrows(IllegalArgumentException.class, () -> VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, badRange, null));
+
+            PlayerPresetRepository presets = new PlayerPresetRepository(db.store);
+            assertThrows(IllegalArgumentException.class, () -> presets.savePreset(TestCatalogBuilder.PLAYER_ID, "Bad", badRange));
+            assertEquals("DT Farm", PresetRequest.normalizeName("  DT Farm  "));
+            assertThrows(IllegalArgumentException.class, () -> PresetRequest.normalizeName(null));
+            assertThrows(IllegalArgumentException.class, () -> PresetRequest.normalizeName("   "));
+            String tooLongName = "A".repeat(PresetRequest.MAX_NAME_LENGTH + 1);
+            assertThrows(IllegalArgumentException.class, () -> PresetRequest.normalizeName(tooLongName));
 
             double[] emptySim = new double[table.beatmapCount];
             Arrays.fill(emptySim, Double.NaN);
             assertEquals(0, VariantRanking.rankVariants(table, emptySim, modPrefs, profile, catPrefs, s, null).size());
-            assertThrows(ContentSimilarity.CancellationException.class, () -> VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, s, new AtomicBoolean(true)));
+            AtomicBoolean cancelled = new AtomicBoolean(true);
+            assertThrows(ContentSimilarity.CancellationException.class, () -> VariantRanking.rankVariants(table, sim, modPrefs, profile, catPrefs, s, cancelled));
         }
     }
 
@@ -179,8 +205,8 @@ class VariantRankingTest {
             db.addBeatmap(11, 5.0, 180.0);
             VariantTable table = db.loadTable();
             double[] sim = new double[table.beatmapCount];
-            sim[table.beatmapCodeById.get("10")] = 0.5;
-            sim[table.beatmapCodeById.get("11")] = 0.9;
+            sim[table.beatmapCodeOf("10")] = 0.5;
+            sim[table.beatmapCodeOf("11")] = 0.9;
 
             RecommendationSettings s = nmSettings(cfg ->
                     cfg.recommendationConfig = new RecommendationConfig(
@@ -215,8 +241,8 @@ class VariantRankingTest {
         double[] sim = new double[table.beatmapCount];
         Arrays.fill(sim, Double.NaN);
         beatmapIds.forEach(id -> {
-            Integer code = table.beatmapCodeById.get(id);
-            if (code != null) sim[code] = 0.8;
+            int code = table.beatmapCodeOf(id);
+            if (code >= 0) sim[code] = 0.8;
         });
         return sim;
     }
