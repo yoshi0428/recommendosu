@@ -3,8 +3,13 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     env_file:
       - .env
+    environment:
+      CHANGELOG_PATH: /app/catalog/changelog.json
+    volumes:
+      - ./catalog:/app/catalog
     expose:
       - "8000"
     healthcheck:
@@ -12,7 +17,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 6
-      start_period: 20s
+      start_period: 120s
     restart: unless-stopped
 
   frontend:
@@ -25,12 +30,16 @@ services:
 
   nginx:
     image: nginx:1.28-alpine
+    volumes:
+      - ./nginx/snippets:/etc/nginx/snippets:ro
+      - ./nginx/restarting.html:/usr/share/nginx/html/restarting.html:ro
+      - ./nginx/restarting.gif:/usr/share/nginx/html/restarting.gif:ro
     depends_on:
       - frontend
       - backend
     restart: unless-stopped
 
-  # Stateless JDA 5 Discord bot (bot/). Behind a profile so the local stack
+  # Stateless JDA 6 Discord bot (bot/). Behind a profile so the local stack
   # doesn't log in with production's token.
   # Start with: docker compose --profile bot ... up -d bot
   bot:

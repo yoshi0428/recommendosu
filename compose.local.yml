@@ -1,13 +1,7 @@
 services:
   backend:
-    user: "${HOST_UID}:${HOST_GID}"
     env_file:
-      - .env
       - .env.local
-    volumes:
-      - ./catalog:/app/catalog
-    environment:
-      CHANGELOG_PATH: /app/catalog/changelog.json
 
   frontend:
     build:
@@ -28,8 +22,6 @@ services:
       - "8080:80"
     volumes:
       - ./nginx/nginx.local.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./nginx/restarting.html:/usr/share/nginx/html/restarting.html:ro
-      - ./nginx/restarting.gif:/usr/share/nginx/html/restarting.gif:ro
 
   bot:
     environment:

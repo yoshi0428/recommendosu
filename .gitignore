@@ -244,6 +244,7 @@ __marimo__/
 /catalog/data/2*
 /catalog/data/Ranked
 /catalog/data/Loved
+/catalog/store/
 /catalog/*.jcache
 
 /catalog/data_audio/2*

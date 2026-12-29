@@ -18,7 +18,7 @@ RUN addgroup -S app && adduser -S app -G app
 COPY --from=build /src/backend/target/backend.jar /app/backend.jar
 
 USER app
-ENV JAVA_OPTS="--enable-native-access=ALL-UNNAMED -XX:+UseZGC -Xms512m -Xmx1536m"
+ENV JAVA_OPTS="--enable-native-access=ALL-UNNAMED -XX:+UseZGC -XX:+UseCompactObjectHeaders -Xms512m -Xmx5g"
 EXPOSE 8000
 
 CMD ["sh", "-c", "exec java $JAVA_OPTS -jar /app/backend.jar"]

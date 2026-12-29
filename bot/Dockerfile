@@ -19,5 +19,5 @@ COPY --from=build /src/bot/target/lib /app/lib
 COPY --from=build /src/bot/target/bot-*.jar /app/bot.jar
 
 USER app
-ENV JAVA_OPTS="-XX:+UseSerialGC -Xms64m -Xmx256m"
+ENV JAVA_OPTS="-XX:+UseSerialGC -XX:+UseCompactObjectHeaders -Xms64m -Xmx256m"
 CMD ["sh", "-c", "exec java $JAVA_OPTS -jar /app/bot.jar"]
