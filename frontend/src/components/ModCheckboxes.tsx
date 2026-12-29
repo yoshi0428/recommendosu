@@ -4,41 +4,7 @@ import type {
   RecommendationSettings,
   UpdateSettingFn,
 } from "../types/recommendation";
-
-// The checkboxes, in the order that they show. Keep in sync with
-// shared/.../Mods.java (verified by SharedConstantsAndFrontendContractTest).
-const INDIVIDUAL_MODS: readonly ModName[] = [
-  "NM",
-  "HD",
-  "HR",
-  "DT",
-  "EZ",
-  "HT",
-  "FL",
-];
-
-// The mod combinations that have variants in the recommender database.
-const MOD_COMBINATIONS: ReadonlyArray<readonly ModName[]> = [
-  ["HD"],
-  ["HR"],
-  ["DT"],
-  ["EZ"],
-  ["HT"],
-  ["FL"],
-  ["HD", "HR"],
-  ["HD", "DT"],
-  ["HD", "HR", "DT"],
-  ["HR", "DT"],
-  ["EZ", "DT"],
-  ["EZ", "HD"],
-  ["EZ", "HT"],
-  ["HD", "HT"],
-  ["HR", "HT"],
-  ["HD", "HR", "FL"],
-  ["HD", "FL"],
-  ["HR", "FL"],
-  ["DT", "FL"],
-];
+import { INDIVIDUAL_MODS, MOD_COMBINATIONS } from "../utils/recommendation";
 
 export interface ModCheckboxesProps {
   settings: Pick<

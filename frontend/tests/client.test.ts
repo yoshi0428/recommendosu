@@ -45,7 +45,7 @@ describe("getRecommendations", () => {
     const signal = new AbortController().signal;
 
     const data = await getRecommendations(
-      { beatmap_status: "all" } as RecommendationSettings,
+      { beatmap_statuses: ["ranked", "loved"] } as RecommendationSettings,
       { recommendationId: "abc", signal }
     );
 
@@ -58,7 +58,9 @@ describe("getRecommendations", () => {
     expect(
       (options.headers as Record<string, string>)["X-Recommendation-Id"]
     ).toBe("abc");
-    expect(JSON.parse(String(options.body))).toEqual({ beatmap_status: "all" });
+    expect(JSON.parse(String(options.body))).toEqual({
+      beatmap_statuses: ["ranked", "loved"],
+    });
     expect(options.signal).toBe(signal);
   });
 
@@ -81,7 +83,7 @@ describe("getRecommendations", () => {
               loc: ["body", "min_year"],
               msg: "Input should be greater than or equal to 2007",
             },
-            { loc: ["body", "beatmap_status"], msg: "Field required" },
+            { loc: ["body", "beatmap_statuses"], msg: "Field required" },
           ],
         },
         422
@@ -89,7 +91,7 @@ describe("getRecommendations", () => {
     );
 
     await expect(getRecommendations(EMPTY_SETTINGS)).rejects.toThrow(
-      "body.min_year: Input should be greater than or equal to 2007\nbody.beatmap_status: Field required"
+      "body.min_year: Input should be greater than or equal to 2007\nbody.beatmap_statuses: Field required"
     );
   });
 

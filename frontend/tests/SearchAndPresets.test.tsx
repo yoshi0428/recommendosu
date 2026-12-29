@@ -13,7 +13,7 @@ import type { FilterPreset } from "@/types/recommendation";
 import {
   DEFAULT_PRESET_ID,
   extractPresetFilters,
-} from "@/utils/filterPresets";
+} from "@/utils/filters";
 import { createDefaultSettings } from "@/utils/recommendation";
 import { stubStorage } from "./setup";
 

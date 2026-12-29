@@ -3,7 +3,8 @@ import { Button, Modal, ProgressBar } from "react-bootstrap";
 import { PersonLinesFill } from "react-bootstrap-icons";
 
 import type { PlayerProfile } from "../../types/recommendation";
-import "./PlayerProfilePanel.css";
+import { formatModBadge } from "../../utils/recommendation";
+import "../SettingsModal.css";
 
 const SKILL_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["NM1", "Aim"],
@@ -135,10 +136,10 @@ function PlayerProfileModal({ profile }: Readonly<PlayerProfileModalProps>) {
                 {statTiles.map((tile) => (
                   <div key={tile.key} className="profile-stat-cell">
                     <div className="small text-body-secondary">{tile.label}</div>
-                    <div className="fs-5 fw-semibold lh-sm profile-num">
+                    <div className="fs-5 fw-semibold lh-sm tabular-nums">
                       {tile.value}
                     </div>
-                    <div className="small text-body-secondary profile-num">
+                    <div className="small text-body-secondary tabular-nums">
                       {tile.std}
                     </div>
                   </div>
@@ -158,8 +159,8 @@ function PlayerProfileModal({ profile }: Readonly<PlayerProfileModalProps>) {
                     key={mod}
                     className="border rounded px-2 py-1 bg-body-tertiary small d-inline-flex align-items-baseline gap-2"
                   >
-                    <strong>{mod === "NM" ? "NM" : `+${mod}`}</strong>
-                    <span className="text-body-secondary profile-num">
+                    <strong>{formatModBadge(mod)}</strong>
+                    <span className="text-body-secondary tabular-nums">
                       {Math.round(share * 100)}%
                     </span>
                   </div>
@@ -197,7 +198,7 @@ function PlayerProfileModal({ profile }: Readonly<PlayerProfileModalProps>) {
                         style={{ height: "7px" }}
                       />
                       <span
-                        className={`text-end profile-num ${
+                        className={`text-end tabular-nums ${
                           isTop ? "fw-semibold text-body" : "text-body-secondary"
                         }`}
                       >

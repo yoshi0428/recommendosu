@@ -1,17 +1,12 @@
-import type { SyntheticEvent } from "react";
+import type { ReactNode, SyntheticEvent } from "react";
 import { Form, Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
 import { CupHot } from "react-bootstrap-icons";
-import type { SavePresetResult } from "../hooks/useFilterPresets";
 import type {
-  PlayerProfile,
   RecommendationSettings,
-  UpdateNestedSettingFn,
   UpdateSettingFn,
 } from "../types/recommendation";
 import ModCheckboxes from "./ModCheckboxes";
-import PlayerProfileModal from "./recommendations/PlayerProfilePanel";
-import RecommendationSettingsModal from "./recommendations/RecommendationSettingsModal";
 import "./SiteHeader.css";
 
 type QuickRangeName = "stars" | "bpm" | "pp";
@@ -90,29 +85,23 @@ function RangeInput({
 export interface SiteHeaderProps {
   settings: RecommendationSettings;
   updateSetting: UpdateSettingFn;
-  updateNestedSetting: UpdateNestedSettingFn;
   onRunRecommendations: () => void | Promise<void>;
   onCancelRecommendations?: () => void | Promise<void>;
-  onSavePreset?: (rawName: string) => SavePresetResult;
-  onCopyFilterLink?: () => void;
-  playerProfile?: PlayerProfile | null;
+  actionModals?: ReactNode;
   loading: boolean;
   logout?: () => Promise<void>;
 }
 
 /**
  * Top workspace header containing quick range/mod filters on desktop,
- * compact action/nav row on mobile, run/cancel actions, and settings modal trigger.
+ * compact action/nav row on mobile, run/cancel actions, and composable action modals.
  */
 function SiteHeader({
   settings,
   updateSetting,
-  updateNestedSetting,
   onRunRecommendations,
   onCancelRecommendations,
-  onSavePreset,
-  onCopyFilterLink,
-  playerProfile = null,
+  actionModals,
   loading,
   logout,
 }: Readonly<SiteHeaderProps>) {
@@ -194,18 +183,7 @@ function SiteHeader({
                     </Button>
                   )}
 
-                  <RecommendationSettingsModal
-                    settings={settings}
-                    updateSetting={updateSetting}
-                    updateNestedSetting={updateNestedSetting}
-                    onRunRecommendations={onRunRecommendations}
-                    onCancelRecommendations={onCancelRecommendations}
-                    onSavePreset={onSavePreset}
-                    onCopyFilterLink={onCopyFilterLink}
-                    loading={loading}
-                  />
-
-                  <PlayerProfileModal profile={playerProfile} />
+                  {actionModals}
                 </div>
               </Form>
             </div>

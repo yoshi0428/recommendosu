@@ -4,7 +4,7 @@
 :root {
   /* The score breakdown (RecommendationsPage.css) starts after this width. */
   --audio-preview-width: 480px;
-  --audio-preview-bg-color: rgb(33 37 41 / 92%);
+  --audio-preview-bg-color: rgb(33 37 41 / 96%);
   --audio-preview-border-color: #3a4048;
   --audio-preview-accent-color: #66ccff;
   --audio-preview-text-color: #f8f9fa;
@@ -23,7 +23,6 @@
   background-color: var(--audio-preview-bg-color);
   border: 1px solid var(--audio-preview-border-color);
   border-radius: 0.5rem;
-  backdrop-filter: blur(6px);
 }
 
 /* Plain icon buttons. The play button is only a larger, brighter icon. */
@@ -64,7 +63,6 @@
 .audio-preview-time {
   margin: 0 0.25rem;
   font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--audio-preview-secondary-color);
 }

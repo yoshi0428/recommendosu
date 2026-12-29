@@ -1,34 +1,87 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Button, Spinner } from "react-bootstrap";
 import { ArrowUp, MusicNoteList } from "react-bootstrap-icons";
-import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
-import { variantKeyOf } from "../../hooks/useRecommendationResults";
+
+import { useTimeout } from "../../hooks/useTimerMap";
 import type {
+  EntityId,
   FeedbackEventType,
   Recommendation,
-  VariantKey,
+  RecommendationRowList,
 } from "../../types/recommendation";
+import { variantKeyOf } from "../../utils/recommendation";
 import {
   computeProgrammaticScroll,
   computeRecenter,
   computeScrollbarShift,
+  computeVisibleRange,
   getDomTrackHeight,
+  isLargeScrollJump,
   MAX_DOM_SCROLL_HEIGHT,
-  SCROLLBAR_ZONE_PX,
 } from "../../utils/virtualScroll";
-import { previewKeyOf, useAudioPreview } from "./AudioPreview";
-import { MemoizedRecommendationRow } from "./RecommendationRow";
+import { useAudioPreview } from "./AudioPreview";
+import RecommendationRow from "./RecommendationRow";
+import VirtualScrollbar from "./VirtualScrollbar";
 
 const COMPACT_VIEWPORT_QUERY = "(max-width: 899.98px)";
-const DIRECT_INPUT_WINDOW_MS = 500;
+const PHONE_VIEWPORT_QUERY = "(max-width: 575.98px)";
+const OVERSCAN = 10;
+const DEFAULT_VIEWPORT_HEIGHT = 600;
+export const SCRUB_FETCH_DEBOUNCE_MS = 90;
 
-function readIsCompactViewport(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia(COMPACT_VIEWPORT_QUERY).matches
-  );
+// Exact fixed row heights matching RecommendationRow.css for O(1) virtualization.
+export const DESKTOP_ROW_HEIGHT = 67;
+export const TABLET_ROW_HEIGHT = 108;
+export const PHONE_ROW_HEIGHT = 122;
+
+type ViewportTier = "desktop" | "tablet" | "phone";
+
+const TIER_HEIGHTS: Record<ViewportTier, number> = {
+  desktop: DESKTOP_ROW_HEIGHT,
+  tablet: TABLET_ROW_HEIGHT,
+  phone: PHONE_ROW_HEIGHT,
+};
+
+function readViewportTier(): ViewportTier {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return "desktop";
+  }
+  if (window.matchMedia(PHONE_VIEWPORT_QUERY).matches) return "phone";
+  if (window.matchMedia(COMPACT_VIEWPORT_QUERY).matches) return "tablet";
+  return "desktop";
 }
+
+function subscribeViewportTier(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const compactMq = window.matchMedia(COMPACT_VIEWPORT_QUERY);
+  const phoneMq = window.matchMedia(PHONE_VIEWPORT_QUERY);
+  compactMq.addEventListener("change", onStoreChange);
+  phoneMq.addEventListener("change", onStoreChange);
+  return () => {
+    compactMq.removeEventListener("change", onStoreChange);
+    phoneMq.removeEventListener("change", onStoreChange);
+  };
+}
+
+const getDomMax = (
+  element: HTMLDivElement,
+  domTotalHeight: number,
+  viewportHeight: number
+): number =>
+  Math.max(
+    1,
+    (element.scrollHeight || domTotalHeight) -
+      (element.clientHeight || viewportHeight)
+  );
 
 const COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["Artist - Title", "52%"],
@@ -43,12 +96,16 @@ const COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["Combo", "6.5%"],
 ];
 
-// Exact height of a single-line desktop row (58px cover + 8px table-sm padding + 1px border),
-// so single-line rows measure delta === 0 and skip TanStack Virtual re-measurement work.
-const ROW_HEIGHT = 67;
+const TABLE_COLGROUP = (
+  <colgroup>
+    {COLUMNS.map(([column, width]) => (
+      <col key={column} style={{ width }} />
+    ))}
+  </colgroup>
+);
 
 export interface RecommendationBodyProps {
-  recommendations: Array<Recommendation | undefined>;
+  recommendations: RecommendationRowList;
   totalCount: number;
   onVisibleRangeChange: (startIndex: number, endIndex: number) => void;
   loading: boolean;
@@ -61,14 +118,14 @@ export interface RecommendationBodyProps {
   onDismiss?: (recommendation: Recommendation) => void;
   onFindSimilar?: (recommendation: Recommendation) => void;
   onRunRecommendations?: () => void;
-  dismissingIds?: Set<VariantKey>;
+  dismissingIds?: Set<EntityId>;
   emptyMessage?: string;
   listKey?: string;
 }
 
 /**
- * Virtualized recommendations table with lazy page loading, empty/loading states,
- * and automatic scroll reset when the active result list changes.
+ * O(1) virtualized recommendations table with compressed scroll track,
+ * custom proportional scrollbar rail, lazy page loading, and automatic scroll reset.
  */
 function RecommendationBody({
   recommendations,
@@ -85,14 +142,30 @@ function RecommendationBody({
   emptyMessage = "No recommendations yet. Apply some settings and run the recommender.",
   listKey = "",
 }: Readonly<RecommendationBodyProps>) {
+  const scrollAreaId = useId();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLTableElement | null>(null);
   const bodyTableRef = useRef<HTMLTableElement | null>(null);
+
   const scrollShiftRef = useRef(0);
-  const firstRowStartRef = useRef(0);
-  const [showBackToTop, setShowBackToTop] = useState(false);
-  const [isCompactViewport, setIsCompactViewport] = useState(
-    readIsCompactViewport
+  const prevDomScrollTopRef = useRef(0);
+  const isScrubbingRef = useRef(false);
+  const latestRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const { schedule: scheduleRangeNotify, clear: clearRangeNotify } = useTimeout();
+
+  const [scrollState, setScrollState] = useState({
+    virtualOffset: 0,
+    scrollShift: 0,
+    listKey,
+  });
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const viewportTier = useSyncExternalStore<ViewportTier>(
+    subscribeViewportTier,
+    readViewportTier,
+    () => "desktop"
   );
+
   const {
     activeKey,
     loadingKey,
@@ -101,224 +174,213 @@ function RecommendationBody({
     togglePreview,
   } = useAudioPreview();
 
+  const rowHeight = TIER_HEIGHTS[viewportTier];
+  const virtualTotalHeight = totalCount * rowHeight;
+  const domTotalHeight = getDomTrackHeight(virtualTotalHeight);
+  const visibleContentHeight = Math.max(1, viewportHeight - headerHeight);
+  const maxVirtualScroll = Math.max(0, virtualTotalHeight - visibleContentHeight);
+  const maxDomScroll = Math.max(0, domTotalHeight - visibleContentHeight);
+
+  // Observe only the single scroll container & sticky header (O(1)).
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+
+    const syncMetrics = () => {
+      setViewportHeight(scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT);
+      const hdr = headerRef.current;
+      setHeaderHeight(
+        hdr && getComputedStyle(hdr).display !== "none" ? hdr.offsetHeight : 0
+      );
+    };
+    syncMetrics();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncMetrics);
+    observer.observe(scroller);
+    if (headerRef.current) observer.observe(headerRef.current);
+    return () => observer.disconnect();
+  }, [loading, totalCount, viewportTier]);
+
+  // Reset DOM scrollTop and imperative refs whenever listKey or loading changes.
+  useEffect(() => {
+    if (loading) return;
+    scrollShiftRef.current = 0;
+    prevDomScrollTopRef.current = 0;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [listKey, loading]);
+
+  // Synchronously updates GPU transform and DOM scrollTop in the same frame so
+  // programmatic jumps and compressed-track recentering never flash or judder.
+  const applyDomScroll = useCallback(
+    (
+      element: HTMLDivElement,
+      targetVirtual: number,
+      domScrollTop: number,
+      scrollShift: number
+    ) => {
+      scrollShiftRef.current = scrollShift;
+      prevDomScrollTopRef.current = domScrollTop;
+      if (bodyTableRef.current) {
+        const range = computeVisibleRange(
+          targetVirtual,
+          visibleContentHeight,
+          totalCount,
+          rowHeight,
+          OVERSCAN
+        );
+        const firstStart = range ? range.startIndex * rowHeight : 0;
+        bodyTableRef.current.style.transform = `translate3d(0, ${firstStart - scrollShift}px, 0)`;
+      }
+      element.scrollTop = domScrollTop;
+      setScrollState({ virtualOffset: targetVirtual, scrollShift, listKey });
+    },
+    [listKey, rowHeight, totalCount, visibleContentHeight]
+  );
+
+  const scrollToVirtualOffset = useCallback(
+    (targetVirtual: number) => {
+      const element = scrollRef.current;
+      const clampedTarget = Math.max(0, Math.min(maxVirtualScroll, targetVirtual));
+      if (!element) {
+        scrollShiftRef.current = 0;
+        prevDomScrollTopRef.current = 0;
+        setScrollState({ virtualOffset: clampedTarget, scrollShift: 0, listKey });
+        return;
+      }
+
+      const domMax = getDomMax(element, domTotalHeight, viewportHeight);
+      const next = computeProgrammaticScroll(
+        clampedTarget,
+        scrollShiftRef.current,
+        domMax,
+        Math.max(1, maxVirtualScroll)
+      );
+      applyDomScroll(element, clampedTarget, next.domScrollTop, next.scrollShift);
+    },
+    [applyDomScroll, domTotalHeight, listKey, maxVirtualScroll, viewportHeight]
+  );
+
+  const handleScroll = useCallback(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+
+    const domScrollTop = element.scrollTop;
+    if (virtualTotalHeight <= MAX_DOM_SCROLL_HEIGHT) {
+      scrollShiftRef.current = 0;
+      prevDomScrollTopRef.current = domScrollTop;
+      setScrollState({
+        virtualOffset: Math.min(maxVirtualScroll, domScrollTop),
+        scrollShift: 0,
+        listKey,
+      });
       return;
     }
-    const mediaQuery = window.matchMedia(COMPACT_VIEWPORT_QUERY);
-    const onChange = (event: MediaQueryListEvent) => {
-      setIsCompactViewport(event.matches);
-    };
-    mediaQuery.addEventListener("change", onChange);
-    return () => mediaQuery.removeEventListener("change", onChange);
-  }, []);
 
-  const observeCompressedOffset = useCallback(
-    (
-      instance: Virtualizer<HTMLDivElement, Element>,
-      cb: (offset: number, isScrolling: boolean) => void
-    ) => {
-      const element = instance.scrollElement;
-      if (!element) {
-        return;
-      }
+    const domMax = getDomMax(element, domTotalHeight, viewportHeight);
+    const virtMax = Math.max(1, maxVirtualScroll);
+    const domDelta = Math.abs(domScrollTop - prevDomScrollTopRef.current);
 
-      let prevDomScrollTop = element.scrollTop;
-      let isScrollbarDrag = false;
-      let lastDirectInputMs = 0;
-      let scrollEndTimer: ReturnType<typeof setTimeout> | null = null;
+    if (isLargeScrollJump(domDelta, element.clientHeight || viewportHeight)) {
+      const nextShift = computeScrollbarShift(domScrollTop, domMax, virtMax);
+      scrollShiftRef.current = nextShift;
+      prevDomScrollTopRef.current = domScrollTop;
+      setScrollState({
+        virtualOffset: Math.min(virtMax, domScrollTop + nextShift),
+        scrollShift: nextShift,
+        listKey,
+      });
+      return;
+    }
 
-      const markDirectInput = () => {
-        isScrollbarDrag = false;
-        lastDirectInputMs = performance.now();
-      };
-
-      const onPointerDown = (e: PointerEvent) => {
-        const rect = element.getBoundingClientRect();
-        const scrollbarZone = Math.max(
-          element.offsetWidth - element.clientWidth,
-          SCROLLBAR_ZONE_PX
-        );
-        if (e.clientX - rect.left >= element.offsetWidth - scrollbarZone) {
-          isScrollbarDrag = true;
-          lastDirectInputMs = 0;
-        }
-      };
-
-      const onPointerUp = () => {
-        isScrollbarDrag = false;
-      };
-
-      const readVirtualOffset = (): number => {
-        const virtualTotalHeight = instance.getTotalSize();
-        const domTotalHeight = getDomTrackHeight(virtualTotalHeight);
-        const domScrollTop = element.scrollTop;
-
-        if (virtualTotalHeight <= MAX_DOM_SCROLL_HEIGHT) {
-          scrollShiftRef.current = 0;
-          prevDomScrollTop = domScrollTop;
-          return domScrollTop;
-        }
-
-        const viewportHeight = element.clientHeight || 1;
-        const maxDomScroll = Math.max(1, domTotalHeight - viewportHeight);
-        const maxVirtualScroll = Math.max(1, virtualTotalHeight - viewportHeight);
-        const domDelta = Math.abs(domScrollTop - prevDomScrollTop);
-        const isDirectInput =
-          !isScrollbarDrag &&
-          performance.now() - lastDirectInputMs < DIRECT_INPUT_WINDOW_MS;
-        const isLargeJump =
-          !isDirectInput && domDelta > Math.max(viewportHeight, 1500);
-
-        if (isScrollbarDrag || isLargeJump) {
-          scrollShiftRef.current = computeScrollbarShift(
-            domScrollTop,
-            maxDomScroll,
-            maxVirtualScroll
-          );
-          prevDomScrollTop = domScrollTop;
-          return domScrollTop + scrollShiftRef.current;
-        }
-
-        const virtualOffset = Math.max(
-          0,
-          Math.min(maxVirtualScroll, domScrollTop + scrollShiftRef.current)
-        );
-        const recentered = computeRecenter(
-          virtualOffset,
-          domScrollTop,
-          scrollShiftRef.current,
-          maxDomScroll,
-          maxVirtualScroll
-        );
-
-        if (recentered) {
-          scrollShiftRef.current = recentered.scrollShift;
-          prevDomScrollTop = recentered.domScrollTop;
-          // Update the DOM transform synchronously in the same turn as scrollTop
-          // so re-centering paints cleanly without a single-frame jump.
-          if (bodyTableRef.current) {
-            const syncTop = firstRowStartRef.current - recentered.scrollShift;
-            bodyTableRef.current.style.transform = `translate3d(0, ${syncTop}px, 0)`;
-          }
-          element.scrollTop = recentered.domScrollTop;
-          return recentered.domScrollTop + recentered.scrollShift;
-        }
-
-        prevDomScrollTop = domScrollTop;
-        return virtualOffset;
-      };
-
-      const onScroll = () => {
-        const offset = readVirtualOffset();
-        if (scrollEndTimer !== null) {
-          clearTimeout(scrollEndTimer);
-        }
-        scrollEndTimer = setTimeout(() => {
-          scrollEndTimer = null;
-          cb(readVirtualOffset(), false);
-        }, instance.options.isScrollingResetDelay);
-        cb(offset, true);
-      };
-
-      element.addEventListener("scroll", onScroll, { passive: true });
-      element.addEventListener("wheel", markDirectInput, { passive: true });
-      element.addEventListener("touchstart", markDirectInput, { passive: true });
-      element.addEventListener("touchmove", markDirectInput, { passive: true });
-      element.addEventListener("keydown", markDirectInput, { passive: true });
-      element.addEventListener("pointerdown", onPointerDown, { passive: true });
-      window.addEventListener("pointerup", onPointerUp, { passive: true });
-
-      return () => {
-        element.removeEventListener("scroll", onScroll);
-        element.removeEventListener("wheel", markDirectInput);
-        element.removeEventListener("touchstart", markDirectInput);
-        element.removeEventListener("touchmove", markDirectInput);
-        element.removeEventListener("keydown", markDirectInput);
-        element.removeEventListener("pointerdown", onPointerDown);
-        window.removeEventListener("pointerup", onPointerUp);
-        if (scrollEndTimer !== null) {
-          clearTimeout(scrollEndTimer);
-        }
-      };
-    },
-    []
-  );
-
-  const compressedElementScroll = useCallback(
-    (
-      offset: number,
-      { adjustments = 0, behavior }: { adjustments?: number; behavior?: ScrollBehavior },
-      instance: Virtualizer<HTMLDivElement, Element>
-    ) => {
-      const element = instance.scrollElement;
-      if (!element) {
-        return;
-      }
-      const virtualTotalHeight = instance.getTotalSize();
-      const domTotalHeight = getDomTrackHeight(virtualTotalHeight);
-      const viewportHeight = element.clientHeight || 1;
-      const maxDomScroll = Math.max(1, domTotalHeight - viewportHeight);
-      const maxVirtualScroll = Math.max(1, virtualTotalHeight - viewportHeight);
-
-      const next = computeProgrammaticScroll(
-        offset + adjustments,
-        scrollShiftRef.current,
-        maxDomScroll,
-        maxVirtualScroll
+    const nextVirtual = Math.max(
+      0,
+      Math.min(virtMax, domScrollTop + scrollShiftRef.current)
+    );
+    const recentered = computeRecenter(
+      nextVirtual,
+      domScrollTop,
+      scrollShiftRef.current,
+      domMax,
+      virtMax
+    );
+    if (recentered) {
+      applyDomScroll(
+        element,
+        recentered.domScrollTop + recentered.scrollShift,
+        recentered.domScrollTop,
+        recentered.scrollShift
       );
-      scrollShiftRef.current = next.scrollShift;
-      element.scrollTo?.({ top: next.domScrollTop, behavior });
-    },
-    []
+      return;
+    }
+
+    prevDomScrollTopRef.current = domScrollTop;
+    setScrollState({
+      virtualOffset: nextVirtual,
+      scrollShift: scrollShiftRef.current,
+      listKey,
+    });
+  }, [
+    applyDomScroll,
+    domTotalHeight,
+    listKey,
+    maxVirtualScroll,
+    viewportHeight,
+    virtualTotalHeight,
+  ]);
+
+  const activeVirtualOffset =
+    scrollState.listKey === listKey ? scrollState.virtualOffset : 0;
+  const activeScrollShift =
+    scrollState.listKey === listKey ? scrollState.scrollShift : 0;
+  const clampedVirtualOffset = Math.min(activeVirtualOffset, maxVirtualScroll);
+  const visibleRange = computeVisibleRange(
+    clampedVirtualOffset,
+    visibleContentHeight,
+    totalCount,
+    rowHeight,
+    OVERSCAN
   );
+  const firstIndex = visibleRange?.startIndex;
+  const lastIndex = visibleRange?.endIndex;
 
-  // The React Compiler cannot optimize TanStack Virtual. This project does not
-  // use the React Compiler, so the warning does not apply.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const rowVirtualizer = useVirtualizer({
-    count: totalCount,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 10,
-    useFlushSync: false,
-    observeElementOffset: observeCompressedOffset,
-    scrollToFn: compressedElementScroll,
-  });
-
-  const measureRow = useCallback(
-    (node: HTMLTableRowElement | null) => {
-      rowVirtualizer.measureElement(node);
-    },
-    [rowVirtualizer]
-  );
-
-  useEffect(() => {
-    rowVirtualizer.measure();
-  }, [rowVirtualizer, totalCount, isCompactViewport]);
-
-  useEffect(() => {
-    if (!loading) {
-      scrollShiftRef.current = 0;
-      rowVirtualizer.scrollToOffset?.(0);
-      if (scrollRef.current) {
-        scrollRef.current.scrollTop = 0;
+  const handleScrubStateChange = useCallback(
+    (scrubbing: boolean) => {
+      isScrubbingRef.current = scrubbing;
+      if (!scrubbing) {
+        clearRangeNotify();
+        const latest = latestRangeRef.current;
+        if (latest) onVisibleRangeChange(latest.start, latest.end);
       }
-    }
-  }, [listKey, loading, rowVirtualizer]);
+    },
+    [clearRangeNotify, onVisibleRangeChange]
+  );
 
-  const virtualRows = rowVirtualizer.getVirtualItems();
-  const firstRow = virtualRows[0];
-  const lastRow = virtualRows.at(-1);
-  const firstIndex = firstRow?.index;
-  const lastIndex = lastRow?.index;
-
-  // When rows after the first page scroll into view, fetch them from the server.
+  // Debounce visible-range fetches briefly while dragging the VirtualScrollbar thumb.
   useEffect(() => {
-    if (firstIndex !== undefined && lastIndex !== undefined) {
-      onVisibleRangeChange(firstIndex, lastIndex);
+    if (firstIndex === undefined || lastIndex === undefined) {
+      latestRangeRef.current = null;
+      clearRangeNotify();
+      return;
     }
-  }, [firstIndex, lastIndex, onVisibleRangeChange]);
+    latestRangeRef.current = { start: firstIndex, end: lastIndex };
+    if (isScrubbingRef.current) {
+      scheduleRangeNotify(
+        () => onVisibleRangeChange(firstIndex, lastIndex),
+        SCRUB_FETCH_DEBOUNCE_MS
+      );
+      return;
+    }
+    clearRangeNotify();
+    onVisibleRangeChange(firstIndex, lastIndex);
+  }, [
+    firstIndex,
+    lastIndex,
+    listKey,
+    onVisibleRangeChange,
+    scheduleRangeNotify,
+    clearRangeNotify,
+  ]);
 
   if (loading) {
     return (
@@ -357,44 +419,35 @@ function RecommendationBody({
     );
   }
 
-  const virtualTotalHeight = rowVirtualizer.getTotalSize();
-  const domTotalHeight = getDomTrackHeight(virtualTotalHeight);
-  const maxShift = Math.max(0, virtualTotalHeight - domTotalHeight);
+  const maxShift = Math.max(0, maxVirtualScroll - maxDomScroll);
   const effectiveShift =
     virtualTotalHeight <= MAX_DOM_SCROLL_HEIGHT
       ? 0
-      : Math.min(scrollShiftRef.current, maxShift);
-  const firstRowStart = firstRow?.start ?? 0;
-  firstRowStartRef.current = firstRowStart;
-  const topOffset = firstRowStart - effectiveShift;
-  // On desktop (>= 900px), rows have a fixed 67px height so skipping ResizeObserver
-  // measurement avoids per-row array copies and scrollTop write-backs during scrolling.
-  const activeMeasureRef = isCompactViewport ? measureRow : undefined;
+      : Math.min(activeScrollShift, maxShift);
+  const topOffset = (firstIndex ?? 0) * rowHeight - effectiveShift;
+  const showBackToTop = clampedVirtualOffset > 900;
+
+  const renderedIndices: number[] = [];
+  if (firstIndex !== undefined && lastIndex !== undefined) {
+    for (let i = firstIndex; i <= lastIndex; i++) {
+      renderedIndices.push(i);
+    }
+  }
 
   return (
     <div className="recommendation-body-wrap flex-grow-1 position-relative d-flex flex-column">
       <div
+        id={scrollAreaId}
         ref={scrollRef}
-        className="recommendation-scroll flex-grow-1 position-relative"
-        // minHeight: 0 overrides flex items' default min-height: auto so the container
-        // can shrink and scroll inside the viewport; extra bottom padding clears the audio bar.
+        className="recommendation-scroll scrollbar-hidden flex-grow-1 position-relative"
         style={{ minHeight: 0, paddingBottom: playerOpen ? "5rem" : 0 }}
-        onScroll={(e) => {
-          const next = e.currentTarget.scrollTop + scrollShiftRef.current > 900;
-          if (next !== showBackToTop) {
-            setShowBackToTop(next);
-          }
-        }}
+        onScroll={handleScroll}
       >
-        {/* Separate sticky header table sharing the exact colgroup widths so the
-            virtualized body table can move via GPU translate3d inside a capped-height
-            track (preventing float32 scroll judder and browser max-height clamping). */}
-        <table className="recommendation-table recommendation-header-table table table-sm align-middle mb-0 sticky-top bg-body">
-          <colgroup>
-            {COLUMNS.map(([column, width]) => (
-              <col key={column} style={{ width }} />
-            ))}
-          </colgroup>
+        <table
+          ref={headerRef}
+          className="recommendation-table recommendation-header-table table table-sm align-middle mb-0 sticky-top bg-body"
+        >
+          {TABLE_COLGROUP}
           <thead>
             <tr>
               {COLUMNS.map(([column]) => (
@@ -415,27 +468,23 @@ function RecommendationBody({
             className="recommendation-table recommendation-body-table table table-hover table-sm align-middle mb-0"
             style={{ transform: `translate3d(0, ${topOffset}px, 0)` }}
           >
-            <colgroup>
-              {COLUMNS.map(([column, width]) => (
-                <col key={column} style={{ width }} />
-              ))}
-            </colgroup>
+            {TABLE_COLGROUP}
 
             <tbody>
-              {virtualRows.map((virtualRow) => {
-                const recommendation = recommendations[virtualRow.index];
+              {renderedIndices.map((rowIndex) => {
+                const recommendation = recommendations.get(rowIndex);
 
                 if (recommendation === undefined) {
                   return (
                     <tr
-                      key={`loading-${virtualRow.index}`}
-                      data-index={virtualRow.index}
-                      ref={activeMeasureRef}
+                      key={`loading-${rowIndex}`}
+                      data-index={rowIndex}
+                      className="recommendation-row"
                     >
                       <td
                         colSpan={COLUMNS.length}
                         className="text-center text-muted"
-                        style={{ height: `${ROW_HEIGHT}px` }}
+                        style={{ height: `${rowHeight}px` }}
                       >
                         Loading...
                       </td>
@@ -444,17 +493,20 @@ function RecommendationBody({
                 }
 
                 const variantKey = variantKeyOf(recommendation);
-                const previewKey = previewKeyOf(recommendation);
                 const isPlaying =
-                  previewKey !== undefined &&
-                  activeKey === previewKey &&
+                  variantKey !== undefined &&
+                  activeKey === variantKey &&
                   previewPlaying;
                 const isLoading =
-                  previewKey !== undefined && loadingKey === previewKey;
+                  variantKey !== undefined && loadingKey === variantKey;
                 return (
-                  <MemoizedRecommendationRow
-                    key={variantKey ?? virtualRow.index}
+                  <RecommendationRow
+                    key={variantKey ?? rowIndex}
                     recommendation={recommendation}
+                    rowIndex={rowIndex}
+                    isPlaying={isPlaying}
+                    isLoading={isLoading}
+                    onTogglePreview={togglePreview}
                     onSelectRecommendation={onSelectRecommendation}
                     onFeedback={onFeedback}
                     onDirectOpen={onDirectOpen}
@@ -464,11 +516,6 @@ function RecommendationBody({
                       variantKey !== undefined &&
                       (dismissingIds?.has(variantKey) ?? false)
                     }
-                    isPlaying={isPlaying}
-                    isLoading={isLoading}
-                    onTogglePreview={togglePreview}
-                    rowIndex={virtualRow.index}
-                    measureRef={activeMeasureRef}
                   />
                 );
               })}
@@ -476,6 +523,18 @@ function RecommendationBody({
           </table>
         </div>
       </div>
+
+      <VirtualScrollbar
+        controlsId={scrollAreaId}
+        virtualOffset={clampedVirtualOffset}
+        viewportHeight={visibleContentHeight}
+        virtualTotalHeight={virtualTotalHeight}
+        totalCount={totalCount}
+        rowHeight={rowHeight}
+        topInsetPx={headerHeight}
+        onScrollToOffset={scrollToVirtualOffset}
+        onScrubStateChange={handleScrubStateChange}
+      />
 
       {showBackToTop && (
         <Button
@@ -485,14 +544,7 @@ function RecommendationBody({
           className="recommendation-scroll-top-btn border border-secondary-subtle shadow-sm d-inline-flex align-items-center gap-1"
           aria-label="Back to top"
           title="Back to top"
-          onClick={() => {
-            scrollShiftRef.current = 0;
-            rowVirtualizer.scrollToOffset?.(0);
-            if (scrollRef.current) {
-              scrollRef.current.scrollTop = 0;
-            }
-            setShowBackToTop(false);
-          }}
+          onClick={() => scrollToVirtualOffset(0)}
         >
           <ArrowUp size={13} aria-hidden="true" />
           <span>Top</span>

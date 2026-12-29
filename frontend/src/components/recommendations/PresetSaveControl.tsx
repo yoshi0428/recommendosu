@@ -2,18 +2,21 @@ import {
   type CSSProperties,
   type ReactNode,
   type SyntheticEvent,
-  useEffect,
-  useRef,
+  useCallback,
   useState,
 } from "react";
 import { Button, Form } from "react-bootstrap";
 import { Check2, X } from "react-bootstrap-icons";
 
 import type { SavePresetResult } from "../../hooks/useFilterPresets";
+import { useTimeout } from "../../hooks/useTimerMap";
 import {
   MAX_PRESET_NAME_LENGTH,
   normalizePresetName,
-} from "../../utils/filterPresets";
+} from "../../utils/filters";
+import "./RecommendationToolbar.css";
+
+const SAVED_NOTICE_DURATION_MS = 2000;
 
 export interface PresetSaveControlProps {
   onSave: (name: string) => SavePresetResult | { ok: boolean } | void;
@@ -42,7 +45,7 @@ function PresetSaveControl({
   triggerClassName = "",
   inputAriaLabel = "Preset name",
   cancelAriaLabel = "Cancel saving preset",
-  inputClassName = "filter-preset-name-input",
+  inputClassName = "preset-save-input",
   inputStyle,
   stopEscapePropagation = false,
   showSavedNotice = false,
@@ -50,21 +53,11 @@ function PresetSaveControl({
   const [saving, setSaving] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const { schedule: scheduleNoticeClear } = useTimeout();
 
-  useEffect(() => {
-    if (saving) {
-      inputRef.current?.focus();
-    }
-  }, [saving]);
-
-  useEffect(() => {
-    if (!savedNotice) {
-      return;
-    }
-    const timer = setTimeout(() => setSavedNotice(""), 2000);
-    return () => clearTimeout(timer);
-  }, [savedNotice]);
+  const focusOnMount = useCallback((node: HTMLInputElement | null) => {
+    node?.focus();
+  }, []);
 
   const trimmedName = normalizePresetName(draftName);
 
@@ -84,6 +77,7 @@ function PresetSaveControl({
       handleCancel();
       if (showSavedNotice) {
         setSavedNotice(`Saved "${trimmedName}"`);
+        scheduleNoticeClear(() => setSavedNotice(""), SAVED_NOTICE_DURATION_MS);
       }
     }
   };
@@ -96,7 +90,7 @@ function PresetSaveControl({
           className="filter-preset-save-form d-flex align-items-center gap-1"
         >
           <Form.Control
-            ref={inputRef}
+            ref={focusOnMount}
             type="text"
             size="sm"
             value={draftName}
@@ -131,7 +125,7 @@ function PresetSaveControl({
             variant="outline-secondary"
             aria-label={cancelAriaLabel}
             onClick={handleCancel}
-            className="filter-preset-cancel-btn d-inline-flex align-items-center justify-content-center"
+            className="preset-save-cancel-btn d-inline-flex align-items-center justify-content-center"
           >
             <X aria-hidden="true" />
           </Button>

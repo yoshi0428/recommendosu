@@ -22,11 +22,45 @@ function wellKnown404Plugin() {
   };
 }
 
+function vendorManualChunks(id) {
+  const normalized = id.replaceAll("\\", "/");
+  if (!normalized.includes("/node_modules/")) {
+    return undefined;
+  }
+  if (
+    normalized.includes("/node_modules/react/") ||
+    normalized.includes("/node_modules/react-dom/") ||
+    normalized.includes("/node_modules/scheduler/")
+  ) {
+    return "vendor-react";
+  }
+  if (
+    normalized.includes("/node_modules/react-router-dom/") ||
+    normalized.includes("/node_modules/react-router/")
+  ) {
+    return "vendor-router";
+  }
+  if (
+    normalized.includes("/node_modules/@tanstack/react-query/") ||
+    normalized.includes("/node_modules/@tanstack/query-core/")
+  ) {
+    return "vendor-query";
+  }
+  return undefined;
+}
+
 export default defineConfig({
   // Always treat frontend/ as the project root, even when Vitest is started
   // from the repo root (e.g. by the editor's Vitest extension).
   root: import.meta.dirname,
   plugins: [react(), wellKnown404Plugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: vendorManualChunks,
+      },
+    },
+  },
   server: {
     host: "0.0.0.0",
     port: 5173,

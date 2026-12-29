@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   deleteRemotePreset,
@@ -18,7 +18,8 @@ import {
   loadFilterPresets,
   normalizePresetName,
   saveFilterPresets,
-} from "../utils/filterPresets";
+} from "../utils/filters";
+import { readStorage, writeStorage } from "../utils/storage";
 
 const DEFAULT_FILTERS = createDefaultFilters();
 const PRESETS_SYNCED_KEY = "recommendosu.filterPresets.synced.v1";
@@ -37,8 +38,22 @@ export interface UseFilterPresetsResult {
   deletePreset: (id: string) => void;
 }
 
+function migrateLocalPresetsOnce(): void {
+  if (readStorage(PRESETS_SYNCED_KEY, "local", "1") === "1") return;
+  const localCustom = loadFilterPresets().filter(
+    (p) => !p.id.startsWith("starter-")
+  );
+  if (localCustom.length > 0) {
+    void Promise.allSettled(
+      localCustom.map((p) => saveRemotePreset(p.name, p.filters))
+    );
+  }
+  writeStorage(PRESETS_SYNCED_KEY, "1");
+}
+
 /**
- * Manages user-saved recommendation filter presets persisted in `localStorage`.
+ * Manages user-saved recommendation filter presets persisted in `localStorage`
+ * and synchronized with the backend.
  */
 export function useFilterPresets(
   currentSettings: RecommendationSettings
@@ -46,51 +61,31 @@ export function useFilterPresets(
   const [presets, setPresets] = useState<FilterPreset[]>(() =>
     loadFilterPresets()
   );
+  const presetsRef = useRef(presets);
 
-  // Sync presets with the backend (shared across devices & linked Discord accounts).
+  const commitPresets = useCallback((next: FilterPreset[]) => {
+    presetsRef.current = next;
+    setPresets(next);
+    saveFilterPresets(next);
+  }, []);
+
   useEffect(() => {
     let active = true;
-    if (typeof listRemotePresets !== "function") {
-      return;
-    }
     listRemotePresets()
       .then((remote) => {
-        if (!active || !Array.isArray(remote)) {
-          return;
-        }
+        if (!active || !Array.isArray(remote)) return;
         if (remote.length > 0) {
-          const mapped: FilterPreset[] = remote.map((r) => ({
-            id: `remote-${r.name.toLowerCase()}`,
-            name: r.name,
-            createdAt: r.created_at,
-            filters: extractPresetFilters(r.settings),
-          }));
-          setPresets(mapped);
-          saveFilterPresets(mapped);
+          commitPresets(
+            remote.map((r) => ({
+              id: `remote-${r.name.toLowerCase()}`,
+              name: r.name,
+              createdAt: r.created_at,
+              filters: extractPresetFilters(r.settings),
+            }))
+          );
           return;
         }
-        // One-time silent migration of custom local presets when server has none.
-        let alreadySynced: boolean;
-        try {
-          alreadySynced = localStorage.getItem(PRESETS_SYNCED_KEY) === "1";
-        } catch {
-          alreadySynced = true;
-        }
-        if (!alreadySynced) {
-          const localCustom = loadFilterPresets().filter(
-            (p) => !p.id.startsWith("starter-")
-          );
-          if (localCustom.length > 0 && typeof saveRemotePreset === "function") {
-            void Promise.allSettled(
-              localCustom.map((p) => saveRemotePreset(p.name, p.filters))
-            );
-          }
-          try {
-            localStorage.setItem(PRESETS_SYNCED_KEY, "1");
-          } catch {
-            // Ignore storage errors.
-          }
-        }
+        migrateLocalPresetsOnce();
       })
       .catch(() => {
         // Offline, unauthenticated, or unit-test harness: stay on localStorage cache.
@@ -98,7 +93,7 @@ export function useFilterPresets(
     return () => {
       active = false;
     };
-  }, []);
+  }, [commitPresets]);
 
   const savePreset = useCallback(
     (
@@ -106,87 +101,52 @@ export function useFilterPresets(
       settings: Partial<RecommendationFilters> | RecommendationSettings = currentSettings
     ): SavePresetResult => {
       const name = normalizePresetName(rawName);
-      if (!name) {
-        return { ok: false, reason: "empty" };
-      }
+      if (!name) return { ok: false, reason: "empty" };
 
       const filters = extractPresetFilters(settings);
-      let savedPreset: FilterPreset | null = null;
-      let overwritten = false;
+      const prev = presetsRef.current;
+      const lower = name.toLowerCase();
+      const existingIndex = prev.findIndex((p) => p.name.toLowerCase() === lower);
 
-      setPresets((prev) => {
-        const lower = name.toLowerCase();
-        const existingIndex = prev.findIndex(
-          (p) => p.name.toLowerCase() === lower
-        );
-
-        let next: FilterPreset[];
-        if (existingIndex >= 0) {
-          overwritten = true;
-          const updated: FilterPreset = {
-            ...prev[existingIndex],
-            name,
-            filters,
-          };
-          savedPreset = updated;
-          next = prev.map((p, idx) => (idx === existingIndex ? updated : p));
-        } else {
-          const created: FilterPreset = {
+      const overwritten = existingIndex >= 0;
+      const savedPreset: FilterPreset = overwritten
+        ? { ...prev[existingIndex], name, filters }
+        : {
             id: `preset-${crypto.randomUUID()}`,
             name,
             createdAt: new Date().toISOString(),
             filters,
           };
-          savedPreset = created;
-          next = [...prev, created];
-        }
+      const next = overwritten
+        ? prev.map((p, idx) => (idx === existingIndex ? savedPreset : p))
+        : [...prev, savedPreset];
 
-        saveFilterPresets(next);
-        return next;
-      });
-
-      if (typeof saveRemotePreset === "function") {
-        void saveRemotePreset(name, filters).catch(() => {
-          // Local cache already saved; ignore transient sync errors.
-        });
-      }
-
+      commitPresets(next);
+      void saveRemotePreset(name, filters).catch(() => {});
       return { ok: true, preset: savedPreset, overwritten };
     },
-    [currentSettings]
+    [currentSettings, commitPresets]
   );
 
-  const deletePreset = useCallback((id: string) => {
-    let deletedName: string | null = null;
-    setPresets((prev) => {
+  const deletePreset = useCallback(
+    (id: string) => {
+      const prev = presetsRef.current;
       const found = prev.find((preset) => preset.id === id);
-      deletedName = found?.name ?? null;
-      const next = prev.filter((preset) => preset.id !== id);
-      saveFilterPresets(next);
-      return next;
-    });
-    if (deletedName && typeof deleteRemotePreset === "function") {
-      void deleteRemotePreset(deletedName).catch(() => {
-        // Ignore transient sync errors.
-      });
-    }
-  }, []);
+      commitPresets(prev.filter((preset) => preset.id !== id));
+      if (found) void deleteRemotePreset(found.name).catch(() => {});
+    },
+    [commitPresets]
+  );
 
   const activePresetId = useMemo(() => {
     if (areFiltersEqual(currentSettings, DEFAULT_FILTERS)) {
       return DEFAULT_PRESET_ID;
     }
-
-    const match = presets.find((preset) =>
-      areFiltersEqual(currentSettings, preset.filters)
+    return (
+      presets.find((preset) => areFiltersEqual(currentSettings, preset.filters))
+        ?.id ?? null
     );
-    return match ? match.id : null;
   }, [presets, currentSettings]);
 
-  return {
-    presets,
-    activePresetId,
-    savePreset,
-    deletePreset,
-  };
+  return { presets, activePresetId, savePreset, deletePreset };
 }

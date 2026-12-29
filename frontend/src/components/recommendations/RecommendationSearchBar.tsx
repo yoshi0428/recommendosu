@@ -2,7 +2,7 @@ import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { Form, Spinner } from "react-bootstrap";
 import { Search, X } from "react-bootstrap-icons";
 
-import "./RecommendationSearchBar.css";
+import "./RecommendationToolbar.css";
 
 export interface RecommendationSearchBarProps {
   disabled?: boolean;
@@ -105,7 +105,7 @@ function RecommendationSearchBar({
           )}
         </div>
 
-        <span className="recommendation-search-count small text-body-secondary text-nowrap">
+        <span className="recommendation-search-count tabular-nums small text-body-secondary text-nowrap">
           {countText}
         </span>
       </div>

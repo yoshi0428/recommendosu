@@ -3,47 +3,48 @@ import { Button, Modal, Nav, Tab } from "react-bootstrap";
 import { BookmarkPlus, Check2, Link45deg } from "react-bootstrap-icons";
 
 import type { SavePresetResult } from "../../hooks/useFilterPresets";
+import { useTimeout } from "../../hooks/useTimerMap";
 import type {
   RecommendationSettings,
-  UpdateNestedSettingFn,
   UpdateSettingFn,
 } from "../../types/recommendation";
 import BasicOptions from "../BasicOptions";
+import StatusOptions from "../StatusOptions";
 import ModOptions from "../ModOptions";
 import CandidateFilters from "../CandidateFilters";
-import DifficultyProfile from "../DifficultyProfile";
-import ScoringOptions from "../ScoringOptions";
+import TuningOptions from "../TuningOptions";
 import PresetSaveControl from "./PresetSaveControl";
-import "./RecommendationSettingsModal.css";
+import "../SettingsModal.css";
 
 export interface RecommendationSettingsModalProps {
   settings: RecommendationSettings;
   updateSetting: UpdateSettingFn;
-  updateNestedSetting: UpdateNestedSettingFn;
   onRunRecommendations: () => void | Promise<void>;
   onCancelRecommendations?: () => void | Promise<void>;
   onSavePreset?: (name: string) => SavePresetResult;
   onCopyFilterLink?: () => void;
+  catalogSyncedAt?: string | null;
   loading: boolean;
 }
 
 /**
  * Trigger button and modal dialog containing all advanced recommendation settings
- * (basic options, mod filters, candidate bounds, difficulty profile, and scoring weights).
+ * (basic options, map status filters, mod filters, candidate bounds, difficulty profile, and scoring weights).
  */
 function RecommendationSettingsModal({
   settings,
   updateSetting,
-  updateNestedSetting,
   onRunRecommendations,
   onCancelRecommendations,
   onSavePreset,
   onCopyFilterLink,
+  catalogSyncedAt,
   loading,
 }: Readonly<RecommendationSettingsModalProps>) {
   const [show, setShow] = useState(false);
   const [activeTab, setActiveTab] = useState<"filters" | "tuning">("filters");
   const [copiedLink, setCopiedLink] = useState(false);
+  const { schedule: scheduleCopiedReset } = useTimeout();
 
   const handleClose = () => {
     setShow(false);
@@ -108,6 +109,12 @@ function RecommendationSettingsModal({
                   updateSetting={updateSetting}
                 />
 
+                <StatusOptions
+                  settings={settings}
+                  updateSetting={updateSetting}
+                  catalogSyncedAt={catalogSyncedAt}
+                />
+
                 <ModOptions settings={settings} updateSetting={updateSetting} />
 
                 <CandidateFilters
@@ -117,12 +124,7 @@ function RecommendationSettingsModal({
               </Tab.Pane>
 
               <Tab.Pane eventKey="tuning">
-                <DifficultyProfile
-                  settings={settings}
-                  updateNestedSetting={updateNestedSetting}
-                />
-
-                <ScoringOptions
+                <TuningOptions
                   settings={settings}
                   updateSetting={updateSetting}
                 />
@@ -141,8 +143,6 @@ function RecommendationSettingsModal({
                 triggerSize="sm"
                 inputAriaLabel="Modal preset name"
                 cancelAriaLabel="Cancel saving preset in modal"
-                inputClassName=""
-                inputStyle={{ width: "11rem" }}
                 stopEscapePropagation
                 showSavedNotice
               />
@@ -157,7 +157,7 @@ function RecommendationSettingsModal({
                 onClick={() => {
                   onCopyFilterLink();
                   setCopiedLink(true);
-                  setTimeout(() => setCopiedLink(false), 1500);
+                  scheduleCopiedReset(() => setCopiedLink(false), 1500);
                 }}
               >
                 {copiedLink ? (

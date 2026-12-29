@@ -1,6 +1,17 @@
 export type ModName = "NM" | "HD" | "HR" | "DT" | "EZ" | "HT" | "FL";
 
-export type BeatmapStatus = "all" | "ranked" | "loved";
+export type BeatmapStatus =
+  | "ranked"
+  | "loved"
+  | "qualified"
+  | "pending"
+  | "wip"
+  | "graveyard";
+
+export type ExclusionFilterKey =
+  | "exclude_already_played"
+  | "exclude_dismissed"
+  | "exclude_recent_plays";
 
 export type DifficultyFeatureKey = "star_rating" | "ar" | "od" | "bpm";
 
@@ -10,21 +21,39 @@ export type NestedDifficultySettingKey =
   | "difficulty_std_floors"
   | "difficulty_feature_weights";
 
+export type CandidateRangeKey =
+  | "stars"
+  | "bpm"
+  | "pp"
+  | "cs"
+  | "ar"
+  | "od"
+  | "length"
+  | "combo";
+
+export type ScoringFieldKey =
+  | "top_weight"
+  | "recent_weight"
+  | "pp_weight"
+  | "ability_top_weight"
+  | "ability_recent_weight"
+  | "ability_pp_weight"
+  | "recency_half_life_days";
+
 export type UpdateSettingFn = <K extends keyof RecommendationSettings>(
   key: K,
   value: RecommendationSettings[K]
 ) => void;
 
-export type UpdateNestedSettingFn = (
-  key: NestedDifficultySettingKey,
-  name: DifficultyFeatureKey,
-  value: number
-) => void;
-
-export interface CoreRecommendationFilters {
-  beatmap_status: BeatmapStatus;
+export interface RecommendationFilters {
+  beatmap_statuses: BeatmapStatus[];
   mods: ModName[];
   excluded_mods: ModName[];
+  exact_mods: boolean;
+
+  exclude_already_played: boolean;
+  exclude_dismissed: boolean;
+  exclude_recent_plays: boolean;
 
   min_stars: number | null;
   max_stars: number | null;
@@ -32,10 +61,18 @@ export interface CoreRecommendationFilters {
   max_bpm: number | null;
   min_pp: number | null;
   max_pp: number | null;
+  min_cs: number | null;
+  max_cs: number | null;
   min_ar: number | null;
   max_ar: number | null;
   min_od: number | null;
   max_od: number | null;
+  min_length: number | null;
+  max_length: number | null;
+  min_combo: number | null;
+  max_combo: number | null;
+  min_date: string | null;
+  max_date: string | null;
 
   difficulty_std_floors: DifficultyFeatureMap;
   difficulty_feature_weights: DifficultyFeatureMap;
@@ -50,36 +87,24 @@ export interface CoreRecommendationFilters {
   recency_half_life_days: number;
 }
 
-export interface OptionalRecommendationFilters {
-  exclude_already_played: boolean;
-  exclude_dismissed: boolean;
-  exclude_recent_plays: boolean;
-  exact_mods: boolean;
-  min_cs: number | null;
-  max_cs: number | null;
-  min_length: number | null;
-  max_length: number | null;
-  min_combo: number | null;
-  max_combo: number | null;
-  min_year: number | null;
-  max_year: number | null;
-}
-
-export type RecommendationFilters = CoreRecommendationFilters &
-  OptionalRecommendationFilters;
-
-export type RecommendationSettings = CoreRecommendationFilters &
-  Partial<OptionalRecommendationFilters> & {
-    player_id: number | null;
-    seed_beatmap_id?: string | null;
-    seed_mods?: string | null;
-  };
+export type RecommendationSettings = RecommendationFilters & {
+  player_id: number | null;
+  seed_beatmap_id?: string | null;
+  seed_mods?: string | null;
+};
 
 export interface FilterPreset {
   id: string;
   name: string;
   createdAt: string;
   filters: RecommendationFilters;
+}
+
+export interface RemotePresetResponse {
+  name: string;
+  settings: Partial<RecommendationSettings>;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface FilterSummaryEntry {
@@ -91,6 +116,7 @@ export interface User {
   player_id: number;
   username?: string;
   avatar_url?: string;
+  catalog_synced_at?: string | null;
 }
 
 export interface ChangelogEntry {
@@ -99,10 +125,18 @@ export interface ChangelogEntry {
   changes: string[];
 }
 
+export type EntityId = string | number;
+
+/**
+ * Sparse recommendation row store keyed by 0-based row index
+ * (O(loaded) memory for 1M–10M+ results).
+ */
+export type RecommendationRowList = ReadonlyMap<number, Recommendation>;
+
 export interface Recommendation {
-  variant_id?: string | number;
-  beatmap_id: number;
-  beatmapset_id?: number | null;
+  variant_id?: EntityId;
+  beatmap_id: EntityId;
+  beatmapset_id?: EntityId | null;
   artist?: string;
   title?: string;
   version?: string;
@@ -124,8 +158,8 @@ export interface Recommendation {
   classifier_score?: number;
   similarity_score?: number | null;
 
-  matched_beatmap_id?: number | null;
-  matched_score_id?: string | number | null;
+  matched_beatmap_id?: EntityId | null;
+  matched_score_id?: EntityId | null;
   matched_beatmap_title?: string | null;
   matched_beatmap_artist?: string | null;
   matched_difficulty_name?: string | null;
@@ -164,20 +198,13 @@ export type FeedbackEventType =
   | "details"
   | "open"
   | "dismiss"
-  | "undo_dismiss"
-  | "like"
-  | "unlike";
-
-export type VariantKey = string | number;
+  | "undo_dismiss";
 
 export interface FeedbackEvent {
   event_type: FeedbackEventType;
   recommendation_id: string | null;
-  variant_id?: VariantKey;
+  variant_id?: EntityId;
   position?: number;
   for_player_id?: number | null;
   final_score?: number;
-  player_id?: number | null;
-  beatmap_id?: number;
-  mods?: string;
 }

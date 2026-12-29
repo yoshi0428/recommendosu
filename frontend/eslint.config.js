@@ -25,10 +25,10 @@ export default [
     rules: reactHooks.configs.recommended.rules,
   },
   {
-    // Build tooling runs in Node, not the browser.
-    files: ["vite.config.js", "eslint.config.js"],
+    // Build and benchmark tooling runs in Node (Playwright scripts also use browser globals inside evaluate).
+    files: ["vite.config.js", "eslint.config.js", "scripts/**/*.{js,mjs,ts}"],
     languageOptions: {
-      globals: globals.node,
+      globals: { ...globals.node, ...globals.browser },
     },
   },
   eslintConfigPrettier, // Must be last!

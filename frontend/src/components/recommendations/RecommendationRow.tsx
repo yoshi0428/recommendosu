@@ -4,9 +4,6 @@ import {
   type KeyboardEvent,
   memo,
   type MouseEvent,
-  useCallback,
-  useEffect,
-  useRef,
   useState,
 } from "react";
 import { Spinner } from "react-bootstrap";
@@ -19,22 +16,34 @@ import {
   Search,
 } from "react-bootstrap-icons";
 
+import { useTimeout } from "../../hooks/useTimerMap";
 import type {
   FeedbackEventType,
   Recommendation,
 } from "../../types/recommendation";
-import { previewKeyOf, useAudioPreview } from "./AudioPreview";
+import {
+  BEATMAP_STATUS_LABELS,
+  formatBeatmapTitle,
+  formatMatchedBeatmapTitle,
+  formatModBadge,
+} from "../../utils/recommendation";
 
 const DOWNLOAD_LINK_TOOLTIP = "Download beatmap (.osz) via mirror";
 const DOWNLOAD_COOLDOWN_MS = 2000;
 
+const MOD_TEXT_CLASSES: ReadonlyArray<readonly [string, string]> = [
+  ["DT", "fw-semibold text-info"],
+  ["HR", "fw-semibold text-danger"],
+  ["HD", "fw-semibold text-warning"],
+  ["EZ", "fw-semibold text-success"],
+];
+
 const modTextClass = (modValue: string): string => {
   if (modValue === "NM") return "text-body-secondary";
-  if (modValue.includes("DT")) return "fw-semibold text-info";
-  if (modValue.includes("HR")) return "fw-semibold text-danger";
-  if (modValue.includes("HD")) return "fw-semibold text-warning";
-  if (modValue.includes("EZ")) return "fw-semibold text-success";
-  return "fw-semibold text-body";
+  return (
+    MOD_TEXT_CLASSES.find(([tag]) => modValue.includes(tag))?.[1] ??
+    "fw-semibold text-body"
+  );
 };
 
 const formatDuration = (totalSeconds: number | null | undefined): string => {
@@ -42,14 +51,10 @@ const formatDuration = (totalSeconds: number | null | undefined): string => {
   const seconds = Math.round(totalSeconds);
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  const remainingSeconds = seconds % 60;
-
-  const pad = (num: number) => String(num).padStart(2, "0");
-
-  if (hours > 0) {
-    return `${hours}:${pad(minutes)}:${pad(remainingSeconds)}`;
-  }
-  return `${minutes}:${pad(remainingSeconds)}`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}`
+    : `${minutes}:${pad(seconds % 60)}`;
 };
 
 const formatStat = (
@@ -61,19 +66,19 @@ const formatStat = (
 const formatCombo = (combo: number | null | undefined): string =>
   combo != null ? `${combo.toLocaleString()}x` : "—";
 
+const MATCHED_SOURCE_LABELS: Record<string, string> = {
+  SEED_MAP: "Seed Map",
+  RECENT_PLAY: "Recent Play",
+  TOP_PLAY: "Top Play",
+};
+
 function resolveMatchedPlayUrl(
   scoreId: string | number | null | undefined,
-  beatmapId: number | null | undefined
+  beatmapId: string | number | null | undefined
 ): string | null {
-  if (scoreId && beatmapId) {
-    return `/api/v1/scores/${scoreId}/redirect?beatmap_id=${beatmapId}`;
-  }
-  if (scoreId) {
-    return `https://osu.ppy.sh/scores/${scoreId}`;
-  }
-  if (beatmapId) {
-    return `https://osu.ppy.sh/b/${beatmapId}`;
-  }
+  if (scoreId && beatmapId) return `/api/v1/scores/${scoreId}/redirect?beatmap_id=${beatmapId}`;
+  if (scoreId) return `https://osu.ppy.sh/scores/${scoreId}`;
+  if (beatmapId) return `https://osu.ppy.sh/b/${beatmapId}`;
   return null;
 }
 
@@ -92,7 +97,6 @@ function buildMatchedPlayInfo(
     matched_beatmap_id,
     matched_score_id,
     matched_beatmap_title,
-    matched_beatmap_artist,
     matched_difficulty_name,
     matched_mods,
     similarity_score,
@@ -100,36 +104,23 @@ function buildMatchedPlayInfo(
   } = recommendation;
 
   const url = resolveMatchedPlayUrl(matched_score_id, matched_beatmap_id);
-  if (!url || !matched_beatmap_title) {
-    return null;
-  }
+  if (!url || !matched_beatmap_title) return null;
 
   const rawSimilarity = similarity_score ?? content_similarity;
   const matchPercent =
     rawSimilarity != null && Number.isFinite(Number(rawSimilarity))
       ? Math.round(Number(rawSimilarity) * 100)
       : null;
-  const modText =
-    matched_mods && matched_mods !== "NM" ? `+${matched_mods}` : "NM";
-  let sourceLabel = "Top Play";
-  if (matched_source === "SEED_MAP") {
-    sourceLabel = "Seed Map";
-  } else if (matched_source === "RECENT_PLAY") {
-    sourceLabel = "Recent Play";
-  }
+  const modText = formatModBadge(matched_mods);
+  const sourceLabel = MATCHED_SOURCE_LABELS[matched_source ?? ""] ?? "Top Play";
   const matchPrefix = matchPercent != null ? `${matchPercent}% match - ` : "";
-  const fullTitle = matched_beatmap_artist
-    ? `${matched_beatmap_artist} - ${matched_beatmap_title}`
-    : matched_beatmap_title;
-  const diffSuffix = matched_difficulty_name
-    ? ` [${matched_difficulty_name}]`
-    : "";
+  const diffSuffix = matched_difficulty_name ? ` [${matched_difficulty_name}]` : "";
   const percentSuffix = matchPercent != null ? `, ${matchPercent}% match` : "";
 
   return {
     url,
     subtitleText: `${matchPrefix}${matched_beatmap_title} ${modText}`,
-    tooltipText: `${sourceLabel}: ${fullTitle}${diffSuffix} ${modText}`,
+    tooltipText: `${sourceLabel}: ${formatMatchedBeatmapTitle(recommendation)} ${modText}`,
     ariaLabel: `Matched ${sourceLabel}: ${matched_beatmap_title}${diffSuffix} (${modText}${percentSuffix})`,
   };
 }
@@ -208,19 +199,9 @@ interface DownloadButtonProps {
 
 function DownloadButton({ url, label, onDownload }: Readonly<DownloadButtonProps>) {
   const [coolingDown, setCoolingDown] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { schedule: scheduleCooldownEnd } = useTimeout();
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
-
-  if (!url) {
-    return null;
-  }
+  if (!url) return null;
 
   const triggerDownload = (e: MouseEvent<HTMLAnchorElement>) => {
     e.stopPropagation();
@@ -228,13 +209,8 @@ function DownloadButton({ url, label, onDownload }: Readonly<DownloadButtonProps
       e.preventDefault();
       return;
     }
-
     setCoolingDown(true);
-    timerRef.current = setTimeout(() => {
-      setCoolingDown(false);
-      timerRef.current = null;
-    }, DOWNLOAD_COOLDOWN_MS);
-
+    scheduleCooldownEnd(() => setCoolingDown(false), DOWNLOAD_COOLDOWN_MS);
     onDownload();
   };
 
@@ -269,6 +245,10 @@ function DownloadButton({ url, label, onDownload }: Readonly<DownloadButtonProps
 
 export interface RecommendationRowProps {
   recommendation: Recommendation;
+  rowIndex: number;
+  isPlaying: boolean;
+  isLoading: boolean;
+  onTogglePreview: (recommendation: Recommendation) => Promise<void>;
   onSelectRecommendation?: (recommendation: Recommendation) => void;
   onFeedback?: (
     eventType: FeedbackEventType,
@@ -278,44 +258,29 @@ export interface RecommendationRowProps {
   onDismiss?: (recommendation: Recommendation) => void;
   onFindSimilar?: (recommendation: Recommendation) => void;
   isDismissing?: boolean;
-  virtualRow: { index: number };
-  rowVirtualizer?: { measureElement: (node: HTMLElement | null) => void };
-  measureRef?: (node: HTMLTableRowElement | null) => void;
-}
-
-export interface MemoizedRecommendationRowProps
-  extends Omit<RecommendationRowProps, "virtualRow"> {
-  rowIndex: number;
-  isPlaying: boolean;
-  isLoading: boolean;
-  onTogglePreview: (recommendation: Recommendation) => Promise<void>;
 }
 
 /**
  * Memoized virtualized table row displaying a beatmap cover with audio preview toggle,
  * link to osu!, matched-play attribution, and responsive beatmap statistics.
  */
-export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow({
+const RecommendationRow = memo(function RecommendationRow({
   recommendation,
+  rowIndex,
+  isPlaying,
+  isLoading,
+  onTogglePreview,
   onSelectRecommendation,
   onFeedback,
   onDirectOpen,
   onDismiss,
   onFindSimilar,
   isDismissing = false,
-  isPlaying,
-  isLoading,
-  onTogglePreview,
-  rowIndex,
-  rowVirtualizer,
-  measureRef,
-}: Readonly<MemoizedRecommendationRowProps>) {
+}: Readonly<RecommendationRowProps>) {
   const {
     beatmap_id,
     beatmapset_id,
-    artist,
     title,
-    version,
     mods,
     status,
     star_rating,
@@ -328,14 +293,6 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
     pp,
   } = recommendation;
 
-  const fallbackMeasureRef = useCallback(
-    (node: HTMLTableRowElement | null) => {
-      rowVirtualizer?.measureElement(node);
-    },
-    [rowVirtualizer]
-  );
-  const rowRef = measureRef ?? (rowVirtualizer ? fallbackMeasureRef : undefined);
-
   const beatmapUrl = beatmap_id ? `https://osu.ppy.sh/b/${beatmap_id}` : "#";
   const downloadUrl = beatmapset_id
     ? `https://osu.direct/api/d/${beatmapset_id}`
@@ -345,9 +302,7 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
     : null;
 
   const targetLabel = title || `beatmap ${beatmap_id}`;
-  const previewButtonLabel = isPlaying
-    ? `Pause ${targetLabel} preview`
-    : `Play ${targetLabel} preview`;
+  const previewButtonLabel = `${isPlaying ? "Pause" : "Play"} ${targetLabel} preview`;
   const matchedPlay = buildMatchedPlayInfo(recommendation);
   const modLabel = mods || "NM";
 
@@ -364,13 +319,16 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
     }
   };
 
+  const statusLabel = status
+    ? BEATMAP_STATUS_LABELS[status as keyof typeof BEATMAP_STATUS_LABELS] ?? status
+    : null;
+
   return (
     <tr
       data-index={rowIndex}
       className={`recommendation-row${isDismissing ? " is-dismissing" : ""}${
         isPlaying ? " table-active is-playing" : ""
       }`}
-      ref={rowRef}
       tabIndex={0}
       onClick={handleRowSelect}
       onKeyDown={handleRowKeyDown}
@@ -378,7 +336,7 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
     >
       <td className="recommendation-main-cell text-start">
         <div className="recommendation-row-content d-flex align-items-center gap-2 gap-md-3 text-start">
-          <div className="d-flex align-items-stretch gap-1 flex-shrink-0">
+          <div className="recommendation-media d-flex align-items-stretch gap-1 flex-shrink-0">
             <CoverPreviewButton
               coverUrl={coverUrl}
               isPlaying={isPlaying}
@@ -405,25 +363,26 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
               href={beatmapUrl}
               target="_blank"
               rel="noreferrer"
-              title="Open beatmap on osu.ppy.sh"
+              title={
+                statusLabel
+                  ? `Open beatmap on osu.ppy.sh (${statusLabel})`
+                  : "Open beatmap on osu.ppy.sh"
+              }
               className="text-body d-block link-underline link-underline-opacity-0 link-underline-opacity-100-hover"
               onClick={(e) => {
                 e.stopPropagation();
                 onFeedback?.("open", recommendation);
               }}
-              // A middle click opens the link, but it does not cause a click event.
               onAuxClick={(e) => {
                 if (e.button === 1) onFeedback?.("open", recommendation);
               }}
             >
               <strong
-                className={`recommendation-title text-break d-block${
+                className={`recommendation-title text-break${
                   status ? ` beatmap-status-${status}` : ""
                 }`}
               >
-                {title
-                  ? `${artist} - ${title} [${version}]`
-                  : `Beatmap ${beatmap_id}`}
+                {formatBeatmapTitle(recommendation, true)}
               </strong>
             </a>
 
@@ -443,8 +402,7 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
               </div>
             )}
 
-            {/* On phones, the stat columns are hidden, so the stats show under the title. */}
-            <div className="recommendation-mobile-stats small text-body-secondary">
+            <div className="recommendation-mobile-stats tabular-nums small text-body-secondary">
               <span className="fw-semibold text-body">
                 {formatStat(pp, 0, "pp")}
               </span>
@@ -462,7 +420,7 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
           </div>
 
           {(onFindSimilar || onDismiss) && (
-            <div className="d-inline-flex align-items-center gap-1 flex-shrink-0 ms-auto">
+            <div className="recommendation-actions d-inline-flex align-items-center gap-1 flex-shrink-0 ms-auto">
               {onFindSimilar && (
                 <button
                   type="button"
@@ -497,57 +455,19 @@ export const MemoizedRecommendationRow = memo(function MemoizedRecommendationRow
         </div>
       </td>
 
-      {/* The stat columns. Phones hide them (see RecommendationRow.css). */}
-      <td className="text-center recommendation-stat">{formatStat(pp, 0)}</td>
-      <td className="text-center recommendation-stat">
+      <td className="text-center recommendation-stat tabular-nums">{formatStat(pp, 0)}</td>
+      <td className="text-center recommendation-stat tabular-nums">
         <span className={modTextClass(modLabel)}>{modLabel}</span>
       </td>
-      <td className="text-center recommendation-stat">
-        {formatStat(star_rating, 2)}
-      </td>
-      <td className="text-center recommendation-stat">{formatStat(bpm, 0)}</td>
-      <td className="text-center recommendation-stat">
-        {formatStat(circle_size, 1)}
-      </td>
-      <td className="text-center recommendation-stat">{formatStat(ar, 1)}</td>
-      <td className="text-center recommendation-stat">{formatStat(od, 1)}</td>
-      <td className="text-center recommendation-stat">
-        {formatDuration(length_seconds)}
-      </td>
-      <td className="text-center recommendation-stat">
-        {formatCombo(max_combo)}
-      </td>
+      <td className="text-center recommendation-stat tabular-nums">{formatStat(star_rating, 2)}</td>
+      <td className="text-center recommendation-stat tabular-nums">{formatStat(bpm, 0)}</td>
+      <td className="text-center recommendation-stat tabular-nums">{formatStat(circle_size, 1)}</td>
+      <td className="text-center recommendation-stat tabular-nums">{formatStat(ar, 1)}</td>
+      <td className="text-center recommendation-stat tabular-nums">{formatStat(od, 1)}</td>
+      <td className="text-center recommendation-stat tabular-nums">{formatDuration(length_seconds)}</td>
+      <td className="text-center recommendation-stat tabular-nums">{formatCombo(max_combo)}</td>
     </tr>
   );
 });
-
-/**
- * Single virtualized table row connected to AudioPreviewContext.
- */
-function RecommendationRow({
-  virtualRow,
-  ...rest
-}: Readonly<RecommendationRowProps>) {
-  const {
-    activeKey,
-    loadingKey,
-    isPlaying: previewPlaying,
-    togglePreview,
-  } = useAudioPreview();
-  const previewKey = previewKeyOf(rest.recommendation);
-  const isPlaying =
-    previewKey !== undefined && activeKey === previewKey && previewPlaying;
-  const isLoading = previewKey !== undefined && loadingKey === previewKey;
-
-  return (
-    <MemoizedRecommendationRow
-      {...rest}
-      rowIndex={virtualRow.index}
-      isPlaying={isPlaying}
-      isLoading={isLoading}
-      onTogglePreview={togglePreview}
-    />
-  );
-}
 
 export default RecommendationRow;

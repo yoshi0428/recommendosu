@@ -1,26 +1,61 @@
 /**
- * Virtual scroll compression helpers for lists with hundreds of thousands of rows.
+ * O(1) virtual scroll and compressed-track helpers for lists up to 10M+ rows.
  *
- * Browsers lose GPU compositor float32 sub-pixel precision above ~8.4M–16.7M px
- * (causing visible 1–4px scroll judder deep in long lists) and hard-clamp element
- * height / scrollTop at ~17.9M px (Firefox) or ~33.5M px (Chromium).
- *
- * Capping the DOM scroll track to MAX_DOM_SCROLL_HEIGHT keeps all DOM coordinates
- * and CSS transforms in the sub-pixel-accurate range while preserving 1:1 native
- * wheel/trackpad/touch scrolling and full-range scrollbar thumb dragging.
+ * Capping the DOM scroll track to MAX_DOM_SCROLL_HEIGHT keeps DOM coordinates
+ * and CSS transforms within float32 sub-pixel precision while preserving 1:1
+ * wheel/trackpad/touch scrolling and proportional VirtualScrollbar scrubbing.
  */
 
 export const MAX_DOM_SCROLL_HEIGHT = 500_000;
 export const RECENTER_MARGIN = 50_000;
-export const SCROLLBAR_ZONE_PX = 16;
+export const MIN_SCROLLBAR_THUMB_PX = 44;
 
 export interface ScrollPosition {
   domScrollTop: number;
   scrollShift: number;
 }
 
+export interface VisibleRange {
+  startIndex: number;
+  endIndex: number;
+}
+
+export interface ScrollbarThumbMetrics {
+  thumbHeight: number;
+  thumbTop: number;
+  ratio: number;
+}
+
 export function getDomTrackHeight(virtualTotalHeight: number): number {
   return Math.min(Math.max(0, virtualTotalHeight), MAX_DOM_SCROLL_HEIGHT);
+}
+
+/** Computes the inclusive [startIndex, endIndex] row window in O(1) time. */
+export function computeVisibleRange(
+  virtualOffset: number,
+  viewportHeight: number,
+  totalCount: number,
+  rowHeight: number,
+  overscan: number
+): VisibleRange | null {
+  if (totalCount <= 0 || rowHeight <= 0) return null;
+  const safeOffset = Math.max(0, virtualOffset);
+  const safeViewport = Math.max(1, viewportHeight);
+  return {
+    startIndex: Math.max(0, Math.floor(safeOffset / rowHeight) - overscan),
+    endIndex: Math.min(
+      totalCount - 1,
+      Math.ceil((safeOffset + safeViewport) / rowHeight) + overscan
+    ),
+  };
+}
+
+/** Detects a sudden single-frame jump (> 4 viewports / 8,000px) on a compressed track. */
+export function isLargeScrollJump(
+  domDelta: number,
+  viewportHeight: number
+): boolean {
+  return domDelta > Math.max(viewportHeight * 4, 8000);
 }
 
 export function computeScrollbarShift(
@@ -29,12 +64,9 @@ export function computeScrollbarShift(
   maxVirtualScroll: number
 ): number {
   const maxShift = Math.max(0, maxVirtualScroll - maxDomScroll);
-  if (maxShift === 0 || maxDomScroll <= 0) {
-    return 0;
-  }
+  if (maxShift === 0 || maxDomScroll <= 0) return 0;
   const ratio = Math.max(0, Math.min(1, domScrollTop / maxDomScroll));
-  const targetVirtual = ratio * maxVirtualScroll;
-  return Math.max(0, Math.min(maxShift, targetVirtual - domScrollTop));
+  return Math.max(0, Math.min(maxShift, ratio * maxVirtualScroll - domScrollTop));
 }
 
 export function computeRecenter(
@@ -45,33 +77,27 @@ export function computeRecenter(
   maxVirtualScroll: number
 ): ScrollPosition | null {
   const maxShift = Math.max(0, maxVirtualScroll - maxDomScroll);
-  if (maxShift === 0 || maxDomScroll <= RECENTER_MARGIN * 2) {
-    return null;
-  }
+  if (maxShift === 0 || maxDomScroll <= RECENTER_MARGIN * 2) return null;
 
-  const clampedVirtual = Math.max(0, Math.min(maxVirtualScroll, virtualOffset));
+  const clamped = Math.max(0, Math.min(maxVirtualScroll, virtualOffset));
+  const recenterMid = () => {
+    const nextShift = Math.max(
+      0,
+      Math.min(maxShift, clamped - Math.round(maxDomScroll / 2))
+    );
+    return { domScrollTop: clamped - nextShift, scrollShift: nextShift };
+  };
 
   if (domScrollTop < RECENTER_MARGIN && scrollShift > 0) {
-    if (clampedVirtual <= RECENTER_MARGIN) {
-      return { domScrollTop: clampedVirtual, scrollShift: 0 };
-    }
-    const nextDom = Math.round(maxDomScroll / 2);
-    const nextShift = Math.max(0, Math.min(maxShift, clampedVirtual - nextDom));
-    return { domScrollTop: clampedVirtual - nextShift, scrollShift: nextShift };
+    return clamped <= RECENTER_MARGIN
+      ? { domScrollTop: clamped, scrollShift: 0 }
+      : recenterMid();
   }
-
   if (domScrollTop > maxDomScroll - RECENTER_MARGIN && scrollShift < maxShift) {
-    if (maxVirtualScroll - clampedVirtual <= RECENTER_MARGIN) {
-      return {
-        domScrollTop: Math.min(maxDomScroll, clampedVirtual - maxShift),
-        scrollShift: maxShift,
-      };
-    }
-    const nextDom = Math.round(maxDomScroll / 2);
-    const nextShift = Math.max(0, Math.min(maxShift, clampedVirtual - nextDom));
-    return { domScrollTop: clampedVirtual - nextShift, scrollShift: nextShift };
+    return maxVirtualScroll - clamped <= RECENTER_MARGIN
+      ? { domScrollTop: Math.min(maxDomScroll, clamped - maxShift), scrollShift: maxShift }
+      : recenterMid();
   }
-
   return null;
 }
 
@@ -81,29 +107,49 @@ export function computeProgrammaticScroll(
   maxDomScroll: number,
   maxVirtualScroll: number
 ): ScrollPosition {
-  const clampedTarget = Math.max(0, Math.min(maxVirtualScroll, targetVirtual));
+  const clamped = Math.max(0, Math.min(maxVirtualScroll, targetVirtual));
   const maxShift = Math.max(0, maxVirtualScroll - maxDomScroll);
+  if (maxShift === 0 || clamped === 0) return { domScrollTop: clamped, scrollShift: 0 };
+  if (clamped >= maxVirtualScroll) return { domScrollTop: maxDomScroll, scrollShift: maxShift };
 
-  if (maxShift === 0) {
-    return { domScrollTop: clampedTarget, scrollShift: 0 };
-  }
-  if (clampedTarget === 0) {
-    return { domScrollTop: 0, scrollShift: 0 };
-  }
-  if (clampedTarget >= maxVirtualScroll) {
-    return { domScrollTop: maxDomScroll, scrollShift: maxShift };
-  }
-
-  const candidateDom = clampedTarget - currentShift;
-  if (
-    candidateDom >= RECENTER_MARGIN &&
-    candidateDom <= maxDomScroll - RECENTER_MARGIN
-  ) {
+  const candidateDom = clamped - currentShift;
+  if (candidateDom >= RECENTER_MARGIN && candidateDom <= maxDomScroll - RECENTER_MARGIN) {
     return { domScrollTop: candidateDom, scrollShift: currentShift };
   }
+  const approxDom = (maxVirtualScroll > 0 ? clamped / maxVirtualScroll : 0) * maxDomScroll;
+  const nextShift = Math.max(0, Math.min(maxShift, clamped - approxDom));
+  return { domScrollTop: clamped - nextShift, scrollShift: nextShift };
+}
 
-  const ratio = maxVirtualScroll > 0 ? clampedTarget / maxVirtualScroll : 0;
-  const approxDom = ratio * maxDomScroll;
-  const nextShift = Math.max(0, Math.min(maxShift, clampedTarget - approxDom));
-  return { domScrollTop: clampedTarget - nextShift, scrollShift: nextShift };
+/** Computes thumb geometry for the custom virtual scrollbar rail. */
+export function computeThumbMetrics(
+  virtualOffset: number,
+  viewportHeight: number,
+  virtualTotalHeight: number,
+  trackHeight: number,
+  minThumbHeight = MIN_SCROLLBAR_THUMB_PX
+): ScrollbarThumbMetrics {
+  const safeTrack = Math.max(0, trackHeight);
+  const maxVirtualScroll = Math.max(0, virtualTotalHeight - viewportHeight);
+  if (safeTrack === 0 || maxVirtualScroll <= 0) {
+    return { thumbHeight: safeTrack, thumbTop: 0, ratio: 0 };
+  }
+  const thumbHeight = Math.min(
+    safeTrack,
+    Math.max(Math.min(minThumbHeight, safeTrack), (viewportHeight / virtualTotalHeight) * safeTrack)
+  );
+  const ratio = Math.max(0, Math.min(1, virtualOffset / maxVirtualScroll));
+  return { thumbHeight, thumbTop: ratio * Math.max(0, safeTrack - thumbHeight), ratio };
+}
+
+/** Maps a thumb top position inside the custom scrollbar rail back to a virtual offset. */
+export function computeVirtualOffsetFromThumbTop(
+  thumbTop: number,
+  trackHeight: number,
+  thumbHeight: number,
+  maxVirtualScroll: number
+): number {
+  const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
+  if (maxThumbTop === 0 || maxVirtualScroll <= 0) return 0;
+  return Math.max(0, Math.min(1, thumbTop / maxThumbTop)) * maxVirtualScroll;
 }

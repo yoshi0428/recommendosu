@@ -1,64 +1,59 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CancelledError, useMutation, useQueryClient } from "@tanstack/react-query";
+import { CancelledError, type QueryClient, useQueryClient } from "@tanstack/react-query";
 
 import {
   cancelRecommendation,
   getRecommendationPage,
   getRecommendations,
   sendFeedback,
-  submitFeedback,
 } from "../api/client";
+import { RECOMMENDATION_PAGE_GC_TIME_MS } from "../queryClient";
 import type {
+  EntityId,
   FeedbackEvent,
   FeedbackEventType,
   PlayerProfile,
   Recommendation,
   RecommendationPageResponse,
   RecommendationSettings,
-  VariantKey,
 } from "../types/recommendation";
+import { getErrorMessage, variantKeyOf } from "../utils/recommendation";
+import { useDismissMutations } from "./useDismissMutations";
+import { useFeedbackToasts } from "./useFeedbackToasts";
+import { useTimeout } from "./useTimerMap";
 
-// Matches DEFAULT_PAGE_SIZE in backend/.../controller/RecommendController.java.
+export { DISMISS_ANIMATION_MS } from "./useDismissMutations";
+export { TOAST_DURATION_MS } from "./useFeedbackToasts";
+export type { FeedbackToast, UndoItem } from "./useFeedbackToasts";
+
+// Matches DEFAULT_PAGE_SIZE in backend/.../recommend/RecommendController.java.
 export const RECOMMENDATION_PAGE_SIZE = 250;
-// Prefetch adjacent pages once the viewport approaches within this many rows of a page boundary.
+// Cap retained pages (~9,000 rows ≈ 10-15 MB max heap) during long scrubbing sessions.
+export const MAX_CACHED_PAGES = 36;
 const PAGE_PREFETCH_MARGIN = 150;
 const SEARCH_DEBOUNCE_MS = 200;
 // Matches ResultCache.RESULT_TTL_NANOS on the backend (30 minutes).
 const RESULT_STALE_TIME_MS = 30 * 60_000;
-// Matches CSS collapse/fade-out transition on dismissed recommendation rows.
-export const DISMISS_ANIMATION_MS = 180;
-export const TOAST_DURATION_MS = 5000;
 
-export interface RecommendationResultState {
+export interface SparsePageStore {
+  totalCount: number;
+  rows: Map<number, Recommendation>;
+  positions?: Map<number, number>;
+  loadedPages: Set<number>;
+  dismissedSlots: Map<EntityId, Set<number>>;
+  version: number;
+}
+
+export interface RecommendationResultState extends SparsePageStore {
   id: string | null;
   playerId: number | null;
   playerProfile: PlayerProfile | null;
-  totalCount: number;
-  rows: Array<Recommendation | undefined>;
-  loadedPages: Set<number>;
-  version: number;
+  firstRow: Recommendation | null;
 }
 
-export interface SearchResultState {
+export interface SearchResultState extends SparsePageStore {
   query: string;
-  totalCount: number;
-  rows: Array<Recommendation | undefined>;
-  positions: Array<number | undefined>;
-  loadedPages: Set<number>;
-  version: number;
   loading: boolean;
-}
-
-export interface UndoItem {
-  recommendation: Recommendation;
-  position: number;
-}
-
-export interface FeedbackToast {
-  id: number;
-  variant: "info" | "danger";
-  message: string;
-  undoItem?: UndoItem;
 }
 
 interface ActiveRun {
@@ -66,137 +61,218 @@ interface ActiveRun {
   id: string;
 }
 
-interface DismissMutationVars {
-  recommendation: Recommendation;
-  position: number;
-  payload: FeedbackEvent;
+interface PageWindow {
+  centerPage: number;
+  firstPage: number;
+  lastPage: number;
 }
 
-interface DismissMutationContext {
-  key: VariantKey;
-  recommendation: Recommendation;
-  undoToastId: number;
+const emptyStore = (includePositions = false): SparsePageStore => ({
+  totalCount: 0,
+  rows: new Map(),
+  ...(includePositions ? { positions: new Map<number, number>() } : {}),
+  loadedPages: new Set(),
+  dismissedSlots: new Map(),
+  version: 0,
+});
+
+function addDismissedSlot(
+  slots: Map<EntityId, Set<number>>,
+  key: EntityId,
+  slot: number
+): void {
+  let set = slots.get(key);
+  if (!set) {
+    set = new Set();
+    slots.set(key, set);
+  }
+  set.add(slot);
 }
 
-interface UndoDismissMutationVars {
-  recommendation: Recommendation;
-  position: number;
-  payload: FeedbackEvent;
-  toastId: number;
+function collectDismissedIndices(
+  store: SparsePageStore,
+  dismissedIds: ReadonlySet<EntityId>
+): number[] {
+  const unique = new Set<number>();
+  for (const key of dismissedIds) {
+    store.dismissedSlots.get(key)?.forEach((slot) => unique.add(slot));
+  }
+  return Array.from(unique).sort((a, b) => a - b);
 }
 
-interface UndoDismissMutationContext {
-  key: VariantKey;
-  recommendation: Recommendation;
+function toOriginalIndex(displayIndex: number, sortedDismissed: number[]): number {
+  let shift = 0;
+  for (const idx of sortedDismissed) {
+    if (idx - shift <= displayIndex) shift += 1;
+    else break;
+  }
+  return displayIndex + shift;
+}
+
+function isRowDismissed(
+  row: Recommendation,
+  dismissedIds: ReadonlySet<EntityId>
+): boolean {
+  const key = variantKeyOf(row);
+  return key !== undefined && dismissedIds.has(key);
+}
+
+function collectVisiblePageRows(
+  filtered: Map<number, Recommendation>,
+  rawRows: ReadonlyMap<number, Recommendation>,
+  start: number,
+  end: number,
+  dismissedIds: ReadonlySet<EntityId>,
+  sortedDismissed: readonly number[],
+  dIdxStart: number
+): number {
+  let dIdx = dIdxStart;
+  for (let i = start; i < end; i++) {
+    while (dIdx < sortedDismissed.length && sortedDismissed[dIdx] < i) {
+      dIdx += 1;
+    }
+    if (sortedDismissed[dIdx] === i) {
+      dIdx += 1;
+      continue;
+    }
+    const row = rawRows.get(i);
+    if (row !== undefined && !isRowDismissed(row, dismissedIds)) {
+      filtered.set(i - dIdx, row);
+    }
+  }
+  return dIdx;
+}
+
+function filterDismissedRows(
+  store: SparsePageStore,
+  dismissedIds: ReadonlySet<EntityId>,
+  sortedDismissed: readonly number[]
+): { activeRows: Map<number, Recommendation>; activeTotalCount: number } {
+  if (dismissedIds.size === 0) {
+    return { activeRows: store.rows, activeTotalCount: store.totalCount };
+  }
+  const filtered = new Map<number, Recommendation>();
+  const sortedPages = Array.from(store.loadedPages).sort((a, b) => a - b);
+  let dIdx = 0;
+  for (const page of sortedPages) {
+    const start = page * RECOMMENDATION_PAGE_SIZE;
+    const end = Math.min(store.totalCount, start + RECOMMENDATION_PAGE_SIZE);
+    dIdx = collectVisiblePageRows(
+      filtered,
+      store.rows,
+      start,
+      end,
+      dismissedIds,
+      sortedDismissed,
+      dIdx
+    );
+  }
+  return {
+    activeRows: filtered,
+    activeTotalCount: Math.max(0, store.totalCount - sortedDismissed.length),
+  };
 }
 
 const EMPTY_RESULT: RecommendationResultState = {
+  ...emptyStore(),
   id: null,
   playerId: null,
   playerProfile: null,
-  totalCount: 0,
-  rows: [],
-  loadedPages: new Set(),
-  version: 0,
+  firstRow: null,
 };
 
 const EMPTY_SEARCH: SearchResultState = {
+  ...emptyStore(true),
   query: "",
-  totalCount: 0,
-  rows: [],
-  positions: [],
-  loadedPages: new Set(),
-  version: 0,
   loading: false,
 };
 
 const isAborted = (err: unknown): boolean =>
-  (err instanceof Error && err.name === "AbortError") ||
-  err instanceof CancelledError;
+  err instanceof CancelledError ||
+  (typeof err === "object" &&
+    err !== null &&
+    (err as { name?: unknown }).name === "AbortError");
 
-const getErrorMessage = (err: unknown, fallback: string): string =>
-  err instanceof Error && err.message ? err.message : fallback;
-
-const addToSet = <T,>(set: Set<T>, item: T): Set<T> => {
-  if (set.has(item)) return set;
-  const next = new Set(set);
-  next.add(item);
-  return next;
-};
-
-const removeFromSet = <T,>(set: Set<T>, item: T): Set<T> => {
-  if (!set.has(item)) return set;
-  const next = new Set(set);
-  next.delete(item);
-  return next;
-};
-
-const clearTimer = <K,>(
-  timers: Map<K, ReturnType<typeof setTimeout>>,
-  key: K
-): void => {
-  const timer = timers.get(key);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    timers.delete(key);
+function evictDistantPages(
+  store: SparsePageStore,
+  window: PageWindow
+): number[] {
+  const excess = store.loadedPages.size - MAX_CACHED_PAGES;
+  if (excess <= 0) return [];
+  const evicted = Array.from(store.loadedPages)
+    .filter((p) => p < window.firstPage || p > window.lastPage)
+    .sort(
+      (a, b) =>
+        Math.abs(b - window.centerPage) - Math.abs(a - window.centerPage)
+    )
+    .slice(0, excess);
+  for (const page of evicted) {
+    store.loadedPages.delete(page);
+    const start = page * RECOMMENDATION_PAGE_SIZE;
+    for (let i = start; i < start + RECOMMENDATION_PAGE_SIZE; i++) {
+      store.rows.delete(i);
+      store.positions?.delete(i);
+    }
   }
-};
+  return evicted;
+}
 
-export const variantKeyOf = (
-  recommendation: Pick<Recommendation, "variant_id" | "beatmap_id"> | null | undefined
-): VariantKey | undefined =>
-  recommendation?.variant_id ?? recommendation?.beatmap_id;
+function cancelOutOfWindowPageQueries(
+  queryClient: QueryClient,
+  resultId: string,
+  activeQuery: string,
+  firstPage: number,
+  lastPage: number
+): void {
+  void queryClient.cancelQueries({
+    queryKey: ["recommendationPage", resultId, activeQuery],
+    predicate: (query) => {
+      const page = query.queryKey[3];
+      return (
+        query.state.fetchStatus === "fetching" &&
+        typeof page === "number" &&
+        (page < firstPage || page > lastPage)
+      );
+    },
+  });
+}
 
-const formatBeatmapLabel = (recommendation: Recommendation | null | undefined): string =>
-  recommendation?.title
-    ? `${recommendation.artist} - ${recommendation.title}`
-    : `Beatmap ${recommendation?.beatmap_id ?? ""}`.trim();
-
-// Pre-allocate a sparse array of length `totalCount` so the virtualizer knows
-// the full scrollable extent immediately while later pages load on demand.
-function buildSparseList(
+function populateSparsePage(
+  store: SparsePageStore,
   data: RecommendationPageResponse | null | undefined,
-  includePositions: true
-): {
-  totalCount: number;
-  rows: Array<Recommendation | undefined>;
-  positions: Array<number | undefined>;
-  loadedPages: Set<number>;
-};
-function buildSparseList(
-  data: RecommendationPageResponse | null | undefined,
-  includePositions?: false
-): {
-  totalCount: number;
-  rows: Array<Recommendation | undefined>;
-  loadedPages: Set<number>;
-};
-function buildSparseList(
-  data: RecommendationPageResponse | null | undefined,
-  includePositions = false
-) {
-  const firstPage = Array.isArray(data?.recommendations)
-    ? data.recommendations
-    : [];
-  const totalCount = data?.total_count ?? firstPage.length;
-  const rows: Array<Recommendation | undefined> = new Array(totalCount);
-  const positions: Array<number | undefined> | null = includePositions
-    ? new Array(totalCount)
-    : null;
-  const loadedPages = new Set<number>();
-  firstPage.forEach((item, index) => {
-    rows[index] = item;
-    if (positions) {
-      positions[index] = data?.positions?.[index] ?? index;
+  offset: number,
+  dismissedIds?: ReadonlySet<EntityId>
+): number {
+  const items = Array.isArray(data?.recommendations) ? data.recommendations : [];
+  items.forEach((item, index) => {
+    const slot = offset + index;
+    store.rows.set(slot, item);
+    store.positions?.set(slot, data?.positions?.[index] ?? slot);
+    if (dismissedIds && dismissedIds.size > 0) {
+      const key = variantKeyOf(item);
+      if (key !== undefined && dismissedIds.has(key)) {
+        addDismissedSlot(store.dismissedSlots, key, slot);
+      }
     }
   });
-  const initialPageCount = Math.ceil(firstPage.length / RECOMMENDATION_PAGE_SIZE);
+  return items.length;
+}
+
+// Store only loaded pages in O(loadedRows) Maps so 1M–10M+ result sets never
+// allocate multi-million-element sparse arrays on load or dismissal.
+function buildSparseStore(
+  data: RecommendationPageResponse | null | undefined,
+  includePositions = false,
+  dismissedIds?: ReadonlySet<EntityId>
+): SparsePageStore {
+  const store = emptyStore(includePositions);
+  const loadedCount = populateSparsePage(store, data, 0, dismissedIds);
+  store.totalCount = data?.total_count ?? loadedCount;
+  const initialPageCount = Math.ceil(loadedCount / RECOMMENDATION_PAGE_SIZE);
   for (let p = 0; p < initialPageCount; p++) {
-    loadedPages.add(p);
+    store.loadedPages.add(p);
   }
-  return includePositions
-    ? { totalCount, rows, positions, loadedPages }
-    : { totalCount, rows, loadedPages };
+  return store;
 }
 
 /**
@@ -212,80 +288,94 @@ export function useRecommendationResults() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [dismissedIds, setDismissedIds] = useState<Set<VariantKey>>(
-    () => new Set()
-  );
-  const [dismissingIds, setDismissingIds] = useState<Set<VariantKey>>(
-    () => new Set()
-  );
-  const [toasts, setToasts] = useState<FeedbackToast[]>([]);
-
-  // Active POST /recommend request as { controller, id }, or null.
   const runRef = useRef<ActiveRun | null>(null);
-  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Monotonic token so a stale search response never overwrites a newer query.
   const searchTokenRef = useRef(0);
-  // Per-variant timers for the 180ms dismiss fade-out transition.
-  const dismissTimersRef = useRef<Map<VariantKey, ReturnType<typeof setTimeout>>>(
-    new Map()
+  const visibleWindowRef = useRef<PageWindow>({ centerPage: 0, firstPage: 0, lastPage: 0 });
+  const { schedule: scheduleSearch, clear: clearSearchTimer } = useTimeout();
+
+  const { toasts, showToast, dismissToast, clearAllToasts } = useFeedbackToasts();
+
+  const hasResults = result.totalCount > 0;
+  const isSearchActive =
+    hasResults && searchQuery.trim() !== "" && searchResult.query !== "";
+  const activeTarget: SparsePageStore = isSearchActive ? searchResult : result;
+  const activeQuery = isSearchActive ? searchResult.query : "";
+
+  const resolveOriginalPosition = useCallback(
+    (recommendation: Recommendation): number => {
+      for (const [index, row] of activeTarget.rows) {
+        if (row === recommendation) {
+          return activeTarget.positions?.get(index) ?? index;
+        }
+      }
+      return -1;
+    },
+    [activeTarget.rows, activeTarget.positions]
   );
-  const toastTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(
-    new Map()
+
+  const buildFeedbackPayload = useCallback(
+    (
+      eventType: FeedbackEventType,
+      recommendation: Recommendation,
+      positionOverride?: number
+    ): FeedbackEvent | null => {
+      const position = positionOverride ?? resolveOriginalPosition(recommendation);
+      if (!result.id || position === -1) return null;
+      return {
+        event_type: eventType,
+        recommendation_id: result.id,
+        variant_id: recommendation.variant_id,
+        position,
+        for_player_id: result.playerId,
+        final_score: recommendation.final_score,
+      };
+    },
+    [result.id, result.playerId, resolveOriginalPosition]
   );
-  const toastIdRef = useRef(0);
 
-  const clearAllDismissTimers = useCallback(() => {
-    dismissTimersRef.current.forEach((timerId) => clearTimeout(timerId));
-    dismissTimersRef.current.clear();
-  }, []);
+  const {
+    dismissedIds,
+    dismissingIds,
+    resetDismissals,
+    handleDismiss: dismissRow,
+    handleUndoDismiss,
+  } = useDismissMutations({
+    resolveOriginalPosition,
+    buildFeedbackPayload,
+    showToast,
+    dismissToast,
+  });
 
-  const clearAllToasts = useCallback(() => {
-    toastTimersRef.current.forEach((timerId) => clearTimeout(timerId));
-    toastTimersRef.current.clear();
-    setToasts([]);
-  }, []);
+  const dismissedIdsRef = useRef(dismissedIds);
+  useEffect(() => {
+    dismissedIdsRef.current = dismissedIds;
+  }, [dismissedIds]);
 
-  const dismissToast = useCallback((id: number) => {
-    clearTimer(toastTimersRef.current, id);
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const showToast = useCallback((nextToast: Omit<FeedbackToast, "id">) => {
-    const id = ++toastIdRef.current;
-    setToasts((prev) => {
-      // Keep only the most recent Undo toast so rapid dismissals stay tidy,
-      // while preserving any active error toasts so failures are never hidden.
-      const kept =
-        nextToast.variant === "info"
-          ? prev.filter((item) => {
-              if (item.variant === "info") {
-                clearTimer(toastTimersRef.current, item.id);
-                return false;
-              }
-              return true;
-            })
-          : prev;
-      return [...kept, { id, ...nextToast }];
-    });
-    const timerId = setTimeout(() => {
-      toastTimersRef.current.delete(id);
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, TOAST_DURATION_MS);
-    toastTimersRef.current.set(id, timerId);
-    return id;
-  }, []);
+  const handleDismiss = useCallback(
+    (recommendation: Recommendation) => {
+      const key = variantKeyOf(recommendation);
+      if (key !== undefined) {
+        for (const [slot, row] of activeTarget.rows) {
+          if (row !== recommendation) continue;
+          addDismissedSlot(activeTarget.dismissedSlots, key, slot);
+          const origPos = isSearchActive ? activeTarget.positions?.get(slot) : undefined;
+          if (origPos !== undefined) {
+            addDismissedSlot(result.dismissedSlots, key, origPos);
+          }
+          break;
+        }
+      }
+      dismissRow(recommendation);
+    },
+    [activeTarget.rows, activeTarget.dismissedSlots, activeTarget.positions, isSearchActive, result.dismissedSlots, dismissRow]
+  );
 
   useEffect(() => {
     return () => {
-      if (searchTimerRef.current !== null) {
-        clearTimeout(searchTimerRef.current);
-      }
-      clearAllToasts();
-      clearAllDismissTimers();
       runRef.current?.controller.abort();
       void queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
     };
-  }, [queryClient, clearAllDismissTimers, clearAllToasts]);
+  }, [queryClient]);
 
   const finishRun = (run: ActiveRun) => {
     if (runRef.current === run) {
@@ -295,14 +385,11 @@ export function useRecommendationResults() {
   };
 
   const clearSearchResults = useCallback(() => {
-    if (searchTimerRef.current !== null) {
-      clearTimeout(searchTimerRef.current);
-      searchTimerRef.current = null;
-    }
+    clearSearchTimer();
     searchTokenRef.current += 1;
     void queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
     setSearchResult(EMPTY_SEARCH);
-  }, [queryClient]);
+  }, [clearSearchTimer, queryClient]);
 
   const resetSearch = useCallback(() => {
     clearSearchResults();
@@ -310,11 +397,9 @@ export function useRecommendationResults() {
   }, [clearSearchResults]);
 
   const resetMutations = useCallback(() => {
-    clearAllDismissTimers();
+    resetDismissals();
     clearAllToasts();
-    setDismissedIds(new Set());
-    setDismissingIds(new Set());
-  }, [clearAllDismissTimers, clearAllToasts]);
+  }, [resetDismissals, clearAllToasts]);
 
   const fetchPage = useCallback(
     (recommendationId: string, page: number, query = "") =>
@@ -328,6 +413,7 @@ export function useRecommendationResults() {
             { signal, ...(query ? { query } : {}) }
           ),
         staleTime: RESULT_STALE_TIME_MS,
+        gcTime: RECOMMENDATION_PAGE_GC_TIME_MS,
       }),
     [queryClient]
   );
@@ -339,50 +425,39 @@ export function useRecommendationResults() {
     ) => {
       runRef.current?.controller.abort();
 
-      // Pre-generate the recommendation ID so /cancel can target this run
-      // before POST /recommend returns response headers.
+      // Pre-generate recommendation ID so /cancel can target this run before response headers arrive.
       const run: ActiveRun = {
         controller: new AbortController(),
         id: crypto.randomUUID(),
       };
-      const { controller, id: recommendationId } = run;
       runRef.current = run;
-
       setLoading(true);
       setError(null);
 
       try {
         const data = await getRecommendations(settings, {
-          signal: controller.signal,
-          recommendationId,
+          signal: run.controller.signal,
+          recommendationId: run.id,
         });
+        if (data === null || run.controller.signal.aborted) return;
 
-        if (data === null || controller.signal.aborted) {
-          return;
-        }
-
-        const resolvedId = data?.recommendation_id ?? recommendationId;
+        const resolvedId = data?.recommendation_id ?? run.id;
         queryClient.removeQueries({ queryKey: ["recommendationPage"] });
-        queryClient.setQueryData(
-          ["recommendationPage", resolvedId, "", 0],
-          data
-        );
+        queryClient.setQueryData(["recommendationPage", resolvedId, "", 0], data);
         resetSearch();
         resetMutations();
 
+        const store = buildSparseStore(data);
         setResult({
+          ...store,
           id: resolvedId,
           playerId: data?.player_id ?? settings.player_id,
           playerProfile: data?.player_profile ?? null,
-          ...buildSparseList(data),
-          version: 0,
+          firstRow: store.rows.get(0) ?? null,
         });
         onSuccess?.();
       } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
-
+        if (isAborted(err)) return;
         console.error("Recommendation request failed:", err);
         setError(getErrorMessage(err, "Failed to generate recommendations."));
         queryClient.removeQueries({ queryKey: ["recommendationPage"] });
@@ -398,117 +473,120 @@ export function useRecommendationResults() {
 
   const cancelRecommendations = useCallback(async () => {
     const run = runRef.current;
-    if (!run) {
-      return;
-    }
-
-    // Notify the backend to stop computing before aborting the client fetch;
-    // aborting first alone would leave the server job running in the background.
+    if (!run) return;
+    // Notify backend to stop computing before aborting client fetch.
     try {
       await cancelRecommendation(run.id);
     } catch (err) {
       console.error("Failed to send recommendation cancellation:", err);
     }
-
     run.controller.abort();
     finishRun(run);
   }, []);
 
-  const hasResults = result.totalCount > 0;
-  const isSearchActive =
-    hasResults && searchQuery.trim() !== "" && searchResult.query !== "";
-
-  // Fetch any unloaded pages overlapping [startIndex, endIndex + prefetchMargin] via TanStack Query
-  // (deduplicates concurrent fetches and caches pages per recommendationId + query).
   const resultId = result.id;
-  const targetTotalCount = isSearchActive ? searchResult.totalCount : result.totalCount;
-  const targetRows = isSearchActive ? searchResult.rows : result.rows;
-  const targetLoadedPages = isSearchActive ? searchResult.loadedPages : result.loadedPages;
-  const targetPositions = searchResult.positions;
-  const activeQuery = isSearchActive ? searchResult.query : "";
+  const {
+    totalCount: targetTotalCount,
+    rows: targetRows,
+    loadedPages: targetLoadedPages,
+    positions: targetPositions,
+    dismissedSlots: targetDismissedSlots,
+  } = activeTarget;
+
+  const sortedDismissed = useMemo(
+    () => (dismissedIds.size === 0 ? [] : collectDismissedIndices(activeTarget, dismissedIds)),
+    [activeTarget, dismissedIds]
+  );
+
+  const bumpPageVersion = useCallback(() => {
+    const bump = <T extends SparsePageStore>(current: T, matches: boolean): T =>
+      matches ? { ...current, version: current.version + 1 } : current;
+    if (isSearchActive) {
+      setSearchResult((cur) => bump(cur, cur.query === activeQuery));
+    } else {
+      setResult((cur) => bump(cur, cur.id === resultId));
+    }
+  }, [isSearchActive, activeQuery, resultId]);
 
   const loadRange = useCallback(
     (startIndex: number, endIndex: number) => {
-      if (!resultId || targetTotalCount === 0) {
-        return;
-      }
+      if (!resultId || targetTotalCount === 0) return;
 
-      // Prefetch in both directions so scrolling up from the bottom of a long list
-      // loads previous pages before the viewport hits unloaded placeholder rows.
+      const store: SparsePageStore = {
+        totalCount: targetTotalCount,
+        rows: targetRows,
+        loadedPages: targetLoadedPages,
+        positions: targetPositions,
+        dismissedSlots: targetDismissedSlots,
+        version: 0,
+      };
+      const origStart = toOriginalIndex(startIndex, sortedDismissed);
+      const origEnd = toOriginalIndex(endIndex, sortedDismissed);
       const firstPage = Math.floor(
-        Math.max(0, startIndex - PAGE_PREFETCH_MARGIN) / RECOMMENDATION_PAGE_SIZE
+        Math.max(0, origStart - PAGE_PREFETCH_MARGIN) / RECOMMENDATION_PAGE_SIZE
       );
-      // Offset endIndex by dismissedIds.size (so dismissing rows from an earlier page still
-      // triggers the next page) plus PAGE_PREFETCH_MARGIN for seamless lookahead loading.
       const lastPage = Math.floor(
-        Math.min(
-          endIndex + dismissedIds.size + PAGE_PREFETCH_MARGIN,
-          targetTotalCount - 1
-        ) / RECOMMENDATION_PAGE_SIZE
+        Math.min(origEnd + PAGE_PREFETCH_MARGIN, targetTotalCount - 1) /
+          RECOMMENDATION_PAGE_SIZE
       );
+      visibleWindowRef.current = {
+        centerPage: Math.floor((origStart + origEnd) / 2 / RECOMMENDATION_PAGE_SIZE),
+        firstPage,
+        lastPage,
+      };
+      cancelOutOfWindowPageQueries(
+        queryClient,
+        resultId,
+        activeQuery,
+        firstPage,
+        lastPage
+      );
+
+      const errorFallback = isSearchActive
+        ? "Failed to load search results."
+        : "Failed to load recommendations.";
 
       for (let page = firstPage; page <= lastPage; page++) {
         const offset = page * RECOMMENDATION_PAGE_SIZE;
-        if (targetRows[offset] !== undefined) {
-          continue;
-        }
+        if (targetRows.has(offset)) continue;
 
         fetchPage(resultId, page, activeQuery)
           .then((data) => {
-            if (targetRows[offset] !== undefined) {
-              return;
-            }
-
-            // Mutate the sparse array in place to avoid copying tens of thousands
-            // of slots on every page fetch, then bump `version` to trigger a re-render.
-            data.recommendations.forEach((recommendation, index) => {
-              targetRows[offset + index] = recommendation;
-              if (isSearchActive) {
-                targetPositions[offset + index] =
-                  data.positions?.[index] ?? offset + index;
-              }
-            });
+            if (targetRows.has(offset)) return;
+            populateSparsePage(store, data, offset, dismissedIdsRef.current);
             targetLoadedPages.add(page);
-
-            if (isSearchActive) {
-              setSearchResult((current) =>
-                current.query === activeQuery
-                  ? { ...current, version: current.version + 1 }
-                  : current
-              );
-            } else {
-              setResult((current) =>
-                current.id === resultId
-                  ? { ...current, version: current.version + 1 }
-                  : current
-              );
+            for (const evictedPage of evictDistantPages(
+              store,
+              visibleWindowRef.current
+            )) {
+              queryClient.removeQueries({
+                queryKey: ["recommendationPage", resultId, activeQuery, evictedPage],
+                exact: true,
+              });
             }
+            bumpPageVersion();
           })
           .catch((err) => {
             if (!isAborted(err)) {
               console.error("Recommendation page request failed:", err);
-              setError(
-                getErrorMessage(
-                  err,
-                  isSearchActive
-                    ? "Failed to load search results."
-                    : "Failed to load recommendations."
-                )
-              );
+              setError(getErrorMessage(err, errorFallback));
             }
           });
       }
     },
     [
+      queryClient,
       fetchPage,
       resultId,
       targetTotalCount,
       targetRows,
       targetLoadedPages,
       targetPositions,
+      targetDismissedSlots,
+      sortedDismissed,
       activeQuery,
       isSearchActive,
-      dismissedIds.size,
+      bumpPageVersion,
     ]
   );
 
@@ -521,22 +599,15 @@ export function useRecommendationResults() {
 
       fetchPage(recommendationId, 0, query)
         .then((data) => {
-          if (searchTokenRef.current !== token) {
-            return;
-          }
-
+          if (searchTokenRef.current !== token) return;
           setSearchResult({
+            ...buildSparseStore(data, true, dismissedIdsRef.current),
             query,
-            ...buildSparseList(data, true),
-            version: 0,
             loading: false,
           });
         })
         .catch((err) => {
-          if (searchTokenRef.current !== token || isAborted(err)) {
-            return;
-          }
-
+          if (searchTokenRef.current !== token || isAborted(err)) return;
           console.error("Recommendation search failed:", err);
           setError(getErrorMessage(err, "Failed to search recommendations."));
           setSearchResult((current) => ({ ...current, loading: false }));
@@ -548,236 +619,32 @@ export function useRecommendationResults() {
   const handleSearchChange = useCallback(
     (nextQuery: string) => {
       setSearchQuery(nextQuery);
-
       const trimmed = nextQuery.trim();
       if (!trimmed || !result.id || result.totalCount === 0) {
         clearSearchResults();
         return;
       }
-
-      if (searchTimerRef.current !== null) {
-        clearTimeout(searchTimerRef.current);
-      }
       setSearchResult((current) => ({ ...current, loading: true }));
       const recommendationId = result.id;
-      searchTimerRef.current = setTimeout(() => {
-        runSearch(recommendationId, trimmed);
-      }, SEARCH_DEBOUNCE_MS);
+      scheduleSearch(() => runSearch(recommendationId, trimmed), SEARCH_DEBOUNCE_MS);
     },
-    [result.id, result.totalCount, clearSearchResults, runSearch]
-  );
-
-  const resolveOriginalPosition = useCallback(
-    (recommendation: Recommendation): number => {
-      const rows = isSearchActive ? searchResult.rows : result.rows;
-      const index = rows.indexOf(recommendation);
-      if (index === -1) {
-        return -1;
-      }
-      return isSearchActive ? (searchResult.positions[index] ?? index) : index;
-    },
-    [result.rows, isSearchActive, searchResult.rows, searchResult.positions]
-  );
-
-  const buildFeedbackPayload = useCallback(
-    (
-      eventType: FeedbackEventType,
-      recommendation: Recommendation,
-      positionOverride?: number
-    ): FeedbackEvent | null => {
-      const position =
-        positionOverride ?? resolveOriginalPosition(recommendation);
-      if (!result.id || position === -1) {
-        return null;
-      }
-      return {
-        event_type: eventType,
-        recommendation_id: result.id,
-        variant_id: recommendation.variant_id,
-        position,
-        for_player_id: result.playerId,
-        final_score: recommendation.final_score,
-      };
-    },
-    [result.id, result.playerId, resolveOriginalPosition]
+    [result.id, result.totalCount, clearSearchResults, scheduleSearch, runSearch]
   );
 
   const handleFeedback = useCallback(
     (eventType: FeedbackEventType, recommendation: Recommendation) => {
       const payload = buildFeedbackPayload(eventType, recommendation);
-      if (!payload) {
-        return;
-      }
-      void sendFeedback(payload);
+      if (payload) void sendFeedback(payload);
     },
     [buildFeedbackPayload]
   );
 
-  const { mutate: dismissMutate } = useMutation<
-    void,
-    Error,
-    DismissMutationVars,
-    DismissMutationContext | undefined
-  >({
-    mutationFn: ({ payload }) => submitFeedback(payload),
-    onMutate: async ({ recommendation, position }) => {
-      await queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
-      const key = variantKeyOf(recommendation);
-      if (key === undefined) return undefined;
-
-      clearTimer(dismissTimersRef.current, key);
-      setDismissingIds((prev) => addToSet(prev, key));
-
-      const timerId = setTimeout(() => {
-        dismissTimersRef.current.delete(key);
-        setDismissingIds((prev) => removeFromSet(prev, key));
-        setDismissedIds((prev) => addToSet(prev, key));
-      }, DISMISS_ANIMATION_MS);
-      dismissTimersRef.current.set(key, timerId);
-
-      const undoToastId = showToast({
-        variant: "info",
-        message: `Dismissed ${formatBeatmapLabel(recommendation)}`,
-        undoItem: { recommendation, position },
-      });
-
-      return { key, recommendation, undoToastId };
-    },
-    onError: (_err, _vars, context) => {
-      if (!context) return;
-      const { key, recommendation, undoToastId } = context;
-
-      clearTimer(dismissTimersRef.current, key);
-      dismissToast(undoToastId);
-      setDismissingIds((prev) => removeFromSet(prev, key));
-      setDismissedIds((prev) => removeFromSet(prev, key));
-
-      showToast({
-        variant: "danger",
-        message: `Couldn't dismiss ${formatBeatmapLabel(recommendation)}. Restored to list.`,
-      });
-    },
-  });
-
-  const { mutate: undoDismissMutate } = useMutation<
-    void,
-    Error,
-    UndoDismissMutationVars,
-    UndoDismissMutationContext | undefined
-  >({
-    mutationFn: ({ payload }) => submitFeedback(payload),
-    onMutate: async ({ recommendation, toastId }) => {
-      await queryClient.cancelQueries({ queryKey: ["recommendationPage"] });
-      const key = variantKeyOf(recommendation);
-      if (key === undefined) return undefined;
-
-      clearTimer(dismissTimersRef.current, key);
-      setDismissingIds((prev) => removeFromSet(prev, key));
-      setDismissedIds((prev) => removeFromSet(prev, key));
-      if (toastId != null) {
-        dismissToast(toastId);
-      }
-
-      return { key, recommendation };
-    },
-    onError: (_err, _vars, context) => {
-      if (!context) return;
-      const { key, recommendation } = context;
-
-      setDismissedIds((prev) => addToSet(prev, key));
-      showToast({
-        variant: "danger",
-        message: `Couldn't undo dismiss for ${formatBeatmapLabel(recommendation)}.`,
-      });
-    },
-  });
-
-  const handleDismiss = useCallback(
-    (recommendation: Recommendation) => {
-      const key = variantKeyOf(recommendation);
-      if (key === undefined || dismissedIds.has(key) || dismissingIds.has(key)) {
-        return;
-      }
-      const position = resolveOriginalPosition(recommendation);
-      const payload = buildFeedbackPayload("dismiss", recommendation, position);
-      if (!payload) {
-        return;
-      }
-      dismissMutate({ recommendation, position, payload });
-    },
-    [
-      dismissedIds,
-      dismissingIds,
-      resolveOriginalPosition,
-      buildFeedbackPayload,
-      dismissMutate,
-    ]
+  // Memoized view selector: filters out dismissed variants in O(loadedRows) without re-fetching,
+  // preserving exact totalCount and index offsets even after LRU page eviction or unloaded search dismissals.
+  const { activeRows, activeTotalCount } = useMemo(
+    () => filterDismissedRows(activeTarget, dismissedIds, sortedDismissed),
+    [activeTarget, dismissedIds, sortedDismissed]
   );
-
-  const handleUndoDismiss = useCallback(
-    (toastItem: FeedbackToast | null | undefined) => {
-      const undoItem = toastItem?.undoItem;
-      if (!undoItem || !toastItem) {
-        return;
-      }
-      const { recommendation, position } = undoItem;
-      const payload = buildFeedbackPayload(
-        "undo_dismiss",
-        recommendation,
-        position
-      );
-      if (!payload) {
-        dismissToast(toastItem.id);
-        return;
-      }
-      undoDismissMutate({
-        recommendation,
-        position,
-        payload,
-        toastId: toastItem.id,
-      });
-    },
-    [buildFeedbackPayload, dismissToast, undoDismissMutate]
-  );
-
-  const rawTarget = isSearchActive ? searchResult : result;
-
-  // Memoized view selector: filters out dismissed variants without re-fetching.
-  // Scans only loaded pages in O(loadedRows) instead of O(totalCount) so sparse
-  // 100k+ result arrays stay fast after dismissing beatmaps.
-  const { activeRows, activeTotalCount } = useMemo(() => {
-    const { rows: rawRows, totalCount: rawTotalCount, loadedPages } = rawTarget;
-    if (dismissedIds.size === 0) {
-      return { activeRows: rawRows, activeTotalCount: rawTotalCount };
-    }
-
-    const filtered: Array<Recommendation | undefined> = new Array(rawTotalCount);
-    let hiddenCount = 0;
-    const sortedPages = Array.from(loadedPages).sort((a, b) => a - b);
-
-    for (const page of sortedPages) {
-      const start = page * RECOMMENDATION_PAGE_SIZE;
-      const end = Math.min(rawTotalCount, start + RECOMMENDATION_PAGE_SIZE);
-      for (let i = start; i < end; i++) {
-        const row = rawRows[i];
-        if (row === undefined) {
-          continue;
-        }
-
-        const key = variantKeyOf(row);
-        if (key !== undefined && dismissedIds.has(key)) {
-          hiddenCount += 1;
-          continue;
-        }
-
-        filtered[i - hiddenCount] = row;
-      }
-    }
-
-    const activeTotalCount = Math.max(0, rawTotalCount - hiddenCount);
-    filtered.length = activeTotalCount;
-    return { activeRows: filtered, activeTotalCount };
-  }, [rawTarget, dismissedIds]);
 
   return {
     result,

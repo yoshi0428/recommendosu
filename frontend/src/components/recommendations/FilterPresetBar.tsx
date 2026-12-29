@@ -4,13 +4,9 @@ import { Plus, Trash3, X } from "react-bootstrap-icons";
 
 import type { SavePresetResult } from "../../hooks/useFilterPresets";
 import type { FilterPreset } from "../../types/recommendation";
-import {
-  DEFAULT_PRESET_ID,
-  summarizePresetFilters,
-} from "../../utils/filterPresets";
+import { DEFAULT_PRESET_ID, summarizePresetFilters } from "../../utils/filters";
 import PresetSaveControl from "./PresetSaveControl";
-
-import "./FilterPresetBar.css";
+import "./RecommendationToolbar.css";
 
 export interface ActiveModePill {
   label: string;
@@ -31,8 +27,7 @@ export interface FilterPresetBarProps {
 
 /**
  * Horizontally scrollable preset chip bar displayed above the recommendation
- * list. Includes a built-in Default reset chip, user-saved removable preset
- * chips, active-state highlighting, and an inline "+ Save filters" form.
+ * list, with Default reset chip, user-saved preset chips, and inline save form.
  */
 function FilterPresetBar({
   presets,
@@ -47,24 +42,16 @@ function FilterPresetBar({
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Translate vertical mouse-wheel scrolling over the preset strip into
-  // horizontal scrolling (up -> left, down -> right).
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) {
-      return;
-    }
-
+    if (!el) return;
     const handleWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth) {
-        return;
-      }
+      if (el.scrollWidth <= el.clientWidth) return;
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
         el.scrollLeft += e.deltaY;
       }
     };
-
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
   }, []);
@@ -74,19 +61,8 @@ function FilterPresetBar({
     ? summarizePresetFilters(pendingDelete.filters)
     : [];
 
-  const handleRequestDelete = (preset: FilterPreset) => {
-    setPendingDelete(preset);
-    setDeleteModalOpen(true);
-  };
-
-  const handleCloseDeleteModal = () => {
-    setDeleteModalOpen(false);
-  };
-
   const handleConfirmDelete = () => {
-    if (!pendingDelete) {
-      return;
-    }
+    if (!pendingDelete) return;
     onDeletePreset(pendingDelete.id);
     setDeleteModalOpen(false);
   };
@@ -97,7 +73,7 @@ function FilterPresetBar({
         className="filter-preset-bar flex-shrink-0"
         aria-label="Filter presets"
       >
-        <div ref={scrollRef} className="filter-preset-scroll">
+        <div ref={scrollRef} className="filter-preset-scroll scrollbar-hidden">
           {activeMode && (
             <div
               className="filter-preset-mode-pill"
@@ -148,7 +124,10 @@ function FilterPresetBar({
                   type="button"
                   className="filter-preset-pill-delete"
                   aria-label={`Delete preset ${preset.name}`}
-                  onClick={() => handleRequestDelete(preset)}
+                  onClick={() => {
+                    setPendingDelete(preset);
+                    setDeleteModalOpen(true);
+                  }}
                 >
                   <X aria-hidden="true" />
                 </button>
@@ -157,7 +136,7 @@ function FilterPresetBar({
           })}
         </div>
 
-        <div className="filter-preset-actions">
+        <div className="flex-shrink-0">
           <PresetSaveControl
             onSave={onSavePreset}
             triggerLabel="Save filters"
@@ -170,15 +149,19 @@ function FilterPresetBar({
 
       <Modal
         show={deleteModalOpen}
-        onHide={handleCloseDeleteModal}
+        onHide={() => setDeleteModalOpen(false)}
         onExited={() => setPendingDelete(null)}
         centered
-        contentClassName="filter-preset-delete-modal"
+        contentClassName="border"
       >
         <Modal.Header closeButton className="border-0 pb-0 align-items-start">
           {pendingDelete && (
             <div className="d-flex align-items-center gap-3">
-              <div className="filter-preset-delete-icon" aria-hidden="true">
+              <div
+                className="d-inline-flex align-items-center justify-content-center flex-shrink-0 rounded-circle bg-danger-subtle text-danger-emphasis border border-danger-subtle"
+                style={{ width: "2.35rem", height: "2.35rem" }}
+                aria-hidden="true"
+              >
                 <Trash3 size={18} />
               </div>
               <div>
@@ -195,21 +178,23 @@ function FilterPresetBar({
 
         <Modal.Body className="pt-3 pb-2">
           {pendingDelete && (
-            <div className="filter-preset-delete-summary rounded-3 border p-3">
-              <div className="filter-preset-summary-heading text-body-secondary mb-2">
+            <div className="bg-body-tertiary rounded-3 border p-3">
+              <div
+                className="text-body-secondary text-uppercase fw-semibold mb-2"
+                style={{ fontSize: "0.7rem", letterSpacing: "0.05em" }}
+              >
                 Saved settings
               </div>
 
               {pendingSummary.length > 0 ? (
                 <div className="d-flex flex-wrap gap-2">
                   {pendingSummary.map(({ label, value }) => (
-                    <span key={label} className="filter-preset-summary-badge">
-                      <span className="filter-preset-summary-label">
-                        {label}:
-                      </span>{" "}
-                      <span className="filter-preset-summary-value">
-                        {value}
-                      </span>
+                    <span
+                      key={label}
+                      className="d-inline-flex align-items-baseline gap-1 px-2 py-1 rounded-pill border bg-body small"
+                    >
+                      <span className="text-body-secondary">{label}:</span>{" "}
+                      <span className="fw-semibold">{value}</span>
                     </span>
                   ))}
                 </div>
@@ -226,7 +211,7 @@ function FilterPresetBar({
           <Button
             variant="outline-secondary"
             size="sm"
-            onClick={handleCloseDeleteModal}
+            onClick={() => setDeleteModalOpen(false)}
           >
             Cancel
           </Button>

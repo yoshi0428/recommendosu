@@ -5,7 +5,7 @@ import type {
 } from "../types/recommendation";
 import { DEFAULT_EXCLUDED_MODS } from "../utils/recommendation";
 import ModCheckboxes from "./ModCheckboxes";
-import "./ModOptions.css";
+import "./SettingsModal.css";
 
 export interface ModOptionsProps {
   settings: RecommendationSettings;

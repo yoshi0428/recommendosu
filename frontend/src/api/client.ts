@@ -3,8 +3,11 @@ import type {
   FeedbackEvent,
   RecommendationPageResponse,
   RecommendationSettings,
+  RemotePresetResponse,
   User,
 } from "../types/recommendation";
+
+export type { RemotePresetResponse } from "../types/recommendation";
 
 const API_BASE = "/api/v1";
 
@@ -15,6 +18,11 @@ interface ValidationErrorItem {
 
 interface ErrorResponseBody {
   detail?: string | ValidationErrorItem[];
+}
+
+interface ApiRequestInit extends Omit<RequestInit, "body"> {
+  body?: BodyInit | null;
+  json?: unknown;
 }
 
 // Backend validation errors may return `detail` as an array of `{ loc, msg }`
@@ -38,15 +46,40 @@ async function responseError(
   );
 }
 
-async function apiJson<T>(
+function buildRequestInit(options: ApiRequestInit = {}): RequestInit {
+  const { json, headers, credentials = "include", ...rest } = options;
+  if (json === undefined) {
+    return { ...rest, credentials, ...(headers !== undefined && { headers }) };
+  }
+  return {
+    ...rest,
+    credentials,
+    headers: {
+      "Content-Type": "application/json",
+      ...(headers as Record<string, string> | undefined),
+    },
+    body: JSON.stringify(json),
+  };
+}
+
+async function apiFetch(
   path: string,
   request: string,
-  options?: RequestInit
-): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, options);
+  options?: ApiRequestInit
+): Promise<Response> {
+  const response = await fetch(`${API_BASE}${path}`, buildRequestInit(options));
   if (!response.ok) {
     throw await responseError(response, request);
   }
+  return response;
+}
+
+async function apiJson<T>(
+  path: string,
+  request: string,
+  options?: ApiRequestInit
+): Promise<T> {
+  const response = await apiFetch(path, request, options);
   return (await response.json()) as T;
 }
 
@@ -54,9 +87,7 @@ async function apiJson<T>(
  * Fetches the currently authenticated user session.
  */
 export async function getCurrentUser(): Promise<User | null> {
-  const response = await fetch(`${API_BASE}/auth/me`, {
-    credentials: "include",
-  });
+  const response = await fetch(`${API_BASE}/auth/me`, buildRequestInit());
   return response.ok ? ((await response.json()) as User) : null;
 }
 
@@ -64,10 +95,10 @@ export async function getCurrentUser(): Promise<User | null> {
  * Ends the current authenticated session on the server.
  */
 export async function logout(): Promise<void> {
-  const response = await fetch(`${API_BASE}/auth/logout`, {
-    method: "POST",
-    credentials: "include",
-  });
+  const response = await fetch(
+    `${API_BASE}/auth/logout`,
+    buildRequestInit({ method: "POST" })
+  );
   if (!response.ok) {
     throw new Error("Failed to log out.");
   }
@@ -100,20 +131,17 @@ export async function getRecommendations(
   body: RecommendationSettings,
   options: GetRecommendationsOptions = {}
 ): Promise<RecommendationPageResponse | null> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.recommendationId && {
-      "X-Recommendation-Id": options.recommendationId,
-    }),
-  };
-
-  const response = await fetch(`${API_BASE}/recommend`, {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: JSON.stringify(body),
-    signal: options.signal,
-  });
+  const response = await fetch(
+    `${API_BASE}/recommend`,
+    buildRequestInit({
+      method: "POST",
+      headers: options.recommendationId
+        ? { "X-Recommendation-Id": options.recommendationId }
+        : undefined,
+      json: body,
+      signal: options.signal,
+    })
+  );
 
   // A server-cancelled request ends with 204 and no body.
   if (response.status === 204) {
@@ -166,7 +194,7 @@ export function getRecommendationPage(
   return apiJson<RecommendationPageResponse>(
     `/recommend/${recommendationId}/page?${params}`,
     "Recommendation page request",
-    { credentials: "include", signal: options.signal }
+    { signal: options.signal }
   );
 }
 
@@ -179,7 +207,7 @@ export function cancelRecommendation(
   return apiJson<Record<string, unknown>>(
     `/recommend/${recommendationId}/cancel`,
     "Cancellation request",
-    { method: "POST", credentials: "include" }
+    { method: "POST" }
   );
 }
 
@@ -189,68 +217,45 @@ export function cancelRecommendation(
  */
 export async function sendFeedback(event: FeedbackEvent): Promise<void> {
   try {
-    await fetch(`${API_BASE}/feedback`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(event),
-      keepalive: true,
-    });
+    await fetch(
+      `${API_BASE}/feedback`,
+      buildRequestInit({ method: "POST", json: event, keepalive: true })
+    );
   } catch {
     // Telemetry is best-effort; drop failed events silently.
   }
 }
 
 /**
- * Submits an explicit user feedback mutation (dismiss, undo_dismiss, like, unlike)
+ * Submits an explicit user feedback mutation (dismiss, undo_dismiss)
  * and throws on HTTP or network failure so optimistic UI updates can roll back cleanly.
  */
 export async function submitFeedback(event: FeedbackEvent): Promise<void> {
-  const response = await fetch(`${API_BASE}/feedback`, {
+  await apiFetch("/feedback", "Feedback request", {
     method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(event),
+    json: event,
   });
-  if (!response.ok) {
-    throw await responseError(response, "Feedback request");
-  }
 }
 
 /**
  * Fetches the number of beatmaps currently dismissed by the signed-in player.
  */
 export function getDismissedCount(): Promise<{ count: number }> {
-  return apiJson<{ count: number }>("/dismissed", "Dismissed count request", {
-    credentials: "include",
-  });
+  return apiJson<{ count: number }>("/dismissed", "Dismissed count request");
 }
 
 /**
  * Clears all persisted beatmap dismissals for the signed-in player.
  */
 export async function clearDismissedMaps(): Promise<void> {
-  const response = await fetch(`${API_BASE}/dismissed`, {
+  await apiFetch("/dismissed", "Clear dismissed request", {
     method: "DELETE",
-    credentials: "include",
   });
-  if (!response.ok) {
-    throw await responseError(response, "Clear dismissed request");
-  }
-}
-
-export interface RemotePresetResponse {
-  name: string;
-  settings: Partial<RecommendationSettings>;
-  created_at: string;
-  updated_at: string;
 }
 
 /** Lists server-saved filter presets for the authenticated player (synced with Discord). */
 export function listRemotePresets(): Promise<RemotePresetResponse[]> {
-  return apiJson<RemotePresetResponse[]>("/presets", "List presets request", {
-    credentials: "include",
-  });
+  return apiJson<RemotePresetResponse[]>("/presets", "List presets request");
 }
 
 /** Creates or overwrites a named filter preset on the server. */
@@ -260,9 +265,7 @@ export function saveRemotePreset(
 ): Promise<RemotePresetResponse> {
   return apiJson<RemotePresetResponse>("/presets", "Save preset request", {
     method: "PUT",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, settings }),
+    json: { name, settings },
   });
 }
 
@@ -271,9 +274,6 @@ export function deleteRemotePreset(name: string): Promise<{ deleted: boolean }> 
   return apiJson<{ deleted: boolean }>(
     `/presets/${encodeURIComponent(name)}`,
     "Delete preset request",
-    {
-      method: "DELETE",
-      credentials: "include",
-    }
+    { method: "DELETE" }
   );
 }
