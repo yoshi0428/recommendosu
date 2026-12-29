@@ -1,210 +1,184 @@
 package com.recommendosu.shared.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.recommendosu.shared.JsonSupport;
 import com.recommendosu.shared.Mods;
 import com.recommendosu.shared.ScoringDefaults;
-import io.swagger.v3.oas.annotations.media.Schema;
+import tools.jackson.core.JacksonException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Complete recommendation request payload shared between frontend, backend, and Discord bot.
- */
-@Schema(description = "Filter, ability-profile, and scoring settings for a recommendation request")
+/** Recommendation request payload shared between frontend, backend, and Discord bot. */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class RecommendationSettings {
     public static final int MAX_LIMIT = 10_000_000;
-    private static final Set<String> VALID_BEATMAP_STATUSES = Set.of("ranked", "loved", "all");
 
-    @Schema(description = "Maximum number of ranked variants to retain in the cache", defaultValue = "10000000", minimum = "1", maximum = "10000000")
     @JsonProperty("limit")
     public int limit = MAX_LIMIT;
 
-    @Schema(description = "Optional per-seed nearest-neighbor cap during content similarity scan (null scans all candidates)", nullable = true, minimum = "1")
-    @JsonProperty("neighbors_k")
+    @JsonIgnore
+    public String beatmapStatus = "all";
+
+    @JsonIgnore
     public Integer neighborsK = null;
 
-    @Schema(description = "Target osu! numeric user ID (defaults to the signed-in player on web requests; required on bot requests unless seed_beatmap_id is set)", nullable = true)
     @JsonProperty("player_id")
     public Long playerId = null;
 
-    @Schema(description = "Optional single catalog beatmap ID to find similar maps to (bypasses player play history as seeds)", nullable = true)
     @JsonProperty("seed_beatmap_id")
     public String seedBeatmapId = null;
 
-    @Schema(description = "Optional canonical mod combination of the seed beatmap (e.g. \"HDDT\", defaults to \"NM\")", nullable = true)
     @JsonProperty("seed_mods")
     public String seedMods = null;
 
-    @Schema(description = "Minimum ranked/loved beatmap year (inclusive, 2007 to current UTC year)", nullable = true, minimum = "2007")
     @JsonProperty("min_year")
     public Integer minYear = null;
 
-    @Schema(description = "Maximum ranked/loved beatmap year (inclusive, 2007 to current UTC year)", nullable = true, minimum = "2007")
     @JsonProperty("max_year")
     public Integer maxYear = null;
 
-    @Schema(description = "Allowed individual mod acronyms (e.g. [\"HD\", \"DT\"]); empty/null allows all non-excluded mods", nullable = true)
+    @JsonProperty("min_date")
+    public String minDate = null;
+
+    @JsonProperty("max_date")
+    public String maxDate = null;
+
     @JsonProperty("mods")
     public List<String> mods = null;
 
-    @Schema(description = "Excluded individual mod acronyms (e.g. [\"EZ\", \"HT\", \"FL\"])", nullable = true)
     @JsonProperty("excluded_mods")
     public List<String> excludedMods = null;
 
-    @Schema(description = "Exclude beatmaps already present in the player's scores or synced play history", defaultValue = "true")
     @JsonProperty("exclude_already_played")
     public boolean excludeAlreadyPlayed = true;
 
-    @Schema(description = "Exclude beatmaps the player previously dismissed via 'Not interested'", defaultValue = "true")
     @JsonProperty("exclude_dismissed")
     public boolean excludeDismissed = true;
 
-    @Schema(description = "Ignore recent-only plays when computing the player's difficulty profile", defaultValue = "false")
     @JsonProperty("exclude_recent_plays")
     public boolean excludeRecentPlays = false;
 
-    @Schema(description = "Beatmap leaderboard status filter", allowableValues = {"all", "ranked", "loved"}, defaultValue = "all")
-    @JsonProperty("beatmap_status")
-    public String beatmapStatus = "all";
+    @JsonProperty("beatmap_statuses")
+    public List<String> beatmapStatuses = null;
 
-    @Schema(description = "When true, match only the exact combination in mods rather than subsets", defaultValue = "false")
+    @JsonIgnore
+    private String legacyBeatmapStatus = null;
+
+    /** Backward-compatible deserializer for legacy {@code "beatmap_status"} single-string payloads. */
+    @JsonSetter("beatmap_status")
+    public void setLegacyBeatmapStatus(String status) {
+        this.legacyBeatmapStatus = status;
+    }
+
     @JsonProperty("exact_mods")
     public boolean exactMods = false;
 
-    @Schema(description = "Standard-deviation multiplier defining the automatic star-rating window when min_stars/max_stars are omitted", defaultValue = "1.0", minimum = "0")
     @JsonProperty("difficulty_star_std_multiplier")
     public double difficultyStarStdMultiplier = ScoringDefaults.DIFFICULTY_STAR_STD_MULTIPLIER;
 
-    @Schema(description = "Minimum mod-adjusted star rating (inclusive)", nullable = true)
     @JsonProperty("min_stars")
     public Double minStars = null;
 
-    @Schema(description = "Maximum mod-adjusted star rating (inclusive)", nullable = true)
     @JsonProperty("max_stars")
     public Double maxStars = null;
 
-    @Schema(description = "Minimum mod-adjusted BPM (inclusive)", nullable = true)
     @JsonProperty("min_bpm")
     public Double minBpm = null;
 
-    @Schema(description = "Maximum mod-adjusted BPM (inclusive)", nullable = true)
     @JsonProperty("max_bpm")
     public Double maxBpm = null;
 
-    @Schema(description = "Minimum mod-adjusted SS pp (inclusive)", nullable = true)
     @JsonProperty("min_pp")
     public Double minPp = null;
 
-    @Schema(description = "Maximum mod-adjusted SS pp (inclusive)", nullable = true)
     @JsonProperty("max_pp")
     public Double maxPp = null;
 
-    @Schema(description = "Minimum mod-adjusted approach rate (inclusive)", nullable = true)
     @JsonProperty("min_ar")
     public Double minAr = null;
 
-    @Schema(description = "Maximum mod-adjusted approach rate (inclusive)", nullable = true)
     @JsonProperty("max_ar")
     public Double maxAr = null;
 
-    @Schema(description = "Minimum mod-adjusted overall difficulty (inclusive)", nullable = true)
     @JsonProperty("min_od")
     public Double minOd = null;
 
-    @Schema(description = "Maximum mod-adjusted overall difficulty (inclusive)", nullable = true)
     @JsonProperty("max_od")
     public Double maxOd = null;
 
-    @Schema(description = "Minimum mod-adjusted beatmap length in seconds (inclusive)", nullable = true)
     @JsonProperty("min_length")
     public Double minLength = null;
 
-    @Schema(description = "Maximum mod-adjusted beatmap length in seconds (inclusive)", nullable = true)
     @JsonProperty("max_length")
     public Double maxLength = null;
 
-    @Schema(description = "Minimum max combo (inclusive)", nullable = true)
     @JsonProperty("min_combo")
     public Double minCombo = null;
 
-    @Schema(description = "Maximum max combo (inclusive)", nullable = true)
     @JsonProperty("max_combo")
     public Double maxCombo = null;
 
-    @Schema(description = "Minimum mod-adjusted circle size (inclusive)", nullable = true)
     @JsonProperty("min_cs")
     public Double minCs = null;
 
-    @Schema(description = "Maximum mod-adjusted circle size (inclusive)", nullable = true)
     @JsonProperty("max_cs")
     public Double maxCs = null;
 
-    @Schema(description = "Minimum standard-deviation floors per difficulty-profile feature (star_rating, ar, od, bpm)")
     @JsonProperty("difficulty_std_floors")
     public Map<String, Double> difficultyStdFloors = new LinkedHashMap<>(ScoringDefaults.DIFFICULTY_STD_FLOORS);
 
-    @Schema(description = "Per-feature weights used in the Gaussian difficulty match score")
     @JsonProperty("difficulty_feature_weights")
     public Map<String, Double> difficultyFeatureWeights = new LinkedHashMap<>(ScoringDefaults.DIFFICULTY_FEATURE_WEIGHTS);
 
-    @Schema(description = "Per-feature weights used in the 10-feature content similarity distance")
     @JsonProperty("similarity_feature_weights")
     public Map<String, Double> similarityFeatureWeights = new LinkedHashMap<>(ScoringDefaults.SIMILARITY_FEATURE_WEIGHTS);
 
-    @Schema(description = "Weight multiplier for top plays in mod preference estimation", defaultValue = "3.0")
     @JsonProperty("top_weight")
     public double topWeight = ScoringDefaults.TOP_WEIGHT;
 
-    @Schema(description = "Weight multiplier for recent plays in mod preference estimation", defaultValue = "1.0")
     @JsonProperty("recent_weight")
     public double recentWeight = ScoringDefaults.RECENT_WEIGHT;
 
-    @Schema(description = "PP scaling factor in mod preference estimation", defaultValue = "0.25")
     @JsonProperty("pp_weight")
     public double ppWeight = ScoringDefaults.PP_WEIGHT;
 
-    @Schema(description = "Weight multiplier for top plays in ability and classifier profiling", defaultValue = "1.0")
     @JsonProperty("ability_top_weight")
     public double abilityTopWeight = ScoringDefaults.ABILITY_TOP_WEIGHT;
 
-    @Schema(description = "Weight multiplier for recent plays in ability and classifier profiling", defaultValue = "2.0")
     @JsonProperty("ability_recent_weight")
     public double abilityRecentWeight = ScoringDefaults.ABILITY_RECENT_WEIGHT;
 
-    @Schema(description = "PP scaling factor in ability and classifier profiling", defaultValue = "0.05")
     @JsonProperty("ability_pp_weight")
     public double abilityPpWeight = ScoringDefaults.ABILITY_PP_WEIGHT;
 
-    @Schema(description = "Exponential half-life in days for recency decay in ability and classifier profiling", defaultValue = "30.0")
     @JsonProperty("recency_half_life_days")
     public double recencyHalfLifeDays = ScoringDefaults.RECENCY_HALF_LIFE_DAYS;
 
-    @Schema(description = "Composite score blending weights and sort keys")
     @JsonProperty("recommendation_config")
     public RecommendationConfig recommendationConfig = new RecommendationConfig();
 
-    /**
-     * Populates default maps/lists for omitted fields, normalizes mod strings to trimmed uppercase,
-     * and validates scalar constraints.
-     *
-     * @throws IllegalArgumentException if any setting is outside its allowed range or domain
-     */
+    /** Populates defaults, normalizes mods/dates/statuses, and validates all constraints. */
     public void normalizeAndValidate() {
         applyDefaults();
         validate();
     }
 
     private void applyDefaults() {
-        if (beatmapStatus == null) {
-            beatmapStatus = "all";
+        if (beatmapStatuses == null) {
+            beatmapStatuses = resolveLegacyStatus(legacyBeatmapStatus);
+        } else {
+            beatmapStatuses = normalizeStatusList(beatmapStatuses);
         }
+        legacyBeatmapStatus = null;
         if (mods != null) {
             mods = normalizeModList(mods);
         }
@@ -221,6 +195,8 @@ public final class RecommendationSettings {
             seedMods = seedMods.trim();
             seedMods = seedMods.isEmpty() ? null : Mods.canonicalizeMods(seedMods);
         }
+        minDate = normalizeDateString(minDate);
+        maxDate = normalizeDateString(maxDate);
         if (difficultyStdFloors == null) {
             difficultyStdFloors = new LinkedHashMap<>(ScoringDefaults.DIFFICULTY_STD_FLOORS);
         }
@@ -239,14 +215,10 @@ public final class RecommendationSettings {
         if (limit < 1 || limit > MAX_LIMIT) {
             throw new IllegalArgumentException("limit must be between 1 and " + MAX_LIMIT);
         }
-        if (neighborsK != null && neighborsK < 1) {
-            throw new IllegalArgumentException("neighbors_k must be >= 1");
-        }
         validateYear("min_year", minYear);
         validateYear("max_year", maxYear);
-        if (!VALID_BEATMAP_STATUSES.contains(beatmapStatus)) {
-            throw new IllegalArgumentException("beatmap_status must be one of ranked, loved, all");
-        }
+        validateRanges();
+        validateStatuses();
         if (difficultyStarStdMultiplier < 0.0 || !Double.isFinite(difficultyStarStdMultiplier)) {
             throw new IllegalArgumentException("difficulty_star_std_multiplier must be >= 0");
         }
@@ -255,12 +227,114 @@ public final class RecommendationSettings {
         }
     }
 
+    /** Validates that every configured {@code min_*} bound is {@code <=} its matching {@code max_*} bound. */
+    public void validateRanges() {
+        validateRange("stars", minStars, maxStars);
+        validateRange("bpm", minBpm, maxBpm);
+        validateRange("pp", minPp, maxPp);
+        validateRange("ar", minAr, maxAr);
+        validateRange("od", minOd, maxOd);
+        validateRange("length", minLength, maxLength);
+        validateRange("combo", minCombo, maxCombo);
+        validateRange("cs", minCs, maxCs);
+        Integer minYmd = resolvedMinDateYmd();
+        Integer maxYmd = resolvedMaxDateYmd();
+        if (minYmd != null && maxYmd != null && minYmd > maxYmd) {
+            throw new IllegalArgumentException("min_date must be <= max_date");
+        }
+    }
+
+    private static void validateRange(String name, Double min, Double max) {
+        if (min != null && max != null && min > max) {
+            throw new IllegalArgumentException("min_" + name + " (" + min + ") cannot be greater than max_" + name + " (" + max + ")");
+        }
+    }
+
+    /** Resolves inclusive lower date bound as packed {@code YYYYMMDD}, preferring {@link #minDate} over {@link #minYear}. */
+    public Integer resolvedMinDateYmd() {
+        String norm = normalizeDateString(minDate);
+        if (norm != null) {
+            return Mods.parseBeatmapDateYmd(norm, "min_date");
+        }
+        return minYear != null ? Mods.yearStartYmd(minYear) : null;
+    }
+
+    /** Resolves inclusive upper date bound as packed {@code YYYYMMDD}, preferring {@link #maxDate} over {@link #maxYear}. */
+    public Integer resolvedMaxDateYmd() {
+        String norm = normalizeDateString(maxDate);
+        if (norm != null) {
+            return Mods.parseBeatmapDateYmd(norm, "max_date");
+        }
+        return maxYear != null ? Mods.yearEndYmd(maxYear) : null;
+    }
+
+    private static String normalizeDateString(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     private static void validateYear(String fieldName, Integer year) {
         int maxYear = Mods.maxBeatmapYear();
         if (year != null && (year < Mods.MIN_BEATMAP_YEAR || year > maxYear)) {
-            throw new IllegalArgumentException(
-                    fieldName + " must be between " + Mods.MIN_BEATMAP_YEAR + " and " + maxYear);
+            throw new IllegalArgumentException(fieldName + " must be between " + Mods.MIN_BEATMAP_YEAR + " and " + maxYear);
         }
+    }
+
+    /** Returns an independent deep copy of this settings object via JSON round-trip. */
+    public RecommendationSettings deepCopy() {
+        try {
+            String json = JsonSupport.MAPPER.writeValueAsString(this);
+            return JsonSupport.MAPPER.readValue(json, RecommendationSettings.class);
+        } catch (JacksonException e) {
+            throw new IllegalArgumentException("Invalid recommendation settings.", e);
+        }
+    }
+
+    /** Returns the normalized set of allowed beatmap statuses. */
+    public Set<String> resolvedBeatmapStatuses() {
+        List<String> list = beatmapStatuses != null ? beatmapStatuses : resolveLegacyStatus(legacyBeatmapStatus);
+        return Set.copyOf(list);
+    }
+
+    /** Returns {@code true} when every catalog beatmap status is allowed. */
+    public boolean allowsAllStatuses() {
+        return resolvedBeatmapStatuses().containsAll(Mods.VALID_BEATMAP_STATUSES);
+    }
+
+    private void validateStatuses() {
+        if (beatmapStatuses == null || beatmapStatuses.isEmpty()) {
+            throw new IllegalArgumentException("beatmap_statuses must include at least one status");
+        }
+        for (String status : beatmapStatuses) {
+            if (!Mods.VALID_BEATMAP_STATUSES.contains(status)) {
+                throw new IllegalArgumentException(
+                        "beatmap_statuses entries must be one of " + String.join(", ", Mods.BEATMAP_STATUSES));
+            }
+        }
+    }
+
+    private static List<String> resolveLegacyStatus(String legacy) {
+        if (legacy == null || legacy.isBlank()) {
+            return new ArrayList<>(Mods.DEFAULT_BEATMAP_STATUSES);
+        }
+        String normalized = legacy.trim().toLowerCase(Locale.ROOT);
+        if ("all".equals(normalized)) {
+            return new ArrayList<>(Mods.DEFAULT_BEATMAP_STATUSES);
+        }
+        return new ArrayList<>(List.of(normalized));
+    }
+
+    private static List<String> normalizeStatusList(List<String> input) {
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        for (String status : input) {
+            if (status != null && !status.isBlank()) {
+                normalized.add(status.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        return new ArrayList<>(normalized);
     }
 
     private static List<String> normalizeModList(List<String> input) {

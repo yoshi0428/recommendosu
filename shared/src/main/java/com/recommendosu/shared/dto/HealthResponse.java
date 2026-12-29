@@ -1,15 +1,15 @@
 package com.recommendosu.shared.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import io.swagger.v3.oas.annotations.media.Schema;
 
-/**
- * Liveness response payload for {@code GET /health}.
- *
- * @param status health indicator (always {@code "ok"} when serving traffic)
- */
-@Schema(description = "Service liveness status")
+/** Liveness response payload for {@code GET /health}. */
 public record HealthResponse(
-        @Schema(description = "Health status string", example = "ok")
-        @JsonProperty("status") String status
-) {}
+        @JsonProperty("status") String status,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("catalog_synced_at") String catalogSyncedAt
+) {
+    public HealthResponse(String status) {
+        this(status, null);
+    }
+}

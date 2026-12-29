@@ -1,15 +1,15 @@
 package com.recommendosu.shared.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import io.swagger.v3.oas.annotations.media.Schema;
 
-/**
- * Response payload for {@code GET /api/v1/auth/me}.
- *
- * @param playerId osu! numeric user ID of the signed-in player
- */
-@Schema(description = "Authenticated osu! player identity")
+/** Authenticated osu! player identity returned by {@code GET /api/v1/auth/me}. */
 public record AuthMeResponse(
-        @Schema(description = "osu! numeric user ID", example = "124493")
-        @JsonProperty("player_id") long playerId
-) {}
+        @JsonProperty("player_id") long playerId,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("catalog_synced_at") String catalogSyncedAt
+) {
+    public AuthMeResponse(long playerId) {
+        this(playerId, null);
+    }
+}
