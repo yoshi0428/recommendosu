@@ -53,7 +53,7 @@ You can download the `.osu` files, the classifier database, and the recommender 
 
 - **Live Backend & Discord Bot:** JDK 25 (OpenJDK / Eclipse Temurin 25), Maven 3.9+, Spring Boot 4.2, sqlite-jdbc 3.55, JDA 6.8.
 - **Frontend:** Node.js + npm (React 19, TypeScript, Vite, Bootstrap, TanStack Query).
-- **Offline Classifier & Catalog DB Setup (Python 3.14+):** `numpy`, `scikit-learn`, `rosu-pp-py`, `pytest`, `pytest-cov`, `tqdm`, `xgboost`, stdlib `compression.zstd` (or `zstandard` on Python <3.14), plus `pandas`/`torch` in `requirements-dev.txt` for notebook evaluation and training the `SmallMLP` branch in `train_classifier.py`.
+- **Offline Classifier & Catalog DB Setup (Python 3.14+):** `numpy`, `scikit-learn`, `rosu-pp-py`, `pytest`, `pytest-cov`, `tqdm`, `xgboost`, stdlib `compression.zstd` (or `zstandard` on Python <3.14), plus `polars`/`torch` in `requirements-dev.txt` for notebook evaluation/EDA and training the `SmallMLP` branch in `train_classifier.py`.
 
 ## Architecture & Running Locally
 

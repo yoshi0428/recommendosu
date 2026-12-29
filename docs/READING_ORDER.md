@@ -199,6 +199,7 @@ Base path: `catalog/`
    - [fetcher.py](../catalog/ingest/fetcher.py) - Stage 2 streaming multi-worker direct `.osu` fetcher (`osu.ppy.sh` + `osu.direct` via pooled `requests.Session`, gzip decompression, rate-limit header awareness, rolling 24h caps, cross-mirror failover, strict MD5 verification, and shared `download_osu_bytes()` helper).
    - [incremental_builder.py](../catalog/ingest/incremental_builder.py) - Stage 3 incremental `rosu-pp-py` (`lazer=True`) 20-mod difficulty pool (hard per-map timeouts + `is_suspicious()` guard), `beatmaps.last_updated_date` (`YYYYMMDD`) & `catalog_metadata('status_synced_at')` stamping, fast `status_dirty` SQL updates, in-memory batched NM1–NM5 inference (`reclassify_catalog()`), and full-beatmap quarantine.
    - [cli.py](../catalog/ingest/cli.py) - unified CLI (`sync`, `fetch`, `build`, `reclassify`, `status`, `quarantine`).
+   - [catalog_analysis.ipynb](../catalog/catalog_analysis.ipynb) - Polars full-catalog EDA notebook covering status/era trends (2007–2026), 20-mod PP physics, NM1–NM5 skill landscape, and mapper fingerprints.
 
 ### C. Test suite (`catalog/tests/`)
 7. Parsing, mods & catalog DB tests: [test_parser.py](../catalog/tests/test_parser.py), [test_beatmap_mods.py](../catalog/tests/test_beatmap_mods.py), [test_recommender_db_setup.py](../catalog/tests/test_recommender_db_setup.py).
