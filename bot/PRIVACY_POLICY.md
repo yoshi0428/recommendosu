@@ -1,6 +1,6 @@
 # recommendosu Discord bot: Privacy Policy
 
-Effective: December 28, 2026
+Effective: December 29, 2026
 
 This policy covers the recommendosu Discord bot (the "bot"), which yoshi0428 runs. It tells what the bot stores about your use, why, for how long, and how to have it removed. It does not cover the recommendosu.com website.
 
@@ -40,6 +40,8 @@ The data is used only to run the commands that you use:
 The logs are used to fix problems.
 
 The data is not sold. It is not used for advertising, analytics or tracking.
+
+Because the bot shares the same runtime database (`app.db`) as the website, the operator may occasionally include de-identified public scores and play history in a sanitized research snapshot (`app.public.db`). Before any snapshot is published, all Discord user IDs, `/link` records, and `/preset` records are deleted, osu! player and score IDs are replaced with synthetic IDs, and `VACUUM` is run on the database.
 
 ## Who else receives data
 

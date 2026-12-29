@@ -3,7 +3,7 @@ import contactMd from "../content/contact.md?raw";
 import privacyMd from "../content/privacy.md?raw";
 import termsMd from "../content/terms.md?raw";
 
-const EFFECTIVE_DATE = "Effective: December 28, 2026";
+const EFFECTIVE_DATE = "Effective: December 29, 2026";
 
 interface LegalPageConfig {
   title: string;

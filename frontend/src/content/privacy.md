@@ -52,6 +52,8 @@ The site has no advertising cookies and no third-party analytics.
 
 The data is used to log you in, to sync your presets and dismissed maps, to make recommendations, to improve them, and to fix problems. The data is not sold. It is not used for advertising.
 
+From time to time, the operator may also publish a sanitized snapshot of the runtime database (`app.public.db`) for reproducible recommender evaluation and research. Before release, `catalog/censor_app_db.py` deletes all login sessions, osu! OAuth tokens and states, Discord links, and saved presets, replaces `player_id`, `for_player_id`, `score_id`, and `recommendation_id` across stored scores, play history, dismissals, and feedback events with synthetic IDs, and runs `VACUUM` so deleted rows do not remain in free database pages.
+
 ## Who else receives data
 
 - osu! (ppy Pty Ltd): the site sends player IDs and login data to the osu! API. Your browser loads map covers and audio previews directly from osu! servers. Thus, osu! receives your IP address. See the [osu! privacy policy](https://osu.ppy.sh/legal/en/Privacy).
@@ -67,6 +69,7 @@ The data is used to log you in, to sync your presets and dismissed maps, to make
 - To stop the access of the site to your osu! account, remove the app in your osu! account settings.
 - To have other data removed, use the contacts below. This includes scores, play history, clicks, previews, dismissals, and log entries. You can also ask which data the site stores about you.
 - If someone runs the recommender for your account later, the site gets your public scores again.
+- Removing your data deletes it from the live server and excludes it from future sanitized snapshots, though already-published pseudonymized snapshots cannot be traced back to your osu! account.
 
 ## Children
 

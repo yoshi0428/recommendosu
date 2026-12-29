@@ -111,6 +111,16 @@ python -m catalog.ingest.cli quarantine --reason classifier_failed --requeue
 
 ---
 
+## Analysis & Evaluation Notebooks
+
+All four Polars notebooks run locally or directly in Google Colab via [catalog/colab_bootstrap.py](../catalog/colab_bootstrap.py) (which skips automatically on local runs and fetches only the required files from Google Drive via HTTP `Range` requests on Colab):
+
+- [catalog/catalog_analysis.ipynb](../catalog/catalog_analysis.ipynb): full-catalog EDA on `recommender.db`.
+- [catalog/recommender_evaluation.ipynb](../catalog/recommender_evaluation.ipynb): online click/play telemetry plus offline temporal holdout and component ablations, reading the committed [catalog/recommender_eval_results.json](../catalog/recommender_eval_results.json) (or re-running `RecommenderEvaluator` locally). Sanitize production `app.db` snapshots first with `python -m catalog.censor_app_db`.
+- [classifier/dataset_analysis.ipynb](../classifier/dataset_analysis.ipynb) & [classifier/model_evaluation.ipynb](../classifier/model_evaluation.ipynb): tournament pool EDA and 5-fold OOF classifier evaluation computed directly from `.osu` slot folders with `rosu-pp-py`.
+
+---
+
 ## Database Schemas
 
 All three SQLite schemas below are maintained as [D2](https://d2lang.com/) `sql-table` diagrams under `docs/diagrams/` (regenerate all SVGs via `./docs/diagrams/render.sh`).

@@ -75,7 +75,7 @@ Base path: `backend/src/main/java/com/recommendosu/backend/`
 11. `bot/` - internal Discord bot API & Discord-only link/preset tables
     - [DiscordLinkRepository.java](../backend/src/main/java/com/recommendosu/backend/bot/DiscordLinkRepository.java), [DiscordPresetRepository.java](../backend/src/main/java/com/recommendosu/backend/bot/DiscordPresetRepository.java) -> [BotController.java](../backend/src/main/java/com/recommendosu/backend/bot/BotController.java)
 12. `system/` - health & changelog
-    - [ChangelogService.java](../backend/src/main/java/com/recommendosu/backend/system/ChangelogService.java) -> [SystemController.java](../backend/src/main/java/com/recommendosu/backend/system/SystemController.java)
+    - [ChangelogService.java](../backend/src/main/java/com/recommendosu/backend/system/ChangelogService.java) (live Markdown parser for `catalog/changelog.md`, extracting optional `<!-- discord ... -->` summaries) -> [SystemController.java](../backend/src/main/java/com/recommendosu/backend/system/SystemController.java)
 13. *(Optional CLI)* [BenchmarkRunner.java](../backend/src/main/java/com/recommendosu/backend/BenchmarkRunner.java), [VariantTableScaler.java](../backend/src/main/java/com/recommendosu/backend/catalog/VariantTableScaler.java), & [RecommenderEvaluator.java](../backend/src/main/java/com/recommendosu/backend/recommend/RecommenderEvaluator.java) - unified interactive offline benchmark, scaled load simulator, and reproducible temporal-holdout recommender evaluator.
 
 ### C. Test suite (`backend/src/test/java/com/recommendosu/backend/`)
@@ -95,7 +95,7 @@ Base path: `bot/src/main/java/com/recommendosu/bot/`
 3. [BotOptions.java](../bot/src/main/java/com/recommendosu/bot/BotOptions.java) - slash-command option parsing and preset overrides into `RecommendationSettings`.
 4. [BotFormatter.java](../bot/src/main/java/com/recommendosu/bot/BotFormatter.java) - Discord markdown, embed, preset summary, prediction bar, and profile formatting.
 5. [PaginationSession.java](../bot/src/main/java/com/recommendosu/bot/PaginationSession.java) - interactive recommendation pagination state, button action parsing, and page rendering.
-6. [BotHelp.java](../bot/src/main/java/com/recommendosu/bot/BotHelp.java) & [BotChangelog.java](../bot/src/main/java/com/recommendosu/bot/BotChangelog.java) - `/help` and `/changelog` embed builders.
+6. [BotHelp.java](../bot/src/main/java/com/recommendosu/bot/BotHelp.java) & [BotChangelog.java](../bot/src/main/java/com/recommendosu/bot/BotChangelog.java) - `/help` and `/changelog` embed builders (prefers explicit Discord summaries, sanitizes/shortens full Markdown within Discord limits).
 7. [RecommendOsuBot.java](../bot/src/main/java/com/recommendosu/bot/RecommendOsuBot.java) - JDA 6 listener wiring slash commands, pagination sessions, and preset autocomplete.
 8. **Test suite** (`bot/src/test/java/com/recommendosu/bot/`): [BotOptionsFormattingTest.java](../bot/src/test/java/com/recommendosu/bot/BotOptionsFormattingTest.java), [BotClientAndHelpTest.java](../bot/src/test/java/com/recommendosu/bot/BotClientAndHelpTest.java), [BotChangelogTest.java](../bot/src/test/java/com/recommendosu/bot/BotChangelogTest.java), [RecommendOsuBotTest.java](../bot/src/test/java/com/recommendosu/bot/RecommendOsuBotTest.java).
 
@@ -137,7 +137,7 @@ Base path: `frontend/src/`
    - [PresetSaveControl.tsx](../frontend/src/components/recommendations/PresetSaveControl.tsx) -> [FilterPresetBar.tsx](../frontend/src/components/recommendations/FilterPresetBar.tsx) -> [RecommendationSearchBar.tsx](../frontend/src/components/recommendations/RecommendationSearchBar.tsx)
    - [AudioPreview.tsx](../frontend/src/components/recommendations/AudioPreview.tsx) -> [RecommendationRow.tsx](../frontend/src/components/recommendations/RecommendationRow.tsx), [VirtualScrollbar.tsx](../frontend/src/components/recommendations/VirtualScrollbar.tsx) -> [RecommendationBody.tsx](../frontend/src/components/recommendations/RecommendationBody.tsx)
 10. Static & info pages (`components/` and `pages/`)
-    - [ContentPage.tsx](../frontend/src/components/ContentPage.tsx) -> [About.tsx](../frontend/src/pages/About.tsx), [Changelog.tsx](../frontend/src/pages/Changelog.tsx), [LegalPage.tsx](../frontend/src/pages/LegalPage.tsx).
+    - [ContentPage.tsx](../frontend/src/components/ContentPage.tsx) -> [About.tsx](../frontend/src/pages/About.tsx), [Changelog.tsx](../frontend/src/pages/Changelog.tsx) (Markdown renderer with collapsible `### Technical notes` disclosures), [LegalPage.tsx](../frontend/src/pages/LegalPage.tsx).
 
 ### D. Test suite (`frontend/tests/`)
 11. Harness & utilities: [setup.ts](../frontend/tests/setup.ts), [helpers.tsx](../frontend/tests/helpers.tsx), [filters.test.ts](../frontend/tests/filters.test.ts), [virtualScroll.test.ts](../frontend/tests/virtualScroll.test.ts), [client.test.ts](../frontend/tests/client.test.ts).
@@ -158,7 +158,7 @@ Base path: `classifier/`
 1. `dot_osu_extract/`
    - [osucollector_scraper.py](../classifier/dot_osu_extract/osucollector_scraper.py) - scrapes tournament-slot collections from osu!collector into per-slot ID lists.
    - [downloader_backoff.py](../classifier/dot_osu_extract/downloader_backoff.py) - downloads `.osu` files for each ID list with rate-limit backoff.
-   - [dataset_analysis.ipynb](../classifier/dataset_analysis.ipynb) - exploratory data analysis of beatmap distributions, mod physics, tournament slot fingerprints, and cross-slot versatility.
+   - [dataset_analysis.ipynb](../classifier/dataset_analysis.ipynb) - Polars + Colab-ready exploratory data analysis of beatmap distributions, mod physics, tournament slot fingerprints, and cross-slot versatility.
 
 ### B. Feature engineering, model training & inference
 2. `core/`
@@ -169,7 +169,7 @@ Base path: `classifier/`
 3. Entrypoints & analysis
    - [train_classifier.py](../classifier/train_classifier.py) - 5-fold grouped-CV training CLI computing NM/HD/HR/DT `rosu-pp-py` stats + `.osu` features directly from slot folders in one pass.
    - [classify_beatmap.py](../classifier/classify_beatmap.py) - interactive CLI to download and classify any osu! beatmap ID.
-   - [model_evaluation.ipynb](../classifier/model_evaluation.ipynb) - evaluation notebook for inspecting fold metrics and class behavior.
+   - [model_evaluation.ipynb](../classifier/model_evaluation.ipynb) - Polars + Colab-ready evaluation notebook for inspecting fold metrics and class behavior.
 
 ### C. Test suite (`classifier/tests/`)
 4. Shared fixtures: [conftest.py](../classifier/tests/conftest.py).
@@ -199,9 +199,10 @@ Base path: `catalog/`
    - [fetcher.py](../catalog/ingest/fetcher.py) - Stage 2 streaming multi-worker direct `.osu` fetcher (`osu.ppy.sh` + `osu.direct` via pooled `requests.Session`, gzip decompression, rate-limit header awareness, rolling 24h caps, cross-mirror failover, strict MD5 verification, and shared `download_osu_bytes()` helper).
    - [incremental_builder.py](../catalog/ingest/incremental_builder.py) - Stage 3 incremental `rosu-pp-py` (`lazer=True`) 20-mod difficulty pool (hard per-map timeouts + `is_suspicious()` guard), `beatmaps.last_updated_date` (`YYYYMMDD`) & `catalog_metadata('status_synced_at')` stamping, fast `status_dirty` SQL updates, in-memory batched NM1–NM5 inference (`reclassify_catalog()`), and full-beatmap quarantine.
    - [cli.py](../catalog/ingest/cli.py) - unified CLI (`sync`, `fetch`, `build`, `reclassify`, `status`, `quarantine`).
-   - [catalog_analysis.ipynb](../catalog/catalog_analysis.ipynb) - Polars full-catalog EDA notebook covering status/era trends (2007–2026), 20-mod PP physics, NM1–NM5 skill landscape, and mapper fingerprints.
-   - [censor_app_db.py](../catalog/censor_app_db.py) & [recommender_evaluation.ipynb](../catalog/recommender_evaluation.ipynb) - production `app.db` sanitizer (purging auth/PII tables, pseudonymizing IDs, and running `VACUUM`) and Polars online + offline temporal-holdout evaluation notebook.
+   - [catalog_analysis.ipynb](../catalog/catalog_analysis.ipynb) - Polars + Colab-ready full-catalog EDA notebook covering status/era trends (2007-2026), 20-mod PP physics, NM1-NM5 skill landscape, and mapper fingerprints.
+   - [censor_app_db.py](../catalog/censor_app_db.py), [recommender_eval_results.json](../catalog/recommender_eval_results.json), & [recommender_evaluation.ipynb](../catalog/recommender_evaluation.ipynb) - production `app.db` sanitizer (purging auth/PII/preset tables, pseudonymizing IDs, and running `VACUUM`), committed offline temporal-holdout benchmark JSON, and Polars + Colab-ready evaluation notebook.
+   - [colab_bootstrap.py](../catalog/colab_bootstrap.py) - zero-dependency Google Colab helper fetching only required dataset files from Google Drive via HTTP `Range` requests.
 
 ### C. Test suite (`catalog/tests/`)
-7. Parsing, mods & catalog DB tests: [test_parser.py](../catalog/tests/test_parser.py), [test_beatmap_mods.py](../catalog/tests/test_beatmap_mods.py), [test_recommender_db_setup.py](../catalog/tests/test_recommender_db_setup.py), [test_censor_app_db.py](../catalog/tests/test_censor_app_db.py).
+7. Parsing, mods, catalog DB & Colab bootstrap tests: [test_parser.py](../catalog/tests/test_parser.py), [test_beatmap_mods.py](../catalog/tests/test_beatmap_mods.py), [test_recommender_db_setup.py](../catalog/tests/test_recommender_db_setup.py), [test_censor_app_db.py](../catalog/tests/test_censor_app_db.py), [test_colab_bootstrap.py](../catalog/tests/test_colab_bootstrap.py).
 8. Unified ingestion, sync, build & reclassify tests: [test_ingest_pipeline.py](../catalog/tests/test_ingest_pipeline.py).

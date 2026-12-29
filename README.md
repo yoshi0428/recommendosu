@@ -25,6 +25,15 @@ At startup, the backend memory-maps the compact variant columns (~25.4 bytes/var
 - [docs/DOCKER.md](docs/DOCKER.md) - local/production Docker Compose commands, dev Discord bot setup, logging, and OAuth tips.
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/CONNECT.md](docs/CONNECT.md) - VPS setup, TLS, database sync, and SSH notes.
 
+### Analysis & Evaluation Notebooks
+
+All four Polars notebooks run locally or in Google Colab via [catalog/colab_bootstrap.py](catalog/colab_bootstrap.py), which fetches only the required files from Google Drive via HTTP `Range` requests:
+
+- [catalog/catalog_analysis.ipynb](catalog/catalog_analysis.ipynb) ([Open in Colab](https://colab.research.google.com/github/yoshi0428/recommendosu/blob/graveyard-cleaner/catalog/catalog_analysis.ipynb)) - full-catalog EDA covering status/era trends (2007-2026), 20-mod PP physics, NM1-NM5 skill landscape, and mapper fingerprints.
+- [catalog/recommender_evaluation.ipynb](catalog/recommender_evaluation.ipynb) ([Open in Colab](https://colab.research.google.com/github/yoshi0428/recommendosu/blob/graveyard-cleaner/catalog/recommender_evaluation.ipynb)) - online click/play telemetry plus offline 80/20 temporal-holdout ablation and paired sign tests.
+- [classifier/dataset_analysis.ipynb](classifier/dataset_analysis.ipynb) ([Open in Colab](https://colab.research.google.com/github/yoshi0428/recommendosu/blob/graveyard-cleaner/classifier/dataset_analysis.ipynb)) - tournament mappool EDA across `NM`/`HD`/`HR`/`DT` stats, slot fingerprints, and cross-slot versatility.
+- [classifier/model_evaluation.ipynb](classifier/model_evaluation.ipynb) ([Open in Colab](https://colab.research.google.com/github/yoshi0428/recommendosu/blob/graveyard-cleaner/classifier/model_evaluation.ipynb)) - 5-fold `GroupKFold` OOF classifier metrics, calibration, feature importance, and error analysis.
+
 I went with content similarity instead of user-user or item-item collaborative filtering, since collaborative filtering needs play data from a huge number of users across every country and collecting all of that takes way too long.
 
 [osu!Oracle](https://github.com/token03/osu_oracle) was the starting point for the beatmap classifier in this repo. Ideas for the recommender also came from [AlphaOSU](https://github.com/AlphaOSU/AlphaOSU), [pupsbot](https://github.com/Pupariaa/pupsbot), [osu-pps](https://osu-pps.com/#/osu/maps), and [Bryan Chan's recommender](https://bryanchan.org/blog/pp-recommender). Offline difficulty and PP calculations across all 20 mod combinations are powered by [rosu-pp-py](https://github.com/MaxOhn/rosu-pp-py). Direct `.osz` beatmap downloads on recommendation rows are powered by [osu.direct](https://osu.direct/), with [Beatconnect](https://beatconnect.io/) provided as a fallback mirror.
@@ -47,7 +56,7 @@ The classifier's training set comes from the tournament map [collections](https:
 
 The recommender's dataset starts from all Ranked and Loved beatmaps (2007–2026, seeded from [osu!dl](https://osudl.org/) and the [2007-2023](https://osu.ppy.sh/community/forums/topics/330552?n=1) / [2024-2026](https://osu.ppy.sh/community/forums/topics/2045828?n=1) forum packs) and extends to Qualified, Pending, WIP, and Graveyard maps via the unified `catalog/ingest/` pipeline (see [docs/OFFLINE_PIPELINES.md](docs/OFFLINE_PIPELINES.md)).
 
-You can download the `.osu` files, the classifier database, and the recommender database from [this Google Drive folder](https://drive.google.com/drive/folders/18nN9ndIKrnCCmfb1NyfjgoRwFgJCklU0?usp=sharing).
+You can download the `.osu` files, `recommender.db`, and sanitized `app.public.db` evaluation snapshots from [this Google Drive folder](https://drive.google.com/drive/folders/18nN9ndIKrnCCmfb1NyfjgoRwFgJCklU0?usp=sharing) (or run the Polars notebooks directly in Google Colab; see [Analysis & Evaluation Notebooks](#analysis--evaluation-notebooks)).
 
 ## Requirements
 

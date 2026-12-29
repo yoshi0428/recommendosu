@@ -48,7 +48,7 @@ Each candidate keeps its closest match to one of your plays, so a map only needs
 The difficulty score measures how closely a candidate's mod-adjusted stats match your demonstrated **Star Rating (SR), Approach Rate (AR), Overall Difficulty (OD), and BPM**. Maps closer to your comfort zone score higher, while maps farther away fall off smoothly.
 
 - **Feature weights:** SR 4.0 --- AR 1.5 --- OD 1.0 --- BPM 0.5
-- **Minimum spread (std floors):** SR 0.35 --- AR 0.50 --- OD 0.50 --- BPM 15 — prevents narrow habits (like playing almost only AR 9) from penalizing nearby maps too harshly.
+- **Minimum spread (std floors):** SR 0.35 --- AR 0.50 --- OD 0.50 --- BPM 15 (prevents narrow habits, like playing almost only AR 9, from penalizing nearby maps too harshly).
 
 The recommender also applies an **automatic Star Rating window** around your demonstrated SR so content similarity doesn't pull in maps far below or above your level. Star rating and PP filters can override or widen this window (see Tips).
 
