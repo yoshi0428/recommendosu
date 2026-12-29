@@ -4,8 +4,13 @@ import {
   computeProgrammaticScroll,
   computeRecenter,
   computeScrollbarShift,
+  computeThumbMetrics,
+  computeVirtualOffsetFromThumbTop,
+  computeVisibleRange,
   getDomTrackHeight,
+  isLargeScrollJump,
   MAX_DOM_SCROLL_HEIGHT,
+  MIN_SCROLLBAR_THUMB_PX,
   RECENTER_MARGIN,
 } from "@/utils/virtualScroll";
 
@@ -22,6 +27,25 @@ describe("virtualScroll", () => {
     expect(getDomTrackHeight(40_000_000)).toBe(MAX_DOM_SCROLL_HEIGHT);
   });
 
+  it("computes O(1) visible ranges with overscan clamping", () => {
+    expect(computeVisibleRange(0, 800, 0, 67, 10)).toBeNull();
+    expect(computeVisibleRange(0, 800, 10_000_000, 67, 10)).toEqual({
+      startIndex: 0,
+      endIndex: 22,
+    });
+    expect(computeVisibleRange(670_000_000 - 800, 800, 10_000_000, 67, 10)).toEqual({
+      startIndex: 9_999_978,
+      endIndex: 9_999_999,
+    });
+  });
+
+  it("detects large single-frame jumps on compressed tracks", () => {
+    expect(isLargeScrollJump(600, 800)).toBe(false);
+    expect(isLargeScrollJump(2000, 800)).toBe(false);
+    expect(isLargeScrollJump(8001, 800)).toBe(true);
+    expect(isLargeScrollJump(250_000, 800)).toBe(true);
+  });
+
   it("maps scrollbar drag positions proportionally across the full virtual range", () => {
     expect(computeScrollbarShift(0, maxDom, maxVirtual)).toBe(0);
     expect(computeScrollbarShift(maxDom, maxDom, maxVirtual)).toBe(maxShift);
@@ -35,12 +59,10 @@ describe("virtualScroll", () => {
   });
 
   it("re-centers silently near track boundaries while preserving exact virtualOffset", () => {
-    // Mid-track has plenty of runway — no recenter.
     expect(
       computeRecenter(20_000_000, 250_000, 19_750_000, maxDom, maxVirtual)
     ).toBeNull();
 
-    // Near top of DOM track while far from real top -> re-center to mid-track.
     const upVirtual = 20_000_000;
     const up = computeRecenter(
       upVirtual,
@@ -53,11 +75,9 @@ describe("virtualScroll", () => {
     expect(up!.domScrollTop + up!.scrollShift).toBe(upVirtual);
     expect(up!.domScrollTop).toBe(Math.round(maxDom / 2));
 
-    // Near real top -> snap shift to 0 so user can reach scrollTop === 0.
     const nearTop = computeRecenter(30_000, 10_000, 20_000, maxDom, maxVirtual);
     expect(nearTop).toEqual({ domScrollTop: 30_000, scrollShift: 0 });
 
-    // Near bottom of DOM track while far from real bottom -> re-center to mid-track.
     const downVirtual = 20_000_000;
     const downDom = maxDom - RECENTER_MARGIN + 1000;
     const down = computeRecenter(
@@ -71,7 +91,6 @@ describe("virtualScroll", () => {
     expect(down!.domScrollTop + down!.scrollShift).toBe(downVirtual);
     expect(down!.domScrollTop).toBe(Math.round(maxDom / 2));
 
-    // Near real bottom -> snap shift to maxShift so user can reach the last row.
     const nearBottomVirtual = maxVirtual - 20_000;
     const nearBottom = computeRecenter(
       nearBottomVirtual,
@@ -98,7 +117,6 @@ describe("virtualScroll", () => {
       scrollShift: maxShift,
     });
 
-    // Target within current local window preserves currentShift.
     const local = computeProgrammaticScroll(
       20_000_000,
       19_750_000,
@@ -107,7 +125,6 @@ describe("virtualScroll", () => {
     );
     expect(local).toEqual({ domScrollTop: 250_000, scrollShift: 19_750_000 });
 
-    // Distant target maps proportionally and preserves exact virtual offset.
     const distant = computeProgrammaticScroll(
       15_000_000,
       0,
@@ -117,5 +134,29 @@ describe("virtualScroll", () => {
     expect(distant.domScrollTop + distant.scrollShift).toBe(15_000_000);
     expect(distant.domScrollTop).toBeGreaterThanOrEqual(0);
     expect(distant.domScrollTop).toBeLessThanOrEqual(maxDom);
+  });
+
+  it("computes custom scrollbar thumb metrics and inverse drag offsets accurately", () => {
+    const atTop = computeThumbMetrics(0, 800, 670_000_000, 700);
+    expect(atTop.thumbHeight).toBe(MIN_SCROLLBAR_THUMB_PX);
+    expect(atTop.thumbTop).toBe(0);
+    expect(atTop.ratio).toBe(0);
+
+    const maxVirt = 670_000_000 - 800;
+    const atMid = computeThumbMetrics(maxVirt / 2, 800, 670_000_000, 700);
+    expect(atMid.ratio).toBeCloseTo(0.5, 5);
+    expect(atMid.thumbTop).toBeCloseTo((700 - MIN_SCROLLBAR_THUMB_PX) / 2, 5);
+
+    const roundTrip = computeVirtualOffsetFromThumbTop(
+      atMid.thumbTop,
+      700,
+      atMid.thumbHeight,
+      maxVirt
+    );
+    expect(roundTrip).toBeCloseTo(maxVirt / 2, 0);
+
+    expect(
+      computeVirtualOffsetFromThumbTop(700, 700, MIN_SCROLLBAR_THUMB_PX, maxVirt)
+    ).toBe(maxVirt);
   });
 });
