@@ -40,15 +40,6 @@ public class FeedbackService {
     private final Supplier<OsuApiClient> backgroundApiSupplier;
     private final boolean scheduledCheckEnabled;
 
-    /**
-     * Spring constructor wiring scheduled checks when both {@code FEEDBACK_CHECK} and osu! client credentials are enabled.
-     *
-     * @param props application configuration
-     * @param feedbackRepo feedback persistence repository
-     * @param catalog read-only variant catalog used to resolve {@code variant_id}
-     * @param scoreCollector collector persisting fetched recent scores
-     * @param apiClientFactory factory supplying the low-priority background osu! API client
-     */
     @Autowired
     public FeedbackService(
             RecommendOsuProperties props, FeedbackRepository feedbackRepo, VariantTable catalog,
@@ -58,14 +49,6 @@ public class FeedbackService {
                 props.isFeedbackCheckEnabled() && props.hasClientCredentials());
     }
 
-    /**
-     * Test constructor with scheduled background polling disabled.
-     *
-     * @param feedbackRepo feedback persistence repository
-     * @param catalog read-only variant catalog
-     * @param scoreCollector collector persisting fetched recent scores
-     * @param backgroundApiSupplier supplier for the osu! API client used by {@link #checkPlays(Instant)}
-     */
     public FeedbackService(
             FeedbackRepository feedbackRepo, VariantTable catalog, ScoreCollector scoreCollector,
             Supplier<OsuApiClient> backgroundApiSupplier
@@ -84,14 +67,6 @@ public class FeedbackService {
         this.scheduledCheckEnabled = scheduledCheckEnabled;
     }
 
-    /**
-     * Validates and persists an implicit user feedback interaction against a catalog variant.
-     *
-     * @param playerId authenticated osu! user ID performing the interaction
-     * @param event feedback payload from the frontend
-     * @throws IllegalArgumentException if {@code event} fails validation
-     * @throws NoSuchElementException if {@code event.variantId()} does not exist in {@link VariantTable}
-     */
     public void logEvent(long playerId, FeedbackEvent event) {
         event.validate();
         VariantTable.VariantIdentity identity = catalog.findVariant(event.variantId());
@@ -109,22 +84,15 @@ public class FeedbackService {
         }
     }
 
-    /** Returns how many beatmaps {@code playerId} currently has dismissed. */
     public int countDismissed(long playerId) {
         return feedbackRepo.countDismissedBeatmaps(playerId);
     }
 
-    /** Clears all persisted beatmap dismissals for {@code playerId}. */
     public void clearDismissed(long playerId) {
         feedbackRepo.clearDismissedBeatmaps(playerId);
     }
 
-    /**
-     * Fetches 24-hour recent scores for players whose feedback events reached the 20-hour check window,
-     * marks those events checked, and matches any pending events against stored plays within {@link #PLAY_WINDOW}.
-     *
-     * @param now current reference timestamp
-     */
+    /** Fetches recent scores for players in the 20h-24h feedback check window and matches follow-through plays. */
     public void checkPlays(Instant now) {
         // Polling between 20h and 24h captures plays before osu!'s 24h /scores/recent endpoint expires them.
         Instant windowStart = now.minus(RECENT_SCORES_WINDOW);

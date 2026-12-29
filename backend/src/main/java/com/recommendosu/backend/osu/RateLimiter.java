@@ -5,8 +5,7 @@ import java.util.function.DoubleSupplier;
 
 /**
  * Shared token-bucket rate limiter for outbound osu! API v2 traffic (60 req/min, burst 4).
- * Foreground callers reserve a slot under the lock and sleep outside it; background workers
- * only consume a slot when the bucket is full and no foreground request ran for {@code backgroundIdleSeconds}.
+ * Background callers only consume a slot when the bucket is full and foreground traffic has been idle.
  */
 public final class RateLimiter {
     public static final int REQUESTS_PER_MINUTE = 60;
@@ -26,26 +25,10 @@ public final class RateLimiter {
     private double updatedSec;
     private double lastForegroundSec = Double.NEGATIVE_INFINITY;
 
-    /**
-     * Creates a rate limiter backed by {@link System#nanoTime()} and {@link Thread#sleep(long)}.
-     *
-     * @param burst maximum concurrent burst capacity
-     * @param intervalSeconds steady-state seconds required to refill one token
-     * @param backgroundIdleSeconds foreground idle window required before background callers may take a token
-     */
     public RateLimiter(int burst, double intervalSeconds, double backgroundIdleSeconds) {
         this(burst, intervalSeconds, backgroundIdleSeconds, () -> System.nanoTime() / 1e9, RateLimiter::sleepSeconds);
     }
 
-    /**
-     * Creates a rate limiter with injectable monotonic clock and sleep callback (used by tests).
-     *
-     * @param burst maximum burst capacity
-     * @param intervalSeconds seconds per refilled token
-     * @param backgroundIdleSeconds minimum foreground idle window for background acquisition
-     * @param clock monotonic clock supplier returning seconds
-     * @param sleeper sleep callback accepting wait duration in seconds
-     */
     public RateLimiter(
             int burst, double intervalSeconds, double backgroundIdleSeconds,
             DoubleSupplier clock, DoubleConsumer sleeper
@@ -64,11 +47,6 @@ public final class RateLimiter {
         updatedSec = now;
     }
 
-    /**
-     * Acquires one foreground token, sleeping outside the monitor if the bucket is currently in deficit.
-     *
-     * @throws IllegalStateException if the calling thread is interrupted while sleeping
-     */
     public void acquire() {
         double waitSeconds;
         synchronized (this) {
@@ -83,12 +61,6 @@ public final class RateLimiter {
         }
     }
 
-    /**
-     * Acquires one background token only once the bucket is completely full and foreground traffic
-     * has been idle for at least {@code backgroundIdleSeconds}.
-     *
-     * @throws IllegalStateException if the calling thread is interrupted while waiting
-     */
     public void acquireBackground() {
         double sleepStep = Math.max(intervalSeconds, 0.25);
         while (true) {
