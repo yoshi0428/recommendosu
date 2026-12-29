@@ -246,7 +246,6 @@ __marimo__/
 /catalog/data/Loved
 /catalog/store/
 /catalog/*.jcache
-/catalog/recommender_eval_results.json
 
 /catalog/data_audio/2*
 /catalog/data_audio/Ranked
