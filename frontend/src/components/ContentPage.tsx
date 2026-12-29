@@ -9,7 +9,6 @@ import { Markdown } from "@tanstack/markdown/react";
 import { autolinksExtension } from "@tanstack/markdown/extensions/autolinks";
 
 import PageShell from "./PageShell";
-import "./ContentPage.css";
 
 const AUTOLINK_EXTENSIONS = [autolinksExtension()];
 

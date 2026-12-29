@@ -7,8 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import AuthScreen from "@/components/AuthScreen";
 import About from "@/pages/About";
-import Privacy from "@/pages/Privacy";
-import Terms from "@/pages/Terms";
+import { Privacy, Terms } from "@/pages/LegalPage";
 
 const renderInRouter = (ui: ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 

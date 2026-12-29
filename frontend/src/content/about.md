@@ -39,7 +39,7 @@ To look for maps worth more PP, set a minimum PP filter. Without star rating fil
 
 ## Content Similarity
 
-Content similarity compares every ranked and loved map against your played maps using each map's NoMod stats: **Star Rating, BPM, length, object count, AR, OD, CS, and aim/speed/accuracy PP**. Extreme outlier maps (like gimmick or loved maps with unusual BPM) are capped during scaling so normal maps still compare cleanly.
+Content similarity compares every osu!standard map in the catalog against your played maps using each map's NoMod stats: **Star Rating, BPM, length, object count, AR, OD, CS, and aim/speed/accuracy PP**. Extreme outlier maps (like gimmick or loved maps with unusual BPM) are capped during scaling so normal maps still compare cleanly.
 
 Each candidate keeps its closest match to one of your plays, so a map only needs to look like something you already enjoy rather than your overall average.
 

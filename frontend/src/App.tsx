@@ -12,8 +12,12 @@ const AuthScreen = lazy(() => import("./components/AuthScreen"));
 const RecommendationsPage = lazy(() => import("./pages/RecommendationsPage"));
 const About = lazy(() => import("./pages/About"));
 const Changelog = lazy(() => import("./pages/Changelog"));
-const Terms = lazy(() => import("./pages/Terms"));
-const Privacy = lazy(() => import("./pages/Privacy"));
+const Terms = lazy(() =>
+  import("./pages/LegalPage").then((m) => ({ default: m.Terms }))
+);
+const Privacy = lazy(() =>
+  import("./pages/LegalPage").then((m) => ({ default: m.Privacy }))
+);
 
 function LoadingScreen({ label }: Readonly<{ label: string }>) {
   return (

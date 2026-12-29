@@ -3,16 +3,7 @@ import { Alert, Spinner } from "react-bootstrap";
 
 import { getChangelog } from "../api/client";
 import ContentPage, { MarkdownContent } from "../components/ContentPage";
-
-// "2026-11-01" -> "November 1, 2026". The date is parsed and shown as UTC, so
-// the day does not change with the time zone of the visitor.
-const formatDate = (date: string): string =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+import { formatUtcDate } from "../utils/recommendation";
 
 /**
  * Public changelog page backed by `GET /api/v1/changelog`.
@@ -44,7 +35,9 @@ function Changelog() {
           >
             <h3 className="h5 mt-0 mb-1">{entry.title}</h3>
             <div className="text-body-secondary small mb-2">
-              <time dateTime={entry.date}>{formatDate(entry.date)}</time>
+              <time dateTime={entry.date}>
+                {formatUtcDate(entry.date, "long") ?? entry.date}
+              </time>
             </div>
             <ul className="mb-0">
               {entry.changes.map((change) => (

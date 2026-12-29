@@ -1,6 +1,7 @@
 import { Component, type ReactNode, useEffect } from "react";
 import { Button } from "react-bootstrap";
 
+import { readStorage, writeStorage } from "../utils/storage";
 import PageShell from "./PageShell";
 
 // The code sets this flag before the one automatic reload. Thus a page that
@@ -23,22 +24,11 @@ function isChunkLoadError(error: Error | null | undefined): boolean {
   );
 }
 
-function reloadFlagSet(): boolean {
-  try {
-    return sessionStorage.getItem(RELOAD_FLAG) === "1";
-  } catch {
-    return true; // Without storage, never reload automatically, so that it cannot loop.
-  }
-}
+const reloadFlagSet = (): boolean =>
+  readStorage(RELOAD_FLAG, "session", "1") === "1";
 
-function setReloadFlag(value: boolean): void {
-  try {
-    if (value) sessionStorage.setItem(RELOAD_FLAG, "1");
-    else sessionStorage.removeItem(RELOAD_FLAG);
-  } catch {
-    // Without storage, there is nothing to do.
-  }
-}
+const setReloadFlag = (value: boolean): void =>
+  writeStorage(RELOAD_FLAG, value ? "1" : null, "session");
 
 // This renders next to the page. Its effect runs only after the page loaded
 // and rendered. Only after that can a later failure reload again.

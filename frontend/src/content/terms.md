@@ -4,7 +4,7 @@ The Discord bot has its own [Terms of Service](https://github.com/yoshi0428/reco
 
 ## What the site does
 
-The site recommends osu! beatmaps from the public scores of a player, and lets you save filter presets locally in your browser. You need an osu! account to log in. The [Privacy Policy](/privacy) tells what the site stores.
+The site recommends osu!standard beatmaps from the public scores of a player (or similar to a chosen beatmap), lets you filter by status, mods, stats, and last-updated date, lets you dismiss beatmaps you are not interested in, and syncs your saved filter presets to your account. You need an osu! account to log in. The [Privacy Policy](/privacy) tells what the site stores.
 
 ## Using the site
 
@@ -17,9 +17,11 @@ You agree that you will not:
 
 If you break these terms or put the site at risk, your access can be limited or removed.
 
-## osu! data
+## osu! data, unranked maps, and mirrors
 
-The player data comes from the osu! API. The beatmap data comes from osu! beatmaps. The site is not affiliated with ppy Pty Ltd, and ppy Pty Ltd does not endorse it. osu! and its content belong to ppy Pty Ltd and the other owners of that content.
+The player data comes from the osu! API. The beatmap catalog includes osu!standard beatmaps across Ranked, Loved, Qualified, Pending, WIP, and Graveyard statuses (defaulting to Ranked and Loved), including maps flagged as explicit/NSFW on osu! to preserve full catalog coverage. Beatmap statuses and metadata are synced periodically rather than in real time. Direct `.osz` download links use third-party mirrors (`osu.direct` and `beatconnect.io`) that are not operated by recommendosu.
+
+The site is not affiliated with ppy Pty Ltd, and ppy Pty Ltd does not endorse it. osu! and its content belong to ppy Pty Ltd and the other owners of that content.
 
 ## No guarantees
 
