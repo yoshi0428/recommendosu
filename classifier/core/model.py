@@ -84,26 +84,7 @@ _MLP_STATE_MAP = (
 
 @dataclass
 class NumpyMLP:  # pylint: disable=too-many-instance-attributes
-    """Pure-NumPy forward pass for the trained 2-layer LayerNorm+SiLU MLP.
-
-    Stores standardization statistics (`mean`, `std`, `clip`) alongside exported
-    PyTorch EMA linear and LayerNorm weights so inference needs no PyTorch.
-
-    Attributes:
-        mean (np.ndarray): Per-feature training mean `(F,)`.
-        std (np.ndarray): Per-feature training standard deviation `(F,)`.
-        w1 (np.ndarray): First linear layer weight `(H1, F)`.
-        b1 (np.ndarray): First linear layer bias `(H1,)`.
-        ln1_w (np.ndarray): First LayerNorm scale `(H1,)`.
-        ln1_b (np.ndarray): First LayerNorm shift `(H1,)`.
-        w2 (np.ndarray): Second linear layer weight `(H2, H1)`.
-        b2 (np.ndarray): Second linear layer bias `(H2,)`.
-        ln2_w (np.ndarray): Second LayerNorm scale `(H2,)`.
-        ln2_b (np.ndarray): Second LayerNorm shift `(H2,)`.
-        w3 (np.ndarray): Output linear layer weight `(K, H2)`.
-        b3 (np.ndarray): Output linear layer bias `(K,)`.
-        clip (float): Symmetric z-score clipping threshold applied after scaling.
-    """
+    """Pure-NumPy forward pass for the trained 2-layer LayerNorm+SiLU MLP."""
 
     mean: np.ndarray
     std: np.ndarray
@@ -120,14 +101,7 @@ class NumpyMLP:  # pylint: disable=too-many-instance-attributes
     clip: float = 8.0
 
     def predict_proba(self, features):
-        """Compute independent per-class sigmoid probabilities for input features.
-
-        Args:
-            features (np.ndarray): Feature vector `(F,)` or matrix `(N, F)`.
-
-        Returns:
-            np.ndarray: `float32` probability matrix of shape `(N, K)`.
-        """
+        """Return `(N, K)` independent per-class sigmoid probabilities."""
         x = np.atleast_2d(np.asarray(features, dtype=np.float32))
         x = np.clip((x - self.mean) / self.std, -self.clip, self.clip)
         h = _silu(_layer_norm(x @ self.w1.T + self.b1, self.ln1_w, self.ln1_b))
@@ -136,14 +110,7 @@ class NumpyMLP:  # pylint: disable=too-many-instance-attributes
         return _sigmoid(logits).astype(np.float32)
 
     def save_npz(self, path):
-        """Serialize all MLP arrays and `clip` to a portable `.npz` archive.
-
-        Args:
-            path (str | Path): Destination `.npz` file path.
-
-        Raises:
-            OSError: If the file cannot be written.
-        """
+        """Serialize all MLP arrays and `clip` to a portable `.npz` archive."""
         np.savez(
             path,
             **{k: getattr(self, k).astype(np.float32) for k in _MLP_ARRAY_FIELDS},
@@ -152,18 +119,7 @@ class NumpyMLP:  # pylint: disable=too-many-instance-attributes
 
     @classmethod
     def load_npz(cls, path):
-        """Load a `NumpyMLP` from a `.npz` archive saved by `save_npz`.
-
-        Args:
-            path (str | Path): Source `.npz` file path.
-
-        Returns:
-            NumpyMLP: Reconstructed pure-NumPy MLP instance.
-
-        Raises:
-            OSError: If the archive cannot be opened.
-            KeyError: If any expected weight array is missing from the archive.
-        """
+        """Load a `NumpyMLP` from a `.npz` archive saved by `save_npz`."""
         with np.load(path, allow_pickle=False) as d:
             model = cls(
                 **{k: d[k].astype(np.float32) for k in _MLP_ARRAY_FIELDS},
@@ -173,19 +129,7 @@ class NumpyMLP:  # pylint: disable=too-many-instance-attributes
 
 
 def resolve_device(device=None):
-    """Select `"cuda"` or `"cpu"` for model training.
-
-    When `device` is `None`, runs a 4-row `multi_output_tree` probe fit on CUDA
-    so we confirm GPU support for XGBoost's multi-output tree strategy itself,
-    not merely CUDA driver presence.
-
-    Args:
-        device (str | None): Explicit device override (`"cpu"` or `"cuda"`), or
-            `None` to auto-detect.
-
-    Returns:
-        str: Selected device string (`"cuda"` or `"cpu"`).
-    """
+    """Select `"cuda"` or `"cpu"`, probing XGBoost `multi_output_tree` on CUDA when `device` is `None`."""
     if device is not None:
         return device
     try:
@@ -208,20 +152,7 @@ def resolve_device(device=None):
 def train_fold(  # pylint: disable=too-many-arguments
     x_train, y_train, x_val, y_val, *, device="cpu", random_state=0, **overrides
 ):
-    """Train one multi-output XGBoost fold with early stopping.
-
-    Args:
-        x_train (np.ndarray): Training features `(N_train, F)`.
-        y_train (np.ndarray): Multi-hot training labels `(N_train, K)`.
-        x_val (np.ndarray): Validation features `(N_val, F)`.
-        y_val (np.ndarray): Multi-hot validation labels `(N_val, K)`.
-        device (str): Training device (`"cpu"` or `"cuda"`).
-        random_state (int): Random seed for XGBoost subsampling/column sampling.
-        **overrides: Optional hyperparameter overrides merged over `DEFAULT_XGB_PARAMS`.
-
-    Returns:
-        xgb.XGBClassifier: Fitted classifier switched to CPU for portable inference.
-    """
+    """Train one multi-output XGBoost fold with early stopping and switch it to CPU."""
     params = {**DEFAULT_XGB_PARAMS, "device": device, "random_state": random_state, **overrides}
     model = xgb.XGBClassifier(**params)
     model.fit(x_train, y_train, eval_set=[(x_val, y_val)], verbose=False)
@@ -300,26 +231,7 @@ def _fit_mlp_ema(net, train_tensors, val_tensors, cfg, torch_device):
 def train_mlp_fold(  # pylint: disable=too-many-arguments
     x_train, y_train, x_val, y_val, *, device="cpu", random_state=0, **overrides
 ):
-    """Train one 2-layer tabular MLP fold with standardization and EMA weights.
-
-    PyTorch is imported lazily inside this function so inference environments
-    do not need PyTorch installed.
-
-    Args:
-        x_train (np.ndarray): Training features `(N_train, F)`.
-        y_train (np.ndarray): Multi-hot training labels `(N_train, K)`.
-        x_val (np.ndarray): Validation features `(N_val, F)`.
-        y_val (np.ndarray): Multi-hot validation labels `(N_val, K)`.
-        device (str): Requested device (`"cuda"` falls back to `"cpu"` if CUDA is unavailable).
-        random_state (int): PyTorch manual seed for initialization and batch shuffling.
-        **overrides: Optional hyperparameter overrides merged over `DEFAULT_MLP_PARAMS`.
-
-    Returns:
-        NumpyMLP: Pure-NumPy inference model initialized with the best-validation EMA weights.
-
-    Raises:
-        ImportError: If PyTorch (`torch`) is not installed.
-    """
+    """Train one 2-layer tabular MLP fold (lazy PyTorch import) and export EMA weights to `NumpyMLP`."""
     import torch  # pylint: disable=import-outside-toplevel
 
     cfg = {**DEFAULT_MLP_PARAMS, **overrides}
@@ -351,20 +263,7 @@ def train_mlp_fold(  # pylint: disable=too-many-arguments
 
 
 def predict(models, features, mlp_models=None, mlp_weight=DEFAULT_MLP_WEIGHT):
-    """Predict mean per-slot probabilities averaged across fold models.
-
-    When `mlp_models` is non-empty and `mlp_weight > 0`, returns the linear
-    blend `(1 - mlp_weight) * p_xgb + mlp_weight * p_mlp`.
-
-    Args:
-        models (Sequence[xgb.XGBClassifier]): Fold XGBoost classifiers.
-        features (np.ndarray): Feature vector `(F,)` or matrix `(N, F)`.
-        mlp_models (Sequence[NumpyMLP] | None): Optional fold `NumpyMLP` models.
-        mlp_weight (float): Blend weight for `mlp_models` in `[0, 1]`.
-
-    Returns:
-        np.ndarray: `float32` probability matrix of shape `(N, K)`.
-    """
+    """Predict mean per-slot probabilities across folds, blended with `mlp_models` when provided."""
     x_arr = np.atleast_2d(np.asarray(features, dtype=np.float32))
     p_xgb = np.mean(
         [np.asarray(m.predict_proba(x_arr), dtype=np.float32) for m in models], axis=0
@@ -386,20 +285,7 @@ def save(  # pylint: disable=too-many-arguments
     mlp_models=None,
     mlp_weight=DEFAULT_MLP_WEIGHT,
 ):
-    """Save fold XGBoost models (`.ubj`), optional `NumpyMLP` weights (`.npz`), and `config.json`.
-
-    Args:
-        model_dir (str | Path): Output directory (created if missing).
-        models (Sequence[xgb.XGBClassifier]): Trained XGBoost fold models.
-        classes (Sequence[str]): Ordered class labels (e.g. `["NM1", ..., "NM5"]`).
-        feature_names (Sequence[str] | None): Ordered feature names expected by the models.
-        info (dict | None): Optional training metrics/metadata written under `"info"`.
-        mlp_models (Sequence[NumpyMLP] | None): Optional trained fold MLP models.
-        mlp_weight (float): MLP blend weight recorded in `config.json`.
-
-    Raises:
-        OSError: If model files or `config.json` cannot be written.
-    """
+    """Save fold XGBoost (`.ubj`), optional `NumpyMLP` (`.npz`), and `config.json`."""
     if feature_names is None:
         feature_names = FEATURE_NAMES
     model_dir = Path(model_dir)
@@ -424,23 +310,7 @@ def save(  # pylint: disable=too-many-arguments
 
 
 def load(model_dir):
-    """Load saved XGBoost fold models, optional `NumpyMLP` models, and `config.json`.
-
-    All loaded XGBoost models are pinned to CPU for portable inference.
-
-    Args:
-        model_dir (str | Path): Directory created by `save()`.
-
-    Returns:
-        tuple[list[xgb.XGBClassifier], list[NumpyMLP], dict]:
-            `(models, mlp_models, config)` where `mlp_models` is empty if no
-            `mlp_*.npz` files exist.
-
-    Raises:
-        FileNotFoundError: If `config.json` or any `model_*.ubj` file is missing.
-        ValueError: If `config["feature_names"]` does not match `FEATURE_NAMES`.
-        json.JSONDecodeError: If `config.json` is malformed.
-    """
+    """Load saved CPU-pinned XGBoost fold models, optional `NumpyMLP` models, and `config.json`."""
     model_dir = Path(model_dir)
     config = json.loads((model_dir / "config.json").read_text())
     if config.get("feature_names") != list(FEATURE_NAMES):
@@ -460,4 +330,8 @@ def load(model_dir):
         models.append(model)
     mlp_paths = sorted(model_dir.glob("mlp_*.npz"))
     mlp_models = [NumpyMLP.load_npz(path) for path in mlp_paths]
+    if float(config.get("mlp_weight", 0.0)) > 0.0 and len(mlp_models) != len(models):
+        raise FileNotFoundError(
+            f"expected {len(models)} mlp_*.npz in {model_dir} (mlp_weight={config['mlp_weight']}), found {len(mlp_models)}"
+        )
     return models, mlp_models, config

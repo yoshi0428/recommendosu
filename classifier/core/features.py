@@ -31,37 +31,19 @@ _SLIDER_PT_RE = re.compile(r"^(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)$")
 
 
 def read_osu_text(path):
-    """Read and decode a `.osu` beatmap file into text.
-
-    Args:
-        path (str | Path): Filesystem path to the `.osu` file.
-
-    Returns:
-        str: Decoded file contents (UTF-16, UTF-8 with optional BOM, or latin-1).
-
-    Raises:
-        OSError: If the file cannot be opened or read.
-    """
+    """Read and decode a `.osu` beatmap file into text."""
     return decode_osu_bytes(Path(path).read_bytes())
 
 
+def beatmapset_id_from_text(text, fallback_stem):
+    """Extract a positive `BeatmapSetID` grouping key from decoded `.osu` text."""
+    match = re.search(r"^BeatmapSetID\s*:\s*(-?\d+)", text, re.M)
+    return match.group(1) if match and int(match.group(1)) > 0 else f"map-{fallback_stem}"
+
+
 def beatmapset_id(path):
-    """Extract a grouping key for the beatmapset of a `.osu` file.
-
-    Used to keep all difficulties of the same beatmapset in one CV fold.
-
-    Args:
-        path (str | Path): Filesystem path to the `.osu` file.
-
-    Returns:
-        str: Positive `BeatmapSetID` string when present, otherwise
-            `"map-<stem>"` as a per-file fallback.
-
-    Raises:
-        OSError: If the file cannot be read.
-    """
-    match = re.search(r"^BeatmapSetID\s*:\s*(-?\d+)", read_osu_text(path), re.M)
-    return match.group(1) if match and int(match.group(1)) > 0 else f"map-{Path(path).stem}"
+    """Extract a beatmapset grouping key (`BeatmapSetID` or `"map-<stem>"`) for CV splits."""
+    return beatmapset_id_from_text(read_osu_text(path), Path(path).stem)
 
 
 def _to_f32(values):
@@ -607,85 +589,40 @@ def _variant_feature_dict(stats_by_mod):
     }
 
 
-def extract_osu_features(path):
-    """Parse an osu!standard `.osu` file and return its `OSU_FEATURES` vector.
-
-    Args:
-        path (str | Path): Filesystem path to the `.osu` file.
-
-    Returns:
-        np.ndarray | None: 1-D `float32` array aligned with `OSU_FEATURES`, or
-            `None` for non-standard modes, maps with fewer than 4 objects, or
-            maps lacking an uninherited timing point.
-
-    Raises:
-        OSError: If the `.osu` file cannot be read.
-    """
-    parsed = _parse_osu_text(read_osu_text(path))
+def extract_osu_features_from_text(text):
+    """Parse decoded osu!standard `.osu` text and return its `OSU_FEATURES` vector."""
+    parsed = _parse_osu_text(text)
     if parsed is None:
         return None
     return _to_f32(_osu_feature_dict(parsed).values())
 
 
+def extract_osu_features_from_bytes(raw):
+    """Parse raw osu!standard `.osu` bytes and return its `OSU_FEATURES` vector."""
+    return extract_osu_features_from_text(decode_osu_bytes(raw))
+
+
+def extract_osu_features(path):
+    """Parse an osu!standard `.osu` file and return its `OSU_FEATURES` vector, or `None` if unusable."""
+    return extract_osu_features_from_bytes(Path(path).read_bytes())
+
+
 def extract_variant_features(stats_by_mod):
-    """Build the `VARIANT_FEATURES` vector from per-mod difficulty/pp stats.
-
-    Args:
-        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
-            Mapping keyed by mod name in `STAT_MODS` (`"NM"`, `"HD"`, `"HR"`,
-            `"DT"`) whose values provide the columns listed in `VARIANT_STATS`.
-            Missing mods or `None` stat values default to `0.0`.
-
-    Returns:
-        np.ndarray: 1-D `float32` array aligned with `VARIANT_FEATURES`.
-    """
+    """Build the `VARIANT_FEATURES` vector from per-mod (`NM`/`HD`/`HR`/`DT`) stats."""
     return _to_f32(_variant_feature_dict(stats_by_mod).values())
 
 
-def extract_features(path, stats_by_mod):
-    """Extract the full classifier feature vector for one beatmap.
-
-    Args:
-        path (str | Path): Filesystem path to the `.osu` file.
-        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
-            Per-mod variant statistics for `STAT_MODS`.
-
-    Returns:
-        np.ndarray | None: 1-D `float32` array aligned with `FEATURE_NAMES`
-            (`VARIANT_FEATURES + OSU_FEATURES`), or `None` if the `.osu` file
-            is not a classifiable osu!standard beatmap.
-
-    Raises:
-        OSError: If the `.osu` file cannot be read.
-    """
-    osu_feats = extract_osu_features(path)
+def extract_features_from_bytes(raw, stats_by_mod):
+    """Extract the full classifier feature vector from raw `.osu` bytes."""
+    osu_feats = extract_osu_features_from_bytes(raw)
     if osu_feats is None:
         return None
     return np.concatenate([extract_variant_features(stats_by_mod), osu_feats])
 
 
-def extract_osu_features_safe(path):
-    """Multiprocessing-safe wrapper around `extract_osu_features`.
-
-    Catches all exceptions so worker pools can report per-file failures without
-    aborting a batch.
-
-    Args:
-        path (str | Path): Filesystem path to the `.osu` file.
-
-    Returns:
-        tuple[str, np.ndarray | str]: One of:
-            - `("ok", vector)` with a `float32` `OSU_FEATURES` array,
-            - `("skipped", reason)` when the map is non-standard or too short,
-            - `("failed", error_message)` when reading or parsing raises.
-    """
-    try:
-        vec = extract_osu_features(path)
-    except Exception as exc:
-        return "failed", f"{type(exc).__name__}: {exc}"
-    if vec is None:
-        return "skipped", "Not an osu!standard map with at least 4 objects and a timing point"
-    return "ok", vec
+def extract_features(path, stats_by_mod):
+    """Extract the full `FEATURE_NAMES` vector for one `.osu` file, or `None` if unusable."""
+    return extract_features_from_bytes(Path(path).read_bytes(), stats_by_mod)
 
 
 # Derive canonical feature lists directly from the builders (single source of truth).

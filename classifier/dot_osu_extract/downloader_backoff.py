@@ -1,18 +1,17 @@
-"""
-Download the `.osu` file of each beatmap ID in a list from osu.direct.
-Waits between requests and backs off on rate limits, server errors, and
-transient network failures.
+"""Download `.osu` beatmap files listed in slot `.txt` files from osu.direct with backoff.
 
-    python downloader_backoff.py [input.txt | folder]
+    python -m classifier.dot_osu_extract.downloader_backoff [input.txt | folder]
 """
 
+import argparse
 import os
 import random
-import sys
 import time
 from pathlib import Path
 
-import httpx
+import requests
+
+from catalog.ingest.fetcher import MIRROR_UA, _parse_retry_after_delay
 
 OUTPUTS = Path(__file__).resolve().parent / "outputs"
 BASE_URL = "https://osu.direct/api/osu"
@@ -21,161 +20,105 @@ MAX_RETRIES = 8
 INITIAL_BACKOFF = 5
 MAX_BACKOFF = 300
 TIMEOUT = 30
-
-# Spoof a browser User-Agent so osu.direct's WAF/CDN does not block default httpx requests.
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/151.0.0.0 Safari/537.36"
-    )
-}
+HEADERS = {"User-Agent": MIRROR_UA}
 
 
 def backoff_delay(retry_number):
-    """Compute an exponential backoff wait with 0-25% jitter, capped at `MAX_BACKOFF`.
-
-    Args:
-        retry_number (int): Zero-based retry attempt index.
-
-    Returns:
-        float: Delay duration in seconds.
-    """
+    """Return exponential backoff delay with 0-25% jitter, capped at `MAX_BACKOFF`."""
     delay = min(INITIAL_BACKOFF * (2**retry_number), MAX_BACKOFF)
     return min(delay * random.uniform(1.0, 1.25), MAX_BACKOFF)
 
 
-def get_retry_delay(response, retry_number):
-    """Determine wait time after an HTTP 429 response.
-
-    Honors a numeric `Retry-After` header (capped at `MAX_BACKOFF`) and falls
-    back to `backoff_delay()` otherwise.
-
-    Args:
-        response (httpx.Response): HTTP 429 response object.
-        retry_number (int): Zero-based retry attempt index.
-
-    Returns:
-        float: Delay duration in seconds.
-    """
-    try:
-        return min(float(response.headers["Retry-After"]), MAX_BACKOFF)
-    except (KeyError, ValueError):
-        return backoff_delay(retry_number)
+def get_retry_delay(headers, retry_number):
+    """Honor `Retry-After` on HTTP 429, falling back to `backoff_delay()`."""
+    lower = {k.lower(): v for k, v in (headers or {}).items()}
+    return _parse_retry_after_delay(lower, backoff_delay(retry_number), max_delay=MAX_BACKOFF)
 
 
-def download_file(session, beatmap_id, file_path):
-    """Download one `.osu` file with retries on 429, 5xx, and network errors.
+def _fetch_once(url):
+    """Perform one HTTP GET via `requests` and return `(status_code, headers, body)`."""
+    resp = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+    return int(resp.status_code), resp.headers, resp.content
 
-    Args:
-        session (httpx.Client): Reusable HTTP client configured with `HEADERS`.
-        beatmap_id (int | str): Numeric osu! beatmap ID to fetch.
-        file_path (str | Path): Destination file path for the `.osu` bytes.
 
-    Returns:
-        bool: `True` if HTTP 200 was written to `file_path`, `False` otherwise.
+def _write_atomic(file_path, content):
+    dest = Path(file_path)
+    tmp_path = dest.with_name(f"{dest.name}.tmp")
+    tmp_path.write_bytes(content)
+    os.replace(tmp_path, dest)
 
-    Raises:
-        OSError: If writing the downloaded bytes to `file_path` fails.
-    """
 
+def _retry_delay_for_status(status_code, resp_headers, content, retry_number):
+    """Return `(outcome, message, delay)` where `outcome` is `'ok'`, `'retry'`, or `'fatal'`."""
+    if status_code == 200 and content:
+        return "ok", "", 0.0
+    if status_code == 200:
+        return "retry", "empty HTTP 200 body", backoff_delay(retry_number)
+    if status_code == 429:
+        return "retry", "HTTP 429 - rate limited", get_retry_delay(resp_headers, retry_number)
+    if status_code >= 500:
+        return "retry", f"HTTP {status_code}", backoff_delay(retry_number)
+    return "fatal", f"Status code {status_code}", 0.0
+
+
+def download_file(beatmap_id, file_path, fetch_fn=_fetch_once):
+    """Download one `.osu` file with retries on 429, 5xx, empty 200, and network errors."""
     url = f"{BASE_URL}/{beatmap_id}"
-
     for retry_number in range(MAX_RETRIES + 1):
         try:
-            response = session.get(url, timeout=TIMEOUT)
-        except httpx.HTTPError as e:
-            retry_reason = f"network error: {e}"
-            exhausted_reason = f"request failed after {MAX_RETRIES} retries: {e}"
-            delay = backoff_delay(retry_number)
+            status_code, resp_headers, content = fetch_fn(url)
+        except OSError as exc:
+            reason, delay = f"network error: {exc}", backoff_delay(retry_number)
         else:
-            if response.status_code == 200:
-                with open(file_path, "wb") as outfile:
-                    outfile.write(response.content)
+            outcome, reason, delay = _retry_delay_for_status(status_code, resp_headers, content, retry_number)
+            if outcome == "ok":
+                _write_atomic(file_path, content)
                 return True
-
-            if response.status_code == 429:
-                retry_reason = "HTTP 429 - rate limited."
-                exhausted_reason = f"still rate limited after {MAX_RETRIES} retries."
-                delay = get_retry_delay(response, retry_number)
-            elif response.status_code in (500, 502, 503, 504):
-                retry_reason = f"HTTP {response.status_code}."
-                exhausted_reason = f"server error {response.status_code} after retries."
-                delay = backoff_delay(retry_number)
-            else:
-                print(f"Error downloading {beatmap_id}.osu: Status code {response.status_code}")
+            if outcome == "fatal":
+                print(f"Error downloading {beatmap_id}.osu: {reason}")
                 return False
 
         if retry_number >= MAX_RETRIES:
-            print(f"{beatmap_id}: {exhausted_reason}")
+            print(f"{beatmap_id}: failed after {MAX_RETRIES} retries ({reason})")
             return False
-
-        print(f"{beatmap_id}: {retry_reason}")
-        print(f"Retrying in {delay:.1f} seconds...")
+        print(f"{beatmap_id}: {reason}; retrying in {delay:.1f}s...")
         time.sleep(delay)
-
     return False
 
 
 def download_beatmaps(input_file, output_dir):
-    """Download every beatmap ID listed in `input_file` missing from `output_dir`.
-
-    Args:
-        input_file (str | Path): Text file containing one beatmap ID per line.
-        output_dir (str | Path): Directory where `<beatmap_id>.osu` files are saved.
-
-    Returns:
-        None
-
-    Raises:
-        OSError: If `input_file` cannot be read or `output_dir` cannot be created/written.
-    """
+    """Download every beatmap ID listed in `input_file` missing from `output_dir`."""
     os.makedirs(output_dir, exist_ok=True)
-
     with open(input_file, "r", encoding="utf-8") as infile:
         beatmap_ids = [line.strip() for line in infile if line.strip()]
 
-    with httpx.Client(headers=HEADERS, follow_redirects=True) as session:
-        total = len(beatmap_ids)
-        for index, beatmap_id in enumerate(beatmap_ids, start=1):
-            file_path = os.path.join(output_dir, f"{beatmap_id}.osu")
-
-            if os.path.exists(file_path):
-                print(f"[{index}/{total}] {beatmap_id}.osu already exists, skipping download")
-                continue
-
-            print(f"[{index}/{total}] Downloading {beatmap_id}.osu...")
-            if download_file(session, beatmap_id, file_path):
-                print(f"Downloaded {beatmap_id}.osu")
-
-            if index < total:
-                # Jitter inter-request pacing to avoid burst rate-limiting on osu.direct.
-                time.sleep(REQUEST_DELAY * random.uniform(0.8, 1.2))
+    total = len(beatmap_ids)
+    for index, beatmap_id in enumerate(beatmap_ids, start=1):
+        file_path = os.path.join(output_dir, f"{beatmap_id}.osu")
+        if os.path.exists(file_path):
+            print(f"[{index}/{total}] {beatmap_id}.osu already exists, skipping download")
+            continue
+        print(f"[{index}/{total}] Downloading {beatmap_id}.osu...")
+        if download_file(beatmap_id, file_path):
+            print(f"Downloaded {beatmap_id}.osu")
+        if index < total:
+            time.sleep(REQUEST_DELAY * random.uniform(0.8, 1.2))
 
 
 def output_folder(txt_path):
-    """Map an ID list path to its namespaced output folder `outputs/<parent>/<stem>/`.
-
-    Preserving the parent folder name keeps lists from different collections
-    (e.g. `tournament/NM1.txt` vs `expanded_collection/NM1.txt`) isolated.
-
-    Args:
-        txt_path (str | Path): Path to a slot `.txt` file.
-
-    Returns:
-        Path: Destination directory path under `OUTPUTS`.
-    """
+    """Map an ID list path to its namespaced output folder `outputs/<parent>/<stem>/`."""
     path = Path(txt_path).resolve()
     return OUTPUTS / path.parent.name / path.stem
 
 
-if __name__ == "__main__":
-    # No argument: all the .txt files in the current folder. A .txt file: that
-    # list. A folder (for example expanded_collection): all the .txt files in it.
-    if len(sys.argv) > 2:
-        print("Usage: python downloader_backoff.py [input.txt | folder]")
-        sys.exit(1)
-    target = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(".")
-    txt_files = sorted(target.glob("*.txt")) if target.is_dir() else [target]
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Download .osu files listed in .txt files from osu.direct.")
+    parser.add_argument("target", nargs="?", type=Path, default=Path("."), help="Path to a .txt ID list or folder.")
+    args = parser.parse_args(argv)
+    txt_files = sorted(args.target.glob("*.txt")) if args.target.is_dir() else [args.target]
     for txt_file in txt_files:
         download_beatmaps(txt_file, output_folder(txt_file))
+
+
+if __name__ == "__main__":
+    main()

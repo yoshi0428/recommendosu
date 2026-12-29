@@ -2,11 +2,11 @@
 Run the trained single-pass XGBoost + SmallMLP classifier (classifier/core/model.py)
 on one beatmap.
 
-catalog/db_setup/precompute_nm1-5.py uses it (for all
-NM variants in the recommender database), and so does
-classifier/classify_beatmap.py (one map at a time). Both training and
-prediction build features via classifier/core/features.py:extract_features(), and
-inference runs on CPU with only numpy and xgboost (no PyTorch required).
+catalog/ingest/incremental_builder.py uses it (for all NM variants in the
+recommender database), and so does classifier/classify_beatmap.py (one map at a
+time). Both training and prediction build features via
+classifier/core/features.py:extract_features(), and inference runs on CPU with
+only numpy and xgboost (no PyTorch required).
 """
 
 from dataclasses import dataclass, field
@@ -28,15 +28,7 @@ class UnclassifiableBeatmap(Exception):
 
 @dataclass
 class Classifier:
-    """Loaded fold ensemble bundle used for beatmap slot inference.
-
-    Attributes:
-        models (list[xgb.XGBClassifier]): Multi-output XGBoost model per fold.
-        classes (list[str]): Ordered slot labels (e.g. `["NM1", ..., "NM5"]`).
-        feature_names (list[str]): Ordered feature names (`features.FEATURE_NAMES`).
-        mlp_models (list[NumpyMLP]): Optional pure-NumPy SmallMLP per fold.
-        mlp_weight (float): Blend weight for `mlp_models` in `[0, 1]`.
-    """
+    """Loaded XGBoost + optional pure-NumPy SmallMLP fold ensemble bundle."""
 
     models: list
     classes: list
@@ -46,19 +38,7 @@ class Classifier:
 
 
 def load_classifier(model_dir=MODEL_DIR):
-    """Load the saved XGBoost + SmallMLP fold models into a `Classifier`.
-
-    Args:
-        model_dir (str | Path): Directory containing `config.json`, `model_*.ubj`,
-            and optional `mlp_*.npz` files. Defaults to `MODEL_DIR`.
-
-    Returns:
-        Classifier: Ready-to-run CPU classifier bundle.
-
-    Raises:
-        FileNotFoundError: If `config.json` or XGBoost fold files are missing.
-        ValueError: If saved `feature_names` do not match `features.FEATURE_NAMES`.
-    """
+    """Load saved XGBoost + SmallMLP fold models into a CPU `Classifier` bundle."""
     models, mlp_models, config = clf_model.load(model_dir)
     return Classifier(
         models=models,
@@ -69,47 +49,25 @@ def load_classifier(model_dir=MODEL_DIR):
     )
 
 
-def model_inputs(file_path, stats_by_mod):
-    """Extract the single-pass feature vector for one beatmap.
-
-    Args:
-        file_path (str | Path): Path to the beatmap's `.osu` file.
-        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
-            Per-mod variant statistics for `STAT_MODS`.
-
-    Returns:
-        np.ndarray: 1-D `float32` feature vector matching `features.FEATURE_NAMES`.
-
-    Raises:
-        UnclassifiableBeatmap: If the map is not osu!standard, has fewer than 4
-            objects, or has no uninherited timing point.
-        OSError: If `file_path` cannot be read.
-    """
-    row = features.extract_features(file_path, stats_by_mod)
+def model_inputs_from_bytes(raw, stats_by_mod):
+    """Extract the single-pass feature vector directly from raw `.osu` bytes."""
+    row = features.extract_features_from_bytes(raw, stats_by_mod)
     if row is None:
         raise UnclassifiableBeatmap("Not an osu!standard map with at least 4 objects and a timing point")
     return row
 
 
+def model_inputs(file_path, stats_by_mod):
+    """Extract the single-pass feature vector for one `.osu` file."""
+    return model_inputs_from_bytes(Path(file_path).read_bytes(), stats_by_mod)
+
+
 def classify_batch(classifier, feature_rows):
-    """Classify a batch of feature vectors in a single ensemble pass.
-
-    Args:
-        classifier (Classifier): Loaded classifier returned by `load_classifier()`.
-        feature_rows (np.ndarray | Sequence[np.ndarray]): 2-D array `(N, F)` or
-            sequence of feature vectors matching `classifier.feature_names`.
-
-    Returns:
-        list[dict]: One prediction dict per input row with keys:
-            - `"label"` (`str`): Highest-probability slot label.
-            - `"probabilities"` (`dict[str, float]`): Normalized probabilities
-              summing to 1.0 (uniform fallback if raw slot probabilities sum to 0).
-            - `"slot_probabilities"` (`dict[str, float]`): Independent multi-label
-              sigmoid probabilities per slot.
-    """
-    X = np.atleast_2d(np.asarray(feature_rows, dtype=np.float32))
-    if len(X) == 0:
+    """Classify a batch of feature vectors into `{label, probabilities, slot_probabilities}` dicts."""
+    arr = np.asarray(feature_rows, dtype=np.float32)
+    if arr.size == 0:
         return []
+    X = np.atleast_2d(arr)
 
     slot_probs = clf_model.predict(
         classifier.models,
@@ -134,24 +92,13 @@ def classify_batch(classifier, feature_rows):
     ]
 
 
+def classify_bytes(classifier, raw, stats_by_mod):
+    """Extract features from raw `.osu` bytes and classify a single beatmap."""
+    row = model_inputs_from_bytes(raw, stats_by_mod)
+    return classify_batch(classifier, row[None, :])[0]
+
+
 def classify(classifier, file_path, stats_by_mod):
-    """Extract features and classify a single beatmap.
-
-    Args:
-        classifier (Classifier): Loaded classifier returned by `load_classifier()`.
-        file_path (str | Path): Path to the beatmap's `.osu` file.
-        stats_by_mod (Mapping[str, Mapping[str, float | int | None]] | None):
-            Per-mod variant statistics (`{"NM": ..., "HD": ..., "HR": ..., "DT": ...}`).
-
-    Returns:
-        dict: Prediction dict with keys `"label"` (`str`), `"probabilities"`
-            (`dict[str, float]`, normalized to sum to 1.0), and
-            `"slot_probabilities"` (`dict[str, float]`, independent per-slot
-            probabilities since a map may fit multiple slots).
-
-    Raises:
-        UnclassifiableBeatmap: If the `.osu` file cannot be classified.
-        OSError: If `file_path` cannot be read.
-    """
+    """Extract features from `file_path` and classify a single beatmap."""
     row = model_inputs(file_path, stats_by_mod)
     return classify_batch(classifier, row[None, :])[0]

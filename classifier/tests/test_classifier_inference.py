@@ -208,12 +208,16 @@ def test_train_mlp_fold_matches_pytorch_forward():
 
 def test_model_inputs_matches_extract_features(tmp_path, write_osu):
     path = write_osu(tmp_path / "map.osu", CIRCLES + [SLIDER], beatmap_id=1)
+    raw = path.read_bytes()
     stub = RecordingModel([0.2] * 5)
     inference.classify(make_classifier([stub]), path, stats_by_mod())
 
     expected = features.extract_features(path, stats_by_mod())
     assert expected is not None
     np.testing.assert_allclose(stub.inputs[0][0], expected, rtol=1e-6)
+    np.testing.assert_allclose(inference.model_inputs_from_bytes(raw, stats_by_mod()), expected, rtol=1e-6)
+    bytes_pred = inference.classify_bytes(make_classifier([RecordingModel([0.2] * 5)]), raw, stats_by_mod())
+    assert bytes_pred["label"] == "NM1"
     names = features.FEATURE_NAMES
     assert stub.inputs[0][0, names.index("nm_ar")] == pytest.approx(1.0)
     assert stub.inputs[0][0, names.index("hd_sr")] == pytest.approx(14.0)
@@ -269,4 +273,16 @@ def test_load_rejects_a_model_with_other_inputs(tmp_path):
     (tmp_path / "config.json").write_text(cfg)
 
     with pytest.raises(ValueError, match="different inputs"):
+        inference.load_classifier(tmp_path)
+
+
+def test_classify_batch_empty_list_and_missing_mlp_rejected(tmp_path):
+    classifier = make_classifier([RecordingModel([0.2] * 5)])
+    assert inference.classify_batch(classifier, []) == []
+
+    m, _, _ = _train_tiny_fold(seed=0, n=20, split=15, n_estimators=2, max_depth=2)
+    xgb_model.save(tmp_path, [m], CLASSES)
+    cfg = (tmp_path / "config.json").read_text().replace('"mlp_weight": 0.0', '"mlp_weight": 0.5')
+    (tmp_path / "config.json").write_text(cfg)
+    with pytest.raises(FileNotFoundError, match="mlp_\\*\\.npz"):
         inference.load_classifier(tmp_path)

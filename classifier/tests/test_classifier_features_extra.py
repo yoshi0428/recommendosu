@@ -43,18 +43,11 @@ def test_parse_osu_text_edge_cases(tmp_path):
     p = tmp_path / "edge.osu"
     p.write_text(osu_text)
 
-    status, vec = features.extract_osu_features_safe(p)
-    assert status == "ok"
+    vec = features.extract_osu_features(p)
+    assert vec is not None
     assert len(vec) == len(features.OSU_FEATURES)
 
-    # Non-standard mode -> skipped
+    # Non-standard mode -> None
     p_taiko = tmp_path / "taiko.osu"
     p_taiko.write_text("[General]\nMode: 1\n[TimingPoints]\n0,500,4,2,0,50,1,0\n[HitObjects]\n100,100,0,1,0\n")
-    status_skip, reason = features.extract_osu_features_safe(p_taiko)
-    assert status_skip == "skipped"
-    assert "Not an osu!standard map" in reason
-
-    # Missing file -> failed
-    status_fail, err = features.extract_osu_features_safe(tmp_path / "nonexistent.osu")
-    assert status_fail == "failed"
-    assert "FileNotFoundError" in err
+    assert features.extract_osu_features(p_taiko) is None

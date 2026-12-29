@@ -47,24 +47,14 @@ def _http_retry_wait(err, default_delay):
     """Return backoff wait seconds for retryable HTTP errors, or re-raise client errors."""
     if err.code != 429 and err.code < 500:
         raise err
-    retry_after = err.headers.get("Retry-After")
-    return float(retry_after) if retry_after and retry_after.isdigit() else default_delay
+    retry_after = err.headers.get("Retry-After") if err.headers is not None else None
+    if retry_after and retry_after.isdigit():
+        return min(float(retry_after), 120.0)
+    return default_delay
 
 
 def http_get(url, retries=5):
-    """Fetch `url` via HTTP GET with exponential backoff on 429, 5xx, and network errors.
-
-    Args:
-        url (str): Target URL to retrieve.
-        retries (int): Maximum number of attempts before failing.
-
-    Returns:
-        bytes | None: Response body bytes, or `None` on HTTP 404.
-
-    Raises:
-        urllib.error.HTTPError: On non-404, non-429 4xx client errors.
-        RuntimeError: If all retry attempts are exhausted.
-    """
+    """Fetch `url` with exponential backoff on 429/5xx/network errors; returns `None` on 404."""
     delay = 2.0
     for attempt in range(retries):
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -86,81 +76,38 @@ def http_get(url, retries=5):
 
 
 def get_json(url, tries=8):
-    """Fetch and decode JSON from `url`, retrying soft-rate-limited HTML responses.
-
-    Under burst traffic, osu!collector occasionally returns HTTP 200 with an
-    HTML error page instead of JSON; this helper backs off and retries.
-
-    Args:
-        url (str): API endpoint URL.
-        tries (int): Maximum number of fetch/decode attempts.
-
-    Returns:
-        dict | list: Parsed JSON payload.
-
-    Raises:
-        RuntimeError: If valid JSON cannot be obtained within `tries` attempts.
-        urllib.error.HTTPError: On unretryable 4xx responses from `http_get()`.
-    """
+    """Fetch and decode JSON from `url`, retrying soft-rate-limited HTML responses."""
     delay = 3.0
-    for _ in range(tries):
+    for attempt in range(tries):
         body = http_get(url)
         if body is not None:
             try:
                 return json.loads(body)
             except ValueError:
                 pass
-        time.sleep(delay)
-        delay = min(delay * 2, 120)
+        if attempt < tries - 1:
+            time.sleep(delay)
+            delay = min(delay * 2, 120)
     raise RuntimeError(f"no JSON from {url}")
 
 
 def user_collection_ids(user):
-    """Scrape uploaded collection IDs from an osu!collector user profile page.
-
-    Args:
-        user (int | str): osu!collector user ID.
-
-    Returns:
-        list[int]: Sorted unique collection IDs linked on the user's uploads page.
-
-    Raises:
-        AttributeError: If the uploads page returns 404 (`http_get()` returns `None`).
-        RuntimeError: If the HTTP request fails after retries.
-    """
-    html = http_get(f"{COLLECTOR}/users/{user}/uploads/collections").decode("utf-8", "replace")
+    """Scrape sorted unique uploaded collection IDs from an osu!collector user profile."""
+    body = http_get(f"{COLLECTOR}/users/{user}/uploads/collections")
+    if body is None:
+        raise RuntimeError(f"osu!collector user uploads page not found (404): {user}")
+    html = body.decode("utf-8", "replace")
     return sorted({int(m) for m in re.findall(r"/collections/(\d+)", html)})
 
 
 def split_name(name):
-    """Split a collection title like `'HR2 · Precision'` into `(slot, skill)`.
-
-    Args:
-        name (str): Raw osu!collector collection title.
-
-    Returns:
-        tuple[str, str]: `(slot, skill)` with whitespace removed from `slot`.
-            When `'·'` is absent, `skill` is `""`.
-    """
+    """Split a collection title like `'HR2 · Precision'` into `(slot, skill)`."""
     slot, _, skill = name.partition("·")
     return slot.strip().replace(" ", ""), skill.strip()
 
 
 def scrape(collection_ids, work_dir, refresh=False):
-    """Fetch (or read cached) collection JSON and flatten into manifest rows.
-
-    Args:
-        collection_ids (Iterable[int]): osu!collector collection IDs to scrape.
-        work_dir (Path): Working directory holding `json/{collection_id}.json` cache.
-        refresh (bool): If `True`, ignore cached JSON files and re-fetch.
-
-    Returns:
-        list[dict[str, object]]: Manifest rows with keys matching `FIELDS`.
-
-    Raises:
-        RuntimeError: If fetching a collection fails.
-        OSError: If cache files cannot be read or written.
-    """
+    """Fetch (or read cached) collection JSON and flatten into manifest rows."""
     json_dir = work_dir / "json"
     json_dir.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -195,19 +142,7 @@ def scrape(collection_ids, work_dir, refresh=False):
 
 
 def write_outputs(rows, ids_dir, work_dir):
-    """Write `manifest.csv` and per-slot `{SLOT}.txt` beatmap ID lists.
-
-    Args:
-        rows (Sequence[dict[str, object]]): Manifest rows returned by `scrape()`.
-        ids_dir (Path): Directory for `{SLOT}.txt` files.
-        work_dir (Path): Directory for `manifest.csv`.
-
-    Returns:
-        None
-
-    Raises:
-        OSError: If output files cannot be created, unlinked, or written.
-    """
+    """Write `manifest.csv` and per-slot `{SLOT}.txt` beatmap ID lists."""
     with open(work_dir / "manifest.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, FIELDS)
         writer.writeheader()
@@ -221,7 +156,8 @@ def write_outputs(rows, ids_dir, work_dir):
     for old in ids_dir.glob("*.txt"):
         old.unlink()
     for slot, beatmap_ids in sorted(by_slot.items()):
-        (ids_dir / f"{slot}.txt").write_text("".join(f"{b}\n" for b in sorted(beatmap_ids)))
+        safe_slot = re.sub(r"[^A-Za-z0-9_.-]+", "_", slot).strip("._") or "unknown"
+        (ids_dir / f"{safe_slot}.txt").write_text("".join(f"{b}\n" for b in sorted(beatmap_ids)))
     unique_count = len({r["beatmap_id"] for r in rows})
     print(
         f"{len(rows)} rows, {unique_count} unique beatmaps in {len(by_slot)} slots; "
@@ -230,15 +166,7 @@ def write_outputs(rows, ids_dir, work_dir):
 
 
 def main():
-    """Parse CLI arguments, scrape osu!collector collections, and write slot ID lists.
-
-    Returns:
-        None
-
-    Raises:
-        RuntimeError: If scraping fails after retries.
-        OSError: If output directories or files cannot be written.
-    """
+    """Parse CLI arguments, scrape osu!collector collections, and write slot ID lists."""
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -251,7 +179,7 @@ def main():
     parser.add_argument(
         "--collections",
         type=int,
-        nargs="*",
+        nargs="+",
         help="collection IDs instead of a user's uploads",
     )
     parser.add_argument(

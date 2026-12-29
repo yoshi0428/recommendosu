@@ -33,6 +33,7 @@ def test_http_retry_wait():
         scraper._http_retry_wait(err_400, 2.0)
 
     assert scraper._http_retry_wait(_http_error(429, {"Retry-After": "7"}), 2.0) == 7.0
+    assert scraper._http_retry_wait(_http_error(429, {"Retry-After": "9999"}), 2.0) == 120.0
     assert scraper._http_retry_wait(_http_error(429, {"Retry-After": "abc"}), 2.0) == 2.0
     assert scraper._http_retry_wait(_http_error(502), 4.0) == 4.0
 
@@ -95,9 +96,16 @@ def test_get_json_retries_invalid_and_none(monkeypatch):
     assert scraper.get_json("https://example.com/api", tries=5) == {"ok": 1}
     assert sleeps == [3.0, 6.0]
 
+    sleeps.clear()
     monkeypatch.setattr(scraper, "http_get", lambda _url: b"not json")
     with pytest.raises(RuntimeError, match="no JSON from"):
         scraper.get_json("https://example.com/api", tries=2)
+    # Should sleep only between attempts (1 sleep for 2 tries, not after final failure)
+    assert len(sleeps) == 1
+
+    monkeypatch.setattr(scraper, "http_get", lambda _url: None)
+    with pytest.raises(RuntimeError, match="404"):
+        scraper.user_collection_ids("missing")
 
 
 def test_user_collection_ids_and_split_name(monkeypatch):
