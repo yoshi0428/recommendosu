@@ -1,6 +1,10 @@
-grid-columns: 1
+direction: right
 
 auth: Auth & Sessions {
+  grid-columns: 1
+  grid-gap: 14
+  style.stroke-dash: 4
+
   sessions: {
     shape: sql-table
     session_id: TEXT {constraint: primary-key}
@@ -29,8 +33,10 @@ auth: Auth & Sessions {
   oauth_tokens.session_id -> sessions.session_id: ON DELETE CASCADE
 }
 
-player_state: Player Scores, History & Feedback {
-  grid-columns: 2
+scores_history: Player Scores & History {
+  grid-columns: 1
+  grid-gap: 14
+  style.stroke-dash: 4
 
   scores: {
     shape: sql-table
@@ -61,13 +67,12 @@ player_state: Player Scores, History & Feedback {
     synced_at: TEXT NOT NULL
     beatmap_count: INTEGER NOT NULL
   }
+}
 
-  dismissed_beatmaps: "dismissed_beatmaps (WITHOUT ROWID)" {
-    shape: sql-table
-    player_id: INTEGER NOT NULL {constraint: primary-key}
-    beatmap_id: TEXT NOT NULL {constraint: primary-key}
-    dismissed_at: TEXT NOT NULL
-  }
+feedback_dismissals: Feedback & Dismissals {
+  grid-columns: 1
+  grid-gap: 14
+  style.stroke-dash: 4
 
   feedback_events: {
     shape: sql-table
@@ -87,10 +92,19 @@ player_state: Player Scores, History & Feedback {
     played_rank: TEXT
     checked_at: REAL
   }
+
+  dismissed_beatmaps: "dismissed_beatmaps (WITHOUT ROWID)" {
+    shape: sql-table
+    player_id: INTEGER NOT NULL {constraint: primary-key}
+    beatmap_id: TEXT NOT NULL {constraint: primary-key}
+    dismissed_at: TEXT NOT NULL
+  }
 }
 
 presets_and_bot: Presets & Discord Bot {
-  grid-columns: 2
+  grid-columns: 1
+  grid-gap: 14
+  style.stroke-dash: 4
 
   player_presets: "player_presets (WITHOUT ROWID)" {
     shape: sql-table
@@ -120,3 +134,5 @@ presets_and_bot: Presets & Discord Bot {
     updated_at: TEXT NOT NULL
   }
 }
+
+auth -> scores_history -> feedback_dismissals -> presets_and_bot: {style.opacity: 0}

@@ -10,8 +10,18 @@ if [[ ! -x "${D2_BIN}" ]]; then
     exit 1
 fi
 
+D2_LIGHT_THEME="${D2_LIGHT_THEME:-0}"
+D2_DARK_THEME="${D2_DARK_THEME:-200}"
+D2_PAD="${D2_PAD:-24}"
+D2_SCALE="${D2_SCALE:-0.7}"
+
 for src in "${SCRIPT_DIR}"/*.d2; do
     name="$(basename "${src}" .d2)"
-    "${D2_BIN}" "${src}" "${RES_DIR}/${name}.svg"
+    "${D2_BIN}" \
+        --theme "${D2_LIGHT_THEME}" \
+        --dark-theme "${D2_DARK_THEME}" \
+        --pad "${D2_PAD}" \
+        --scale "${D2_SCALE}" \
+        "${src}" "${RES_DIR}/${name}.svg"
     echo "Rendered ${RES_DIR}/${name}.svg"
 done

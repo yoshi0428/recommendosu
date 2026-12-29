@@ -1,23 +1,30 @@
-direction: down
+grid-rows: 2
+vertical-gap: 48
 
-client: "Web UI / Discord Bot\nPOST /api/v1/recommend"
-
-vthread: "Spring Boot (Java 25 Virtual Threads)\nAuth + settings validation"
-
-refresh: "ScoreCollector (outside compute semaphore)\n2-min cache hit OR 4 parallel osu! API pages (~0.6s)"
-
-sem: "Bounded Compute Semaphore\nclamp(CPUs / 2, 1, 2) · cooperative AtomicBoolean cancel"
-
-engine: "Hot-Path Scoring Engine (in-memory VariantTable)" {
+ingress: "Request Ingress & Score Refresh" {
   direction: right
-  premask: "1. Pre-Mask\nBeatmap-first parallel\nfilter eligibility"
-  sim: "2. ContentSimilarity\nL1d SoA float32 seeds\n4096-bm AVX2 chunks"
-  rank: "3. VariantRanking\nInline classifier · 8 B/row\nlong[] parallelSort · tie-break"
-  premask -> sim -> rank
+  style.stroke-dash: 4
+
+  client: "Web UI / Discord Bot\nPOST /api/v1/recommend" {shape: person}
+  vthread: "Spring Boot (Virtual Threads)\nAuth + settings validation" {style.border-radius: 8}
+  refresh: "ScoreCollector (outside semaphore)\n2-min cache OR 4 parallel osu! pages" {style.border-radius: 8}
+  sem: "Compute Semaphore\nclamp(CPUs/2, 1, 2) · cancel flag" {shape: queue}
+
+  client -> vthread -> refresh -> sem
 }
 
-cache: "ResultCache (512 MB global LRU · 30m TTL · 1/owner)\nEager 24 B/row (small) OR Lazy 4 B/row + RowScorer (large)"
+scoring: "In-Memory Hot Path & Paged Response" {
+  direction: right
+  label.near: bottom-center
+  style.stroke-dash: 4
 
-slice: "Lock-Free Page Slice\n250 rows (web) / 50 rows (Discord)\n@JsonInclude(NON_NULL) + gzip"
+  premask: "1. Pre-Mask\nBeatmap-first parallel\nfilter eligibility" {style.border-radius: 8}
+  sim: "2. ContentSimilarity\nL1d SoA float32 seeds\n4096-bm AVX2 chunks" {style.border-radius: 8}
+  rank: "3. VariantRanking\nInline classifier · 8 B/row\nlong[] parallelSort" {style.border-radius: 8}
+  cache: "ResultCache (512 MB LRU)\nEager 24 B/row OR\nLazy 4 B/row + RowScorer" {shape: stored-data}
+  slice: "Lock-Free Page Slice\n250 web / 50 bot rows\nNON_NULL JSON + gzip" {style.border-radius: 8}
 
-client -> vthread -> refresh -> sem -> engine -> cache -> slice
+  premask -> sim -> rank -> cache -> slice
+}
+
+ingress.sem -> scoring.premask: acquire permit

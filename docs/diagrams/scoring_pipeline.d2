@@ -1,12 +1,18 @@
-scores: Player Non-Failed Scores\nTop + recent plays (rank != F)
+direction: right
+
+scores: "Player Non-Failed Scores\nTop + recent plays (rank != F)" {shape: cylinder}
 
 signals: Scoring Signals {
-  sim: ContentSimilarity\n10-D winsorized\nNM similarity
-  mod: ModPreferences\nlog1p mod\naffinity
-  diff: VariantRanking\nGaussian\ndifficulty fit
-  clf: ClassifierInfluence\nNM1–NM5 skill\nalignment
+  grid-columns: 2
+  grid-gap: 16
+  style.stroke-dash: 4
+
+  sim: "ContentSimilarity\n10-D winsorized NM similarity" {style.border-radius: 8}
+  mod: "ModPreferences\nlog1p mod affinity" {style.border-radius: 8}
+  diff: "VariantRanking\nGaussian difficulty fit" {style.border-radius: 8}
+  clf: "ClassifierInfluence\nNM1-NM5 skill alignment" {style.border-radius: 8}
 }
 
-blend: Composite final_score\n& multi-key ranking
+blend: "Composite final_score\n& multi-key ranking" {shape: hexagon}
 
 scores -> signals -> blend

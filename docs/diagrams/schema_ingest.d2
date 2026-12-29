@@ -1,4 +1,26 @@
+grid-columns: 2
+grid-gap: 24
+
 state_db: "ingest_state.db (SQLite WAL)" {
+  grid-columns: 2
+  grid-gap: 16
+  style.stroke-dash: 4
+
+  beatmapsets: {
+    shape: sql-table
+    beatmapset_id: INTEGER {constraint: primary-key}
+    status: TEXT NOT NULL
+    artist: TEXT
+    title: TEXT
+    creator: TEXT
+    submitted_date: TEXT
+    last_updated: TEXT
+    ranked_date: TEXT
+    has_video: INTEGER NOT NULL
+    last_seen_at: REAL NOT NULL
+    deleted_at: REAL
+  }
+
   beatmaps: {
     shape: sql-table
     beatmap_id: INTEGER {constraint: primary-key}
@@ -21,26 +43,15 @@ state_db: "ingest_state.db (SQLite WAL)" {
     deleted_at: REAL
   }
 
-  beatmapsets: {
-    shape: sql-table
-    beatmapset_id: INTEGER {constraint: primary-key}
-    status: TEXT NOT NULL
-    artist: TEXT
-    title: TEXT
-    creator: TEXT
-    submitted_date: TEXT
-    last_updated: TEXT
-    ranked_date: TEXT
-    has_video: INTEGER NOT NULL
-    last_seen_at: REAL NOT NULL
-    deleted_at: REAL
-  }
-
   beatmaps.beatmapset_id -> beatmapsets.beatmapset_id
 }
 
-shards: "osu_shard_00..15.db (×16, page_size=4096)" {
-  osu_files: {
+side: Shards & Checkpoints {
+  grid-columns: 1
+  grid-gap: 16
+  style.stroke-dash: 4
+
+  osu_files: "osu_files (osu_shard_00..15.db ×16)" {
     shape: sql-table
     beatmap_id: INTEGER {constraint: primary-key}
     md5: BLOB NOT NULL
@@ -50,10 +61,8 @@ shards: "osu_shard_00..15.db (×16, page_size=4096)" {
     source: TEXT NOT NULL
     content: BLOB NOT NULL
   }
-}
 
-bookkeeping: "ingest_state.db (Checkpoints)" {
-  crawl_checkpoints: {
+  crawl_checkpoints: "crawl_checkpoints (ingest_state.db)" {
     shape: sql-table
     name: TEXT {constraint: primary-key}
     cursor_string: TEXT
@@ -64,5 +73,4 @@ bookkeeping: "ingest_state.db (Checkpoints)" {
   }
 }
 
-state_db.beatmaps.beatmap_id -> shards.osu_files.beatmap_id: "shard = beatmap_id % 16"
-state_db -> bookkeeping: {style.opacity: 0}
+state_db.beatmaps.beatmap_id -> side.osu_files.beatmap_id: "shard = beatmap_id % 16"

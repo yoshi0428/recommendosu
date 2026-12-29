@@ -1,23 +1,36 @@
-osu: .osu file {shape: page}
-variants: NM / HD / HR / DT stats\n(rosu-pp-py or catalog DB) {shape: cylinder}
+direction: right
+
+inputs: Inputs {
+  style.stroke-dash: 4
+  osu: .osu file {shape: page}
+  variants: "NM / HD / HR / DT stats\n(rosu-pp-py or catalog DB)" {shape: cylinder}
+}
 
 features: Feature Extraction {
-  osu_feat: extract_osu_features()\nrhythm, runs, sliders, angles, peaks
-  var_feat: extract_variant_features()\ncore NM stats, ratios, mod sensitivity
+  style.stroke-dash: 4
+  osu_feat: "extract_osu_features()\nrhythm, runs, sliders, angles, peaks" {style.border-radius: 8}
+  var_feat: "extract_variant_features()\ncore NM stats, ratios, mod sensitivity" {style.border-radius: 8}
 }
 
-concat: Concatenate\n297 float32 features
+concat: "Concatenate\n297 float32 features" {style.border-radius: 8}
 
 ensemble: 5-Fold GroupKFold Ensemble {
-  xgb: 5× XGBoost\nmulti_output_tree
-  mlp: "5× SmallMLP (NumPy)\n256 -> 128 -> 5 (LayerNorm + SiLU)"
+  style.stroke-dash: 4
+  xgb: "5× XGBoost\nmulti_output_tree" {
+    style.multiple: true
+    style.border-radius: 8
+  }
+  mlp: "5× SmallMLP (NumPy)\n256 -> 128 -> 5 (LayerNorm + SiLU)" {
+    style.multiple: true
+    style.border-radius: 8
+  }
 }
 
-blend: 50/50 Blend & Fold Average
-preds: variant_predictions\nNM1–NM5 (sum to 1) {shape: cylinder}
+blend: "50/50 Blend &\nFold Average" {shape: hexagon}
+preds: "variant_predictions\nNM1-NM5 (sum to 1)" {shape: cylinder}
 
-osu -> features.osu_feat
-variants -> features.var_feat
+inputs.osu -> features.osu_feat
+inputs.variants -> features.var_feat
 features.osu_feat -> concat
 features.var_feat -> concat
 concat -> ensemble

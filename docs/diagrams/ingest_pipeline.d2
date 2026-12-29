@@ -1,19 +1,40 @@
-s1: Stage 1: sync (initial / monthly)\nosu! API v2 search (nsfw=true)\n+ 50-ID batches + 1/12th graveyard sweep
+grid-rows: 2
+vertical-gap: 48
 
-state: ingest_state.db\nSQLite WAL control plane {shape: cylinder}
+sync_fetch: "Stages 1 & 2: Sync and Direct .osu Fetch" {
+  direction: right
+  style.stroke-dash: 4
 
-s2: Stage 2: fetch\n2-way concurrent direct .osu (~10–25 KB/diff)\nosu.ppy.sh + osu.direct\nrate-limit aware failover + MD5 verify
+  s1: "Stage 1: sync (initial / monthly)\nosu! API v2 search (nsfw=true)\n50-ID batches + 1/12th graveyard sweep" {
+    style.border-radius: 8
+  }
+  state: "ingest_state.db\nSQLite WAL control plane" {shape: cylinder}
+  s2: "Stage 2: fetch (2-way concurrent)\nosu.ppy.sh + osu.direct (~10-25 KB/diff)\nrate-limit failover + MD5 verify" {
+    style.border-radius: 8
+  }
 
-shards: osu_shard_00..15.db\n16× zstd-6 SQLite shards {shape: cylinder}
+  s1 -> state
+  state -> s2: pending / stale
+  s2 -> state: stored_md5 {style.stroke-dash: 3}
+}
 
-s3: "Stage 3: build\nstatus_dirty: SQL UPDATE\nnew/edited: rosu-pp-py + NM1–NM5\nfailures: full quarantine"
+build_store: "Stage 3: Shards, Calculation & Catalog Snapshot" {
+  direction: left
+  label.near: bottom-center
+  style.stroke-dash: 4
 
-catalog: recommender_next.db\nImmutable catalog snapshot {shape: cylinder}
+  catalog: "recommender_next.db\nImmutable catalog snapshot" {shape: cylinder}
+  s3: "Stage 3: build\nstatus_dirty: SQL UPDATE\nnew/edited: rosu-pp-py + NM1-NM5\nfailures: full quarantine" {
+    style.border-radius: 8
+  }
+  shards: "osu_shard_00..15.db\n16× zstd-6 SQLite shards" {
+    shape: cylinder
+    style.multiple: true
+  }
 
-s1 -> state
-state -> s2: pending / stale
-s2 -> shards: compressed .osu
-s2 -> state: stored_md5
-state -> s3: pending / status_dirty / deleted
-shards -> s3: raw .osu bytes
-s3 -> catalog
+  shards -> s3: raw .osu bytes
+  s3 -> catalog
+}
+
+sync_fetch.s2 -> build_store.shards: compressed .osu
+sync_fetch.state -> build_store.s3: pending / status_dirty / deleted
