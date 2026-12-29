@@ -1,0 +1,66 @@
+beatmaps: {
+  shape: sql-table
+  beatmap_id: TEXT {constraint: primary-key}
+  beatmapset_id: TEXT
+  md5: TEXT
+  title: TEXT NOT NULL
+  artist: TEXT NOT NULL
+  creator: TEXT NOT NULL
+  version: TEXT NOT NULL
+  preview_time: REAL NOT NULL
+  year: INTEGER NOT NULL
+  last_updated_date: INTEGER NOT NULL
+  status: TEXT NOT NULL
+  hp_drain: REAL NOT NULL
+  circle_size: REAL NOT NULL
+  od: REAL NOT NULL
+  ar: REAL NOT NULL
+  slider_multiplier: REAL
+  slider_tick: REAL
+  bpm: REAL
+  min_bpm: REAL
+  max_bpm: REAL
+  length_seconds: REAL NOT NULL
+  object_count: INTEGER NOT NULL
+  max_combo: INTEGER
+}
+
+beatmap_variants: {
+  shape: sql-table
+  variant_id: INTEGER {constraint: primary-key}
+  beatmap_id: TEXT NOT NULL {constraint: [foreign-key; unique]}
+  mods: TEXT NOT NULL {constraint: unique}
+  star_rating: REAL NOT NULL
+  pp: REAL
+  pp_aim: REAL
+  pp_speed: REAL
+  pp_acc: REAL
+  pp_flashlight: REAL
+}
+
+variant_predictions: {
+  shape: sql-table
+  variant_id: INTEGER {constraint: [primary-key; foreign-key]}
+  nm1: REAL
+  nm2: REAL
+  nm3: REAL
+  nm4: REAL
+  nm5: REAL
+}
+
+classifier_prediction_status: {
+  shape: sql-table
+  variant_id: INTEGER {constraint: [primary-key; foreign-key]}
+  status: TEXT NOT NULL
+  error: TEXT
+}
+
+catalog_metadata: {
+  shape: sql-table
+  key: TEXT {constraint: primary-key}
+  value: TEXT NOT NULL
+}
+
+beatmap_variants.beatmap_id -> beatmaps.beatmap_id: ON DELETE CASCADE
+variant_predictions.variant_id -> beatmap_variants.variant_id: ON DELETE CASCADE
+classifier_prediction_status.variant_id -> beatmap_variants.variant_id: ON DELETE CASCADE

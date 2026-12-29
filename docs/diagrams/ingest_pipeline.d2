@@ -1,0 +1,19 @@
+s1: Stage 1: sync (initial / monthly)\nosu! API v2 search (nsfw=true)\n+ 50-ID batches + 1/12th graveyard sweep
+
+state: ingest_state.db\nSQLite WAL control plane {shape: cylinder}
+
+s2: Stage 2: fetch\n2-way concurrent direct .osu (~10–25 KB/diff)\nosu.ppy.sh + osu.direct\nrate-limit aware failover + MD5 verify
+
+shards: osu_shard_00..15.db\n16× zstd-6 SQLite shards {shape: cylinder}
+
+s3: "Stage 3: build\nstatus_dirty: SQL UPDATE\nnew/edited: rosu-pp-py + NM1–NM5\nfailures: full quarantine"
+
+catalog: recommender_next.db\nImmutable catalog snapshot {shape: cylinder}
+
+s1 -> state
+state -> s2: pending / stale
+s2 -> shards: compressed .osu
+s2 -> state: stored_md5
+state -> s3: pending / status_dirty / deleted
+shards -> s3: raw .osu bytes
+s3 -> catalog

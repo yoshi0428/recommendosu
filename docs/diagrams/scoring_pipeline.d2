@@ -1,0 +1,12 @@
+scores: Player Non-Failed Scores\nTop + recent plays (rank != F)
+
+signals: Scoring Signals {
+  sim: ContentSimilarity\n10-D winsorized\nNM similarity
+  mod: ModPreferences\nlog1p mod\naffinity
+  diff: VariantRanking\nGaussian\ndifficulty fit
+  clf: ClassifierInfluence\nNM1–NM5 skill\nalignment
+}
+
+blend: Composite final_score\n& multi-key ranking
+
+scores -> signals -> blend

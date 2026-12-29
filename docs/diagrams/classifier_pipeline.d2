@@ -1,0 +1,24 @@
+osu: .osu file {shape: page}
+variants: NM / HD / HR / DT stats\n(rosu-pp-py or catalog DB) {shape: cylinder}
+
+features: Feature Extraction {
+  osu_feat: extract_osu_features()\nrhythm, runs, sliders, angles, peaks
+  var_feat: extract_variant_features()\ncore NM stats, ratios, mod sensitivity
+}
+
+concat: Concatenate\n297 float32 features
+
+ensemble: 5-Fold GroupKFold Ensemble {
+  xgb: 5× XGBoost\nmulti_output_tree
+  mlp: "5× SmallMLP (NumPy)\n256 -> 128 -> 5 (LayerNorm + SiLU)"
+}
+
+blend: 50/50 Blend & Fold Average
+preds: variant_predictions\nNM1–NM5 (sum to 1) {shape: cylinder}
+
+osu -> features.osu_feat
+variants -> features.var_feat
+features.osu_feat -> concat
+features.var_feat -> concat
+concat -> ensemble
+ensemble -> blend -> preds

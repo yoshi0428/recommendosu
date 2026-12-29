@@ -1,0 +1,122 @@
+grid-columns: 1
+
+auth: Auth & Sessions {
+  sessions: {
+    shape: sql-table
+    session_id: TEXT {constraint: primary-key}
+    player_id: INTEGER NOT NULL
+    created_at: REAL NOT NULL
+    expires_at: REAL NOT NULL
+  }
+
+  oauth_tokens: {
+    shape: sql-table
+    session_id: TEXT {constraint: [primary-key; foreign-key]}
+    player_id: INTEGER NOT NULL
+    access_token: TEXT NOT NULL
+    refresh_token: TEXT NOT NULL
+    expires_at: REAL NOT NULL
+    created_at: REAL NOT NULL
+    updated_at: REAL NOT NULL
+  }
+
+  oauth_states: {
+    shape: sql-table
+    state: TEXT {constraint: primary-key}
+    created_at: REAL NOT NULL
+  }
+
+  oauth_tokens.session_id -> sessions.session_id: ON DELETE CASCADE
+}
+
+player_state: Player Scores, History & Feedback {
+  grid-columns: 2
+
+  scores: {
+    shape: sql-table
+    score_id: TEXT {constraint: primary-key}
+    player_id: INTEGER NOT NULL
+    beatmap_id: TEXT NOT NULL
+    status: TEXT
+    score: INTEGER
+    max_combo: INTEGER
+    accuracy: REAL
+    pp: REAL
+    rank: TEXT
+    mods: TEXT
+    created_at: TEXT
+    source: TEXT
+  }
+
+  played_beatmaps: "played_beatmaps (WITHOUT ROWID)" {
+    shape: sql-table
+    player_id: INTEGER NOT NULL {constraint: primary-key}
+    beatmap_id: TEXT NOT NULL {constraint: primary-key}
+    play_count: INTEGER NOT NULL
+  }
+
+  played_beatmaps_sync: {
+    shape: sql-table
+    player_id: INTEGER {constraint: primary-key}
+    synced_at: TEXT NOT NULL
+    beatmap_count: INTEGER NOT NULL
+  }
+
+  dismissed_beatmaps: "dismissed_beatmaps (WITHOUT ROWID)" {
+    shape: sql-table
+    player_id: INTEGER NOT NULL {constraint: primary-key}
+    beatmap_id: TEXT NOT NULL {constraint: primary-key}
+    dismissed_at: TEXT NOT NULL
+  }
+
+  feedback_events: {
+    shape: sql-table
+    event_id: INTEGER {constraint: primary-key}
+    created_at: REAL NOT NULL
+    event_type: TEXT NOT NULL
+    player_id: INTEGER NOT NULL
+    for_player_id: INTEGER NOT NULL
+    recommendation_id: TEXT NOT NULL
+    position: INTEGER NOT NULL
+    beatmap_id: TEXT NOT NULL
+    variant_id: INTEGER NOT NULL
+    mods: TEXT NOT NULL
+    final_score: REAL
+    played_at: REAL
+    played_mods: TEXT
+    played_rank: TEXT
+    checked_at: REAL
+  }
+}
+
+presets_and_bot: Presets & Discord Bot {
+  grid-columns: 2
+
+  player_presets: "player_presets (WITHOUT ROWID)" {
+    shape: sql-table
+    player_id: INTEGER NOT NULL {constraint: primary-key}
+    name_key: TEXT NOT NULL {constraint: primary-key}
+    name: TEXT NOT NULL
+    settings_json: TEXT NOT NULL
+    created_at: TEXT NOT NULL
+    updated_at: TEXT NOT NULL
+  }
+
+  discord_links: {
+    shape: sql-table
+    discord_user_id: INTEGER {constraint: primary-key}
+    player_id: INTEGER NOT NULL
+    username: TEXT NOT NULL
+    linked_at: TEXT NOT NULL
+  }
+
+  discord_presets: "discord_presets (WITHOUT ROWID)" {
+    shape: sql-table
+    discord_user_id: INTEGER NOT NULL {constraint: primary-key}
+    name_key: TEXT NOT NULL {constraint: primary-key}
+    name: TEXT NOT NULL
+    settings_json: TEXT NOT NULL
+    created_at: TEXT NOT NULL
+    updated_at: TEXT NOT NULL
+  }
+}

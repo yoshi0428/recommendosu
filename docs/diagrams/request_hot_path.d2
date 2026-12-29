@@ -1,0 +1,23 @@
+direction: down
+
+client: "Web UI / Discord Bot\nPOST /api/v1/recommend"
+
+vthread: "Spring Boot (Java 25 Virtual Threads)\nAuth + settings validation"
+
+refresh: "ScoreCollector (outside compute semaphore)\n2-min cache hit OR 4 parallel osu! API pages (~0.6s)"
+
+sem: "Bounded Compute Semaphore\nclamp(CPUs / 2, 1, 2) · cooperative AtomicBoolean cancel"
+
+engine: "Hot-Path Scoring Engine (in-memory VariantTable)" {
+  direction: right
+  premask: "1. Pre-Mask\nBeatmap-first parallel\nfilter eligibility"
+  sim: "2. ContentSimilarity\nL1d SoA float32 seeds\n4096-bm AVX2 chunks"
+  rank: "3. VariantRanking\nInline classifier · 8 B/row\nlong[] parallelSort · tie-break"
+  premask -> sim -> rank
+}
+
+cache: "ResultCache (512 MB global LRU · 30m TTL · 1/owner)\nEager 24 B/row (small) OR Lazy 4 B/row + RowScorer (large)"
+
+slice: "Lock-Free Page Slice\n250 rows (web) / 50 rows (Discord)\n@JsonInclude(NON_NULL) + gzip"
+
+client -> vthread -> refresh -> sem -> engine -> cache -> slice

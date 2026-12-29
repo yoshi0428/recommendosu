@@ -3,7 +3,7 @@
 Step-by-step setup and maintenance guide for the production VPS (Layer7: AlmaLinux 9, 4 vCPU EPYC 7402, 8 GB RAM, 80 GB disk).
 
 - Commands marked `local` run on your PC; all others run on the VPS as `yoshi0428`.
-- The Spring Boot backend runs with `-Xms512m -Xmx1536m` (ZGC) and keeps the 3.10M-variant catalog in memory (see [PERFORMANCE.md](PERFORMANCE.md)), so 4 GB RAM is the minimum and 8 GB is recommended.
+- The Spring Boot backend uses ZGC (`-Xms512m -Xmx1536m` for the 3.1M Ranked/Loved catalog, or `-Xmx4500m`–`-Xmx5g` for the full ~31M unified catalog; see [PERFORMANCE.md](PERFORMANCE.md)), so 8 GB RAM is recommended.
 - Audio previews stream from `b.ppy.sh/preview`, so the 170 GB of local audio files are not needed on the server.
 
 Sections:

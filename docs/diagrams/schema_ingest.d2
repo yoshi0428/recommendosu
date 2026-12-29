@@ -1,0 +1,68 @@
+state_db: "ingest_state.db (SQLite WAL)" {
+  beatmaps: {
+    shape: sql-table
+    beatmap_id: INTEGER {constraint: primary-key}
+    beatmapset_id: INTEGER NOT NULL {constraint: foreign-key}
+    status: TEXT NOT NULL
+    year: INTEGER NOT NULL
+    api_md5: TEXT
+    stored_md5: TEXT
+    computed_md5: TEXT
+    api_ar: REAL
+    fetch_state: TEXT NOT NULL
+    compute_state: TEXT NOT NULL
+    quarantine_reason: TEXT
+    quarantine_detail: TEXT
+    quarantined_at: REAL
+    retry_count: INTEGER NOT NULL
+    next_retry_at: REAL NOT NULL
+    last_error: TEXT
+    last_checked_at: REAL NOT NULL
+    deleted_at: REAL
+  }
+
+  beatmapsets: {
+    shape: sql-table
+    beatmapset_id: INTEGER {constraint: primary-key}
+    status: TEXT NOT NULL
+    artist: TEXT
+    title: TEXT
+    creator: TEXT
+    submitted_date: TEXT
+    last_updated: TEXT
+    ranked_date: TEXT
+    has_video: INTEGER NOT NULL
+    last_seen_at: REAL NOT NULL
+    deleted_at: REAL
+  }
+
+  beatmaps.beatmapset_id -> beatmapsets.beatmapset_id
+}
+
+shards: "osu_shard_00..15.db (×16, page_size=4096)" {
+  osu_files: {
+    shape: sql-table
+    beatmap_id: INTEGER {constraint: primary-key}
+    md5: BLOB NOT NULL
+    raw_size: INTEGER NOT NULL
+    codec: INTEGER NOT NULL
+    fetched_at: REAL NOT NULL
+    source: TEXT NOT NULL
+    content: BLOB NOT NULL
+  }
+}
+
+bookkeeping: "ingest_state.db (Checkpoints)" {
+  crawl_checkpoints: {
+    shape: sql-table
+    name: TEXT {constraint: primary-key}
+    cursor_string: TEXT
+    watermark_ts: TEXT
+    last_beatmap_id: INTEGER
+    completed_at: REAL
+    updated_at: REAL NOT NULL
+  }
+}
+
+state_db.beatmaps.beatmap_id -> shards.osu_files.beatmap_id: "shard = beatmap_id % 16"
+state_db -> bookkeeping: {style.opacity: 0}

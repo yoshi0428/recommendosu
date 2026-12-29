@@ -1,22 +1,14 @@
 # Scoring & Classifier Math Reference
 
-This document specifies the mathematical formulas implemented by the recommendation engine (`backend/src/main/java/com/recommendosu/backend/core/`) and offline beatmap classifier (`classifier/core/`).
+This document specifies the mathematical formulas implemented by the recommendation engine (`backend/src/main/java/com/recommendosu/backend/recommend/`) and offline beatmap classifier (`classifier/core/`).
 
-All equations are written **symbolically** and mapped to field names in [`RecommendationSettings.java`](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationSettings.java) and default constants in [`ScoringDefaults.java`](../shared/src/main/java/com/recommendosu/shared/ScoringDefaults.java), rather than duplicating raw numeric defaults that may be tuned over time.
+All equations are written symbolically and mapped to field names in [`RecommendationSettings.java`](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationSettings.java) and default constants in [`ScoringDefaults.java`](../shared/src/main/java/com/recommendosu/shared/ScoringDefaults.java), rather than duplicating raw numeric defaults that may be tuned over time.
 
-```mermaid
-flowchart LR
-    scores["Player non-failed scores<br/>(top + recent)"] --> sim["ContentSimilarity<br/>10-D winsorized NM similarity"]
-    scores --> mod["ModPreferences<br/>log1p mod affinity"]
-    scores --> diff["VariantRanking<br/>Gaussian difficulty fit"]
-    scores --> clf["ClassifierInfluence<br/>NM1-NM5 skill alignment"]
-    sim --> blend["Composite final_score<br/>& multi-key ranking"]
-    mod --> blend
-    diff --> blend
-    clf --> blend
-```
+![Scoring pipeline](./res/scoring_pipeline.svg)
 
-Failed plays (`rank == "F"`) are excluded from **all** preference, similarity, and difficulty calculations, though they still count as played when `exclude_already_played` is enabled.
+*(Source: [scoring_pipeline.d2](diagrams/scoring_pipeline.d2); regenerate SVGs via `./docs/diagrams/render.sh`.)*
+
+Failed plays (`rank == "F"`) are excluded from all preference, similarity, and difficulty calculations, though they still count as played when `exclude_already_played` is enabled.
 
 ---
 
@@ -37,7 +29,7 @@ Failed plays (`rank == "F"`) are excluded from **all** preference, similarity, a
 
 ## 1. Score Weighting & Recency Decay
 
-**Source:** [`AbilityMath.java`](../backend/src/main/java/com/recommendosu/backend/core/AbilityMath.java)
+**Source:** [`AbilityMath.java`](../backend/src/main/java/com/recommendosu/backend/recommend/AbilityMath.java)
 
 ### Sublinear PP Factor (`AbilityMath.ppWeightFactor`)
 
@@ -96,9 +88,9 @@ $$
 
 ## 2. Content Similarity
 
-**Source:** [`ContentSimilarity.java`](../backend/src/main/java/com/recommendosu/backend/core/ContentSimilarity.java)
+**Source:** [`ContentSimilarity.java`](../backend/src/main/java/com/recommendosu/backend/recommend/ContentSimilarity.java)
 
-Content similarity compares each candidate beatmap's **NoMod (NM)** attributes against the NM attributes of the player's distinct non-failed seed beatmaps $S$, over the 10 features in `ContentSimilarity.SIMILARITY_FEATURES`:
+Content similarity compares each candidate beatmap's NoMod (NM) attributes against the NM attributes of the player's distinct non-failed seed beatmaps $S$, over the 10 features in `ContentSimilarity.SIMILARITY_FEATURES`:
 
 > `star_rating`, `bpm`, `length_seconds`, `object_count`, `ar`, `od`, `circle_size`, `pp_aim`, `pp_speed`, `pp_acc`
 
@@ -115,7 +107,7 @@ $$
 
 Clamping before computing $(\mu_f, \sigma_f)$ prevents extreme loved/gimmick outliers (e.g., 10,000 BPM maps) from compressing normal beatmaps together, while keeping each beatmap's own z-score $z_{b,f}$ unclipped.
 
-### Distance-to-Similarity (`ContentSimilarity.buildSeedSimilarityArray`)
+### Distance-to-Similarity (`ContentSimilarity.buildSeedSimilarity`)
 
 With per-feature weights $w_f^{\text{sim}}$ from `similarity_feature_weights` (defaulting to $1.0$ if omitted), the weighted Euclidean distance between candidate $c$ and seed $s \in S$ is:
 
@@ -124,25 +116,23 @@ D(c, s) = \sqrt{\sum_{f=1}^{10} \left(w_f^{\text{sim}} (z_{c,f} - z_{s,f})\right
 \mathrm{sim}(c, s) = \frac{1}{1 + D(c, s)} \in (0, 1]
 $$
 
-Each candidate keeps only its highest similarity to any seed play.
-
-**Full scan** (when `neighbors_k` is `null` or at least the candidate count $|C|$):
+Each candidate keeps only its highest similarity to any seed play:
 
 $$
 \mathrm{sim}(c) = \max_{s \in S} \mathrm{sim}(c, s) = \frac{1}{1 + \min_{s \in S} D(c, s)}
 $$
 
-**Bounded top-K** (when `neighbors_k` $= K$ and $K \lt |C|$): each seed $s$ retains only its $K$ closest candidates $N_K(s)$; any candidate appearing in at least one $N_K(s)$ receives the maximum similarity across those seeds, and all other candidates are marked `NaN` (excluded):
+### Early Filter Pre-Masking (`VariantRanking.computeEligibleBeatmapMask`)
 
-$$
-\mathrm{sim}(c) = \max_{s \in S,\; c \in N_K(s)} \mathrm{sim}(c, s)
-$$
+Before invoking `ContentSimilarity`, `RecommenderService` runs a fast parallel pre-pass over `VariantTable` producing a boolean `eligibleMask[b]` that marks only beatmaps with at least one variant satisfying all active status, date, combo, mod, star-window, and numeric range filters. `ContentSimilarity` skips beatmaps where `eligibleMask[b]` is `false`. Because the winsorized reference scaling $(\mu_f, \sigma_f)$ is precomputed once across the entire catalog and $\max_{s \in S} \mathrm{sim}(c, s)$ depends only on candidate $c$ and seed set $S$, skipping filter-ineligible beatmaps produces mathematically identical similarities and rankings while avoiding distance computations on discarded candidates.
+
+In single-map similarity mode (`seed_beatmap_id` set), `ContentSimilarity.SingleVariantScorer` replaces the NM-only seed set with a single mod-adjusted seed variant and evaluates $\mathrm{sim}(v, v_{\text{seed}})$ directly per candidate variant row using the same global standard deviations $\sigma_f$ and weights $w_f^{\text{sim}}$.
 
 ---
 
 ## 3. Mod Affinity
 
-**Source:** [`ModPreferences.java`](../backend/src/main/java/com/recommendosu/backend/core/ModPreferences.java)
+**Source:** [`ModPreferences.java`](../backend/src/main/java/com/recommendosu/backend/recommend/ModPreferences.java)
 
 Each non-failed score's mod combination is canonicalized via `Mods.canonicalizeMods` (mapping `NC` to `DT` and ordering acronyms by `Mods.MOD_ORDER`) and weighted by:
 
@@ -166,11 +156,11 @@ Log compression ensures the player's primary mod receives $1.0$ while secondary 
 
 ## 4. Difficulty Profile & Gaussian Match
 
-**Source:** [`VariantRanking.java`](../backend/src/main/java/com/recommendosu/backend/core/VariantRanking.java)
+**Source:** [`VariantRanking.java`](../backend/src/main/java/com/recommendosu/backend/recommend/VariantRanking.java)
 
 ### Player Difficulty Profile (`VariantRanking.getPlayerDifficultyProfiles`)
 
-Each non-failed score is joined to its exact **mod-adjusted** catalog variant (`getPlayerPlayedVariants`; when `exclude_recent_plays` is true, recent-only plays are omitted). Weighted $(\mu_f, \sigma_f)$ are computed for five features:
+Each non-failed score is joined to its exact mod-adjusted catalog variant (`getPlayerPlayedVariants`; when `exclude_recent_plays` is true, recent-only plays are omitted). Weighted $(\mu_f, \sigma_f)$ are computed for five features:
 
 | Feature $f$ | Eligible scores | Weight per score $s$ |
 | --- | --- | --- |
@@ -182,7 +172,7 @@ Scaling `star_rating` weights by $\sqrt{p_s / p_{\max}}$ prevents low-pp passes 
 
 ### Automatic Star-Rating Window (`VariantRanking.resolveStarWindow`)
 
-When the player has a valid $(\mu_{\text{SR}}, \sigma_{\text{SR}})$ and the user did **not** supply explicit `min_stars` or `max_stars`, candidate variants are pre-filtered to:
+When the player has a valid $(\mu_{\text{SR}}, \sigma_{\text{SR}})$ and the user did not supply explicit `min_stars` or `max_stars`, candidate variants are pre-filtered to:
 
 $$
 s_{\min} = \mu_{\text{SR}} - \alpha \sigma_{\text{SR}}, \qquad
@@ -210,7 +200,7 @@ Standard-deviation floors (`difficulty_std_floors`) prevent hyper-specialized pl
 
 ## 5. Tournament Classifier Influence
 
-**Sources:** [`ClassifierInfluence.java`](../backend/src/main/java/com/recommendosu/backend/core/ClassifierInfluence.java), [`classifier/core/model.py`](../classifier/core/model.py), [`classifier/core/features.py`](../classifier/core/features.py)
+**Sources:** [`ClassifierInfluence.java`](../backend/src/main/java/com/recommendosu/backend/recommend/ClassifierInfluence.java), [`classifier/core/model.py`](../classifier/core/model.py), [`classifier/core/features.py`](../classifier/core/features.py)
 
 ### Player Skill Preferences (`ClassifierInfluence.getPlayerCategoryPreferences`)
 
@@ -221,7 +211,7 @@ T_k = \sum_s w_{\text{ab}}(s) \cdot p_{b_s, k}, \qquad
 \pi_k = \frac{T_k}{\sum_{j=1}^{5} T_j}
 $$
 
-### Per-Beatmap Classifier Score (`ClassifierInfluence.calculateClassifierScores`)
+### Per-Beatmap Classifier Score (`ClassifierInfluence.PreparedPreferences.scoreBeatmap`)
 
 Each beatmap $b$ with stored predictions is scored via the max-normalized dot product:
 
@@ -233,7 +223,7 @@ Dividing by $\max_k \pi_k$ ensures that a pure beatmap in the player's top skill
 
 ### Offline Ensemble Formulation (`classifier/core/`)
 
-Offline precomputation (`catalog/db_setup/precompute_nm1-5.py`) extracts a 297-feature vector per beatmap (`extract_features`: `.osu` rhythm, geometry, slider, and windowed-density features plus NM/HD/HR/DT stats where skill pp components are normalized by $\text{SR}^3$ because osu! pp scales approximately cubically with star rating). Five `GroupKFold` folds (grouped by `beatmapset_id`) each blend one multi-output XGBoost tree model and one 2-layer tabular MLP (`StandardScaler -> 256 -> 128 -> 5` with LayerNorm + SiLU):
+Offline precomputation (`catalog/ingest/incremental_builder.py` via `cli.py build` / `cli.py reclassify`) extracts a 297-feature vector per beatmap (`extract_features_from_bytes`: `.osu` rhythm, geometry, slider, and windowed-density features plus NM/HD/HR/DT stats where skill pp components are normalized by $\text{SR}^3$ because osu! pp scales approximately cubically with star rating). Five `GroupKFold` folds (grouped by `beatmapset_id`) each blend one multi-output XGBoost tree model and one 2-layer tabular MLP (`StandardScaler -> 256 -> 128 -> 5` with LayerNorm + SiLU):
 
 $$
 \hat{p}_{b,j} = \frac{1}{5} \sum_{k=1}^{5} \left((1 - \lambda) p^{(k)}_{\text{XGB},j}(b) + \lambda p^{(k)}_{\text{MLP},j}(b)\right), \qquad
@@ -246,9 +236,9 @@ with blend weight $\lambda$ (`mlp_weight`), falling back to uniform $1/5$ if the
 
 ## 6. Composite Score & Multi-Key Ranking
 
-**Source:** [`VariantRanking.java`](../backend/src/main/java/com/recommendosu/backend/core/VariantRanking.java)
+**Source:** [`VariantRanking.java`](../backend/src/main/java/com/recommendosu/backend/recommend/VariantRanking.java)
 
-Each variant $v$ belonging to beatmap $b_v$ with mod combination $k_v$ that passes all mod, status, star-window, and numeric range filters receives:
+Each variant $v$ belonging to beatmap $b_v$ with mod combination $k_v$ that passes all mod, multi-select status (`beatmap_statuses`), last-updated date (`min_date`/`max_date`, with legacy `min_year`/`max_year` fallback), star-window, and numeric range filters receives:
 
 $$
 S_{\text{final}}(v) = w_c \cdot \mathrm{sim}(b_v) + w_m \cdot m(k_v) + w_d \cdot d(v) + w_{\text{cl}} \cdot c(b_v)
@@ -256,12 +246,12 @@ $$
 
 using `recommendation_config.weights`.
 
-### Zero-Boxing Descending Sort (`VariantRanking.sortMatchedIndices` / `descendingFloatBits`)
+### Zero-Boxing Descending Sort (`VariantRanking.rankVariants` / `packRow` / `descendingFloatBits`)
 
-To sort up to ~3 million matched variants in parallel without boxing `Integer` objects, each candidate's primary sort key (`float32`) is mapped to an order-preserving signed 32-bit integer whose **ascending** order equals the **descending** float order (with `-0.0f` normalized to `0` and `NaN` placed last at `Integer.MAX_VALUE`), then packed into a `long`:
+To sort up to ~3 million matched variants in parallel without boxing `Integer` objects, each candidate's primary sort key (`float32`, computed inline via `computeSortKey`) is mapped to an order-preserving signed 32-bit integer whose ascending order equals the descending float order (with `-0.0f` normalized to `0` and `NaN` placed last at `Integer.MAX_VALUE`), then packed with its catalog variant row index `row` into a `long`:
 
 $$
-\mathrm{packed}[i] = \left(\mathrm{uint64}(\mathrm{descendingFloatBits}(\mathrm{key}_0[i])) \ll 32\right) \lor i
+\mathrm{packed}[i] = \left(\mathrm{uint64}(\mathrm{descendingFloatBits}(\mathrm{key}_0(\mathrm{row}))) \ll 32\right) \lor \mathrm{row}
 $$
 
 `Arrays.parallelSort(packed)` sorts the entire matched pool in primitive memory; only contiguous runs sharing identical upper 32 bits are tie-broken by the remaining `recommendation_config.sort_keys` (`resolveSecondaryTies`).
