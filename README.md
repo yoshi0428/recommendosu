@@ -19,6 +19,7 @@ At startup, the backend memory-maps the compact variant columns (~25.4 bytes/var
 
 - [docs/READING_ORDER.md](docs/READING_ORDER.md) - bottom-up codebase map (source files and test suites across all 6 modules).
 - [docs/SCORING_MATH.md](docs/SCORING_MATH.md) - exact symbolic scoring, similarity, difficulty-profile, and classifier equations.
+- [docs/EVALUATION.md](docs/EVALUATION.md) - offline temporal-holdout evaluation (`RecommenderEvaluator`), ranking metrics, paired sign tests, and online telemetry regression methodology.
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) - comprehensive benchmarks, memory layouts, `.jcache` v6 internals, virtualized scrolling, and offline pipeline throughput.
 - [docs/DESIGN.md](docs/DESIGN.md) - system design decisions and trade-offs across the backend, frontend, and unified `catalog/ingest/` pipeline.
 - [docs/OFFLINE_PIPELINES.md](docs/OFFLINE_PIPELINES.md) - NM1–NM5 classifier training, unified multi-status `.osu` ingestion (`catalog/ingest/`), rebuilding `recommender.db`, and SQLite ER diagrams.

@@ -1,6 +1,6 @@
 # System Design & Trade-Offs
 
-This document explains the major architectural, technology, and data-modeling choices across the repository, and why each alternative was rejected. For benchmarks, memory layouts, `.jcache` v6 internals, and hot-path optimization details, see [PERFORMANCE.md](PERFORMANCE.md). For pipeline schemas and CLI workflows, see [OFFLINE_PIPELINES.md](OFFLINE_PIPELINES.md).
+This document explains the major architectural, technology, and data-modeling choices across the repository, and why each alternative was rejected. For benchmarks, memory layouts, `.jcache` v6 internals, and hot-path optimization details, see [PERFORMANCE.md](PERFORMANCE.md). For scoring equations and offline/online evaluation methodology, see [SCORING_MATH.md](SCORING_MATH.md) and [EVALUATION.md](EVALUATION.md). For pipeline schemas and CLI workflows, see [OFFLINE_PIPELINES.md](OFFLINE_PIPELINES.md).
 
 ---
 

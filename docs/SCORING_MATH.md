@@ -2,7 +2,7 @@
 
 This document specifies the mathematical formulas implemented by the recommendation engine (`backend/src/main/java/com/recommendosu/backend/recommend/`) and offline beatmap classifier (`classifier/core/`).
 
-All equations are written symbolically and mapped to field names in [`RecommendationSettings.java`](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationSettings.java) and default constants in [`ScoringDefaults.java`](../shared/src/main/java/com/recommendosu/shared/ScoringDefaults.java), rather than duplicating raw numeric defaults that may be tuned over time.
+All equations are written symbolically and mapped to field names in [`RecommendationSettings.java`](../shared/src/main/java/com/recommendosu/shared/dto/RecommendationSettings.java) and default constants in [`ScoringDefaults.java`](../shared/src/main/java/com/recommendosu/shared/ScoringDefaults.java), rather than duplicating raw numeric defaults that may be tuned over time. For how these scoring components and weights are evaluated offline and online, see [EVALUATION.md](EVALUATION.md).
 
 ![Scoring pipeline](./res/scoring_pipeline.svg)
 
